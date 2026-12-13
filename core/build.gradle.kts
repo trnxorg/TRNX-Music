@@ -88,7 +88,9 @@ val generateBuildInfo = tasks.register("generateBuildInfo") {
 kotlin {
     applyDefaultHierarchyTemplate()
     jvm()
-    androidTarget()
+    androidTarget {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
     iosArm64()
     iosSimulatorArm64()
 
@@ -103,6 +105,13 @@ kotlin {
                 implementation("io.ktor:ktor-serialization-kotlinx-json:3.0.0")
                 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+            }
+        }
+
+        commonTest {
+            dependencies {
+                implementation(kotlin("test"))
+                implementation("io.ktor:ktor-client-mock:3.0.0")
             }
         }
 
@@ -131,6 +140,10 @@ tasks.matching { it.name.startsWith("compile") }.configureEach {
 }
 
 android {
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
     namespace = "io.github.audiz.core"
     compileSdk = 35
     defaultConfig {

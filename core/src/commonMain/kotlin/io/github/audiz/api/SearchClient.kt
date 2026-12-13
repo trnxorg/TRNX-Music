@@ -1,5 +1,6 @@
 package io.github.audiz.api
 
+import io.github.audiz.core.CoreLogger
 import io.github.audiz.models.*
 import io.ktor.client.call.*
 import io.ktor.client.request.*
@@ -92,6 +93,54 @@ class SearchClient(
         return parsed.copy(result = finalResult)
     }
 
+    /**
+     * Полный поиск по одному типу сущности (как вкладки «Треки»/«Альбомы»/«Исполнители»/
+     * «Плейлисты» в оригинальном приложении Яндекс Музыки).
+     * type: "track" | "album" | "artist" | "playlist"
+     */
+    suspend fun searchFull(query: String, type: String, page: Int = 0, pageSize: Int = 50): List<TypedResult> {
+        val response = client.get("https://api.music.yandex.ru/search") {
+            applyAuthHeaders()
+            parameter("text", query)
+            parameter("type", type)
+            parameter("page", page)
+            parameter("pageSize", pageSize)
+        }
+        if (response.status.value !in 200..299) {
+            throw IllegalStateException("Ошибка поиска Яндекс Музыки (HTTP ${response.status.value})")
+        }
+        val result = runCatching {
+            json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]?.jsonObject
+        }.getOrNull() ?: return emptyList()
+        val arrayKey = when (type) {
+            "artist" -> "artists"
+            "album" -> "albums"
+            "playlist" -> "playlists"
+            "track" -> "tracks"
+            else -> "${type}s"
+        }
+        val wrapper = result[arrayKey]?.jsonObject
+        val items = wrapper?.get("results")?.jsonArray ?: result[arrayKey]?.jsonArray ?: return emptyList()
+        return items.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            try {
+                when (type) {
+                    "track" -> json.decodeFromJsonElement(TrackInfo.serializer(), obj)
+                        .let { TypedResult(type = "track", track = it) }
+                    "album" -> json.decodeFromJsonElement(AlbumInfo.serializer(), obj)
+                        .let { TypedResult(type = "album", album = it) }
+                    "artist" -> json.decodeFromJsonElement(ArtistInfo.serializer(), obj)
+                        .let { TypedResult(type = "artist", artist = it) }
+                    "playlist" -> json.decodeFromJsonElement(PlaylistInfo.serializer(), obj)
+                        .let { TypedResult(type = "playlist", playlist = it) }
+                    else -> null
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
     private fun parseBestResultItem(element: JsonElement): TypedResult? {
         val obj = element as? JsonObject ?: return null
         val type = obj["type"]?.jsonPrimitive?.content ?: return null
@@ -175,6 +224,60 @@ class SearchClient(
             throw IllegalStateException("Ошибка получения треков артиста (HTTP ${response.status.value})")
         }
         return response.body()
+    }
+
+    /** Детали альбома по id — дозаполнение, когда список лайков приходит без названий. */
+    suspend fun getAlbumDetails(albumId: Long): ArtistAlbumBrief? {
+        val response = client.get {
+            url {
+                protocol = URLProtocol.HTTPS
+                host = "api.music.yandex.ru"
+                path("albums", albumId.toString())
+            }
+            applyAuthHeaders()
+        }
+        if (response.status.value !in 200..299) return null
+        val obj = runCatching {
+            json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]?.jsonObject
+        }.getOrNull() ?: return null
+        return parseAlbumBrief(obj)
+    }
+
+    /** Альбомы исполнителя (для экрана артиста). */
+    suspend fun getArtistAlbums(artistId: String): List<ArtistAlbumBrief> {
+        val response = client.get {
+            url {
+                protocol = URLProtocol.HTTPS
+                host = "api.music.yandex.ru"
+                path("artists", artistId, "albums")
+            }
+            parameter("pageSize", 100)
+            applyAuthHeaders()
+        }
+        if (response.status.value !in 200..299) {
+            throw IllegalStateException("Ошибка получения альбомов артиста (HTTP ${response.status.value})")
+        }
+        val body = response.bodyAsText()
+        val resultElement = runCatching {
+            json.parseToJsonElement(body).jsonObject["result"]
+        }.getOrNull()
+        // Толерантный разбор: result может быть объектом с полем albums
+        // либо (в отдельных версиях API) массивом альбомов напрямую.
+        val albums = when (resultElement) {
+            is JsonObject -> resultElement["albums"]?.jsonArray
+                ?: resultElement["results"]?.jsonArray
+            is JsonArray -> resultElement
+            else -> null
+        } ?: run {
+            CoreLogger.w("SearchClient", "Альбомы артиста $artistId: неожиданный ответ ${body.take(200)}")
+            return emptyList()
+        }
+        return buildList {
+            for (entry in albums) {
+                val obj = entry as? JsonObject ?: continue
+                parseAlbumBrief(obj)?.let { add(it) }
+            }
+        }
     }
 
     suspend fun getTracksDetails(trackIds: List<String>): YandexTracksDetailsResponse {

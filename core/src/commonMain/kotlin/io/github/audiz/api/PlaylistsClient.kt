@@ -52,6 +52,90 @@ class PlaylistsClient(
     suspend fun getLikedArtistIds(): Set<Long> =
         getLikedArtists().mapTo(linkedSetOf()) { it.id }
 
+    /** Любимые альбомы пользователя (раздел «Любимые» → вкладка «Альбомы»). */
+    suspend fun getLikedAlbums(): List<ArtistAlbumBrief> {
+        val userId = context.getUserId()?.toLongOrNull()
+            ?: error("Не удалось определить пользователя для загрузки любимых альбомов")
+        coroutineContext.ensureActive()
+        val response = client.get("https://api.music.yandex.ru/users/$userId/likes/albums") {
+            applyAuthHeaders()
+            parameter("with-timestamps", false)
+        }
+        check(response.status.isSuccess()) { "Не удалось загрузить любимые альбомы (HTTP ${response.status.value})" }
+        val body = response.bodyAsText()
+        val resultRoot = playlistJson.parseToJsonElement(body).jsonObject["result"]
+        // Толерантный разбор: result — массив, либо объект с полем albums
+        val result = when (resultRoot) {
+            is JsonArray -> resultRoot
+            is JsonObject -> resultRoot["albums"] as? JsonArray
+                ?: resultRoot["results"] as? JsonArray
+            else -> null
+        } ?: error("Некорректный ответ со списком любимых альбомов: ${body.take(200)}")
+        val albums = buildList {
+            for (entry in result) {
+                val obj = entry as? JsonObject ?: continue
+                val album = (obj["album"] as? JsonObject) ?: obj.takeUnless { "album" in it } ?: continue
+                parseAlbumBrief(album)?.let { add(it) }
+            }
+        }
+        if (albums.isNotEmpty() && albums.all { it.title.isBlank() }) {
+            // Диагностика: Яндекс вернул альбомы без названий — смотрим сырой ответ
+            CoreLogger.w("PlaylistsClient", "Любимые альбомы: пустые названия, сырой ответ ${body.take(300)}")
+        }
+        // Лайки иногда приходят обрубками без названий/артистов — дозапрашиваем
+        // детали каждого такого альбома по id (альбомы/{id}).
+        val blanks = albums.filter { it.title.isBlank() }
+        val sc = searchClient
+        if (blanks.isNotEmpty() && sc != null) {
+            CoreLogger.d("PlaylistsClient", "Любимые альбомы: ${blanks.size} без названий, дозапрашиваем детали")
+            return albums.map { a ->
+                if (a.title.isNotBlank()) return@map a
+                val details = runCatching { sc.getAlbumDetails(a.id) }.getOrNull()
+                if (details != null) {
+                    a.copy(
+                        title = details.title,
+                        year = details.year ?: a.year,
+                        trackCount = if (details.trackCount > 0) details.trackCount else a.trackCount,
+                        coverUri = a.coverUri ?: details.coverUri,
+                        artistName = a.artistName ?: details.artistName,
+                    )
+                } else a
+            }
+        }
+        return albums
+    }
+
+    /** Лайк/анлайк исполнителя или альбома (kind: "artists" | "albums"). */
+    private suspend fun setEntityLike(kind: String, param: String, id: Long, like: Boolean): Boolean {
+        val userId = context.getUserId()
+        if (userId.isNullOrBlank()) {
+            CoreLogger.e("PlaylistsClient", "Не удалось изменить лайк $kind/$id: userId неизвестен")
+            return false
+        }
+        val action = if (like) "add" else "remove"
+        val url = "https://api.music.yandex.ru/users/$userId/likes/$kind/$action"
+        return try {
+            val response: HttpResponse = client.post(url) {
+                applyAuthHeaders()
+                parameter(param, id)
+            }
+            CoreLogger.d("PlaylistsClient", "Лайк $kind/$id=$like -> статус ${response.status}")
+            response.status.value in 200..299
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            CoreLogger.e("PlaylistsClient", "Ошибка лайка $kind/$id: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun likeArtist(artistId: Long): Boolean = setEntityLike("artists", "artist-id", artistId, like = true)
+
+    suspend fun unlikeArtist(artistId: Long): Boolean = setEntityLike("artists", "artist-id", artistId, like = false)
+
+    suspend fun likeAlbum(albumId: Long): Boolean = setEntityLike("albums", "album-id", albumId, like = true)
+
+    suspend fun unlikeAlbum(albumId: Long): Boolean = setEntityLike("albums", "album-id", albumId, like = false)
+
     suspend fun likeTrack(trackIdWithAlbum: String): Boolean {
         val userId = context.getUserId()
         if (userId.isNullOrBlank()) {

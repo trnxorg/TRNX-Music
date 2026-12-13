@@ -86,7 +86,8 @@ data class ArtistInfo(
     val name: String,
     val likesCount: Int? = null,
     val genres: List<String> = emptyList(),
-    val counts: ArtistCounts? = null
+    val counts: ArtistCounts? = null,
+    val coverUri: String? = null
 )
 
 @Serializable
@@ -100,7 +101,8 @@ data class AlbumInfo(
     val id: Long,
     val title: String,
     val year: Int? = null,
-    val trackCount: Int
+    val trackCount: Int,
+    val coverUri: String? = null
 )
 
 @Serializable
@@ -112,12 +114,14 @@ data class TrackInfo(
     val artists: List<TrackArtistInfo> = emptyList(),
     val coverUri: String? = null,
     val albums: List<FullAlbumInfo> = emptyList(),
+    val version: String? = null,
 ) {
     fun toFullTrackInfo(): FullTrackInfo = FullTrackInfo(
         id = id,
         title = title,
         durationMs = durationMs,
         artists = artists.map { FullArtistInfo(id = it.id, name = it.name) },
+        version = version,
         coverUri = coverUri
     )
 }
@@ -160,7 +164,10 @@ data class FullTrackInfo(
     val durationMs: Long = 0,
     val artists: List<FullArtistInfo> = emptyList(),
     val albums: List<FullAlbumInfo> = emptyList(),
-    val coverUri: String? = null
+    val coverUri: String? = null,
+    // Яндекс отдаёт "explicit" для треков с нецензурной лирикой; используется
+    // как сигнал к YTM-фолбэку (FckCensor) — само по себе НЕ означает цензуру аудио
+    val contentWarning: String? = null
 )
 
 fun isLocalTrackId(id: String?): Boolean {
@@ -186,13 +193,15 @@ fun FullTrackInfo.toTrackInfo(): TrackInfo = TrackInfo(
     artists = artists.map { TrackArtistInfo(id = it.id, name = it.name) },
     coverUri = coverUri,
     albums = albums,
+    version = version,
 )
 
 @Serializable
 data class FullArtistInfo(
     val id: Long = 0,
     val name: String = "",
-    val available: Boolean = false
+    val available: Boolean = false,
+    val coverUri: String? = null
 )
 
 @Serializable
@@ -202,6 +211,17 @@ data class FullAlbumInfo(
     val year: Int? = null,
     val trackCount: Int = 0,
     val genre: String? = null
+)
+
+/** Краткая карточка альбома исполнителя (экран артиста). */
+@Serializable
+data class ArtistAlbumBrief(
+    val id: Long = 0,
+    val title: String = "",
+    val year: Int? = null,
+    val trackCount: Int = 0,
+    val coverUri: String? = null,
+    val artistName: String? = null,
 )
 
 @Serializable
@@ -435,6 +455,17 @@ data class TrackStreamMeta(
     val aesKey: ByteArray,
     val codec: String,
     val bitrate: Int?,
-    val totalSizeBytes: Long
+    val totalSizeBytes: Long,
+    // false = файл замены (FckCensor) без AES-CTR, отдавать чанки как есть
+    val encrypted: Boolean = true,
+    // videoId внешнего источника замены (null для потоков Яндекса):
+    // нужен, чтобы после смерти потока перерезолв выбрал ДРУГОЙ источник
+    val sourceId: String? = null,
+    // Поток Deezer (BF_CBC_STRIPE): каждый 3-й 2048-байтный блок зашифрован
+    // Blowfish-CBC, ключ лежит в aesKey. Дешифруется DzCrypto.decryptChunk.
+    val dzBlowfish: Boolean = false,
+    // User-Agent, которым получен и проверен внешний поток (для googlevideo
+    // важно не подменять его на UA другого Innertube-клиента).
+    val userAgent: String? = null,
 )
 
