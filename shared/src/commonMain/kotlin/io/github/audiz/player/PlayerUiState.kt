@@ -1,6 +1,5 @@
 package io.github.audiz.player
 
-import io.github.audiz.TrackLikeSource
 import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.trackLikeSource
 
@@ -46,11 +45,8 @@ data class PlayerUiState(
         get() = isPlaying && !isPaused
 
     // A queued suggestion may already have metadata before there is a track to like.
-    internal fun canToggleFavorite(handheld: Boolean): Boolean {
-        if (isLocalTrack) return false
-        val source = trackLikeSource(trackId) ?: return false
-        return !handheld || source == TrackLikeSource.YANDEX
-    }
+    internal val canToggleFavorite: Boolean
+        get() = !isLocalTrack && trackLikeSource(trackId) != null
 
     val isInPlaylist: Boolean
         get() = playlistCount > 0

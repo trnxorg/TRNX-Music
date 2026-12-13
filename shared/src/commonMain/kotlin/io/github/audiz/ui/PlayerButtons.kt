@@ -267,6 +267,9 @@ fun DownloadStateButton(
     }
 }
 
+internal fun trackLikeLabel(liked: Boolean): String =
+    if (liked) "Убрать из любимых" else "Добавить в любимые"
+
 @Composable
 fun FavoriteButton(
     isFavorite: Boolean,
@@ -279,7 +282,7 @@ fun FavoriteButton(
     val colors = MaterialTheme.colorScheme
     FilledIconButton(
         icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-        contentDescription = if (isFavorite) "Убрать из любимых" else "Добавить в любимые",
+        contentDescription = trackLikeLabel(isFavorite),
         containerColor = if (isFavorite) colors.primary else Color.Transparent,
         contentColor = if (isFavorite) colors.onPrimary else colors.onSurfaceVariant,
         size = size,

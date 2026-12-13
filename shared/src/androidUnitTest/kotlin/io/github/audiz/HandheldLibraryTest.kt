@@ -74,19 +74,27 @@ class HandheldLibraryTest {
         assertNull(nextSuggestion(2, 3, true))
     }
 
-    @Test fun handheldHeartFollowsYandexEntryNotPlaybackSource() {
-        val wave = PlayerUiState(trackId = "79142127", isWave = true)
-        assertTrue(wave.canToggleFavorite(handheld = true))
-        assertTrue(wave.copy(isPaused = true, isFavorite = true, isSavedToDisk = true).canToggleFavorite(true))
-        assertTrue(wave.copy(trackId = "79142127:42", isWave = false, playbackSource = "SoundCloud").canToggleFavorite(true))
-        for (id in listOf("sc:123", "dz:42", "ytm:abcdef")) {
-            val external = PlayerUiState(trackId = id, playbackSource = "Яндекс", hasTrackCandidate = true)
-            assertFalse(external.canToggleFavorite(handheld = true))
-            assertTrue(external.canToggleFavorite(handheld = false))
+    @Test fun playerHeartFollowsCatalogEntryInEveryLayout() {
+        for (mobile in listOf(false, true)) {
+            val wave = PlayerUiState(trackId = "79142127", isWave = true, isMobile = mobile)
+            assertTrue(wave.canToggleFavorite)
+            assertTrue(wave.copy(isPaused = true, isFavorite = true, isSavedToDisk = true).canToggleFavorite)
+            val replaced = wave.copy(trackId = "79142127:42", isWave = false, playbackSource = "SoundCloud")
+            assertTrue(replaced.canToggleFavorite)
+            assertEquals(TrackLikeSource.YANDEX, trackLikeSource(replaced.trackId))
+            for (id in listOf("sc:123", "dz:42", "ytm:abcdef")) {
+                val track = PlayerUiState(trackId = id, isMobile = mobile, playbackSource = "Яндекс")
+                assertTrue(track.canToggleFavorite)
+                assertTrue(track.copy(isPaused = true, isFavorite = true).canToggleFavorite)
+                assertFalse(track.copy(isLocalTrack = true).canToggleFavorite)
+            }
         }
-        assertFalse(PlayerUiState(hasTrackCandidate = true).canToggleFavorite(true))
-        assertFalse(PlayerUiState(trackId = " ", hasTrackCandidate = true).canToggleFavorite(true))
-        assertFalse(PlayerUiState(trackId = "local:/Music/file.flac", isLocalTrack = true).canToggleFavorite(true))
+    }
+
+    @Test fun playerHeartRequiresAValidCatalogId() {
+        for (id in listOf(null, " ", "local:/Music/file.flac", "torrent:123", "dz:bad", "0")) {
+            assertFalse(PlayerUiState(trackId = id, hasTrackCandidate = true).canToggleFavorite)
+        }
     }
 
     @Test fun catalogFavoritesDoNotLeakIntoYandex() {

@@ -1177,13 +1177,8 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         queueSource = object : PlaybackQueueSource {
             override fun getLoadedTracks(): List<FullTrackInfo> {
                 val active = trackListNavigation.active
-                // Объединённый экран «Мне нравится»: Deezer-лайки показываются
-                // первыми в UI, поэтому очередь воспроизведения должна идти
-                // в том же порядке — иначе после dz:-трека resolveNext не
-                // находит его в очереди и перескакивает на начало списка.
-                return if (active.currentScreenTitle == "Мне нравится" &&
-                    (DeezerLikesStore.tracks.isNotEmpty() || YtmLikesStore.tracks.isNotEmpty())
-                ) {
+                // Keep the queue in the same order as the combined likes list, even for SoundCloud alone.
+                return if (active.currentScreenTitle == "Мне нравится") {
                     catalogLikedFullTracks + active.loadedTracks
                 } else {
                     active.loadedTracks
@@ -2384,7 +2379,6 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             )
         }
 
-    /** Каталоговые лайки (Deezer + YouTube Music) одним списком — общий порядок UI. */
     val catalogLikedFullTracks: List<FullTrackInfo>
         get() = deezerLikedFullTracks + ytmLikedFullTracks + CloudLikes.tracks
 

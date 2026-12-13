@@ -242,7 +242,7 @@ fun DesktopPlayerBar(
                     ) {
                         CompactPlayerAction(
                             if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            if (state.isFavorite) "Убрать из любимых" else "Добавить в любимые",
+                            trackLikeLabel(state.isFavorite),
                             actions.onToggleFavorite,
                             active = state.isFavorite
                         )

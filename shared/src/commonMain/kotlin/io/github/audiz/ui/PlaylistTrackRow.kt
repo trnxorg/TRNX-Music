@@ -1,10 +1,8 @@
 package io.github.audiz.ui
 
 import io.github.audiz.soundcloud.SoundCloud
-import io.github.audiz.TrackLikeSource
 import io.github.audiz.favoriteId
 import io.github.audiz.isTrackFavorite
-import io.github.audiz.trackLikeSource
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -110,8 +108,7 @@ internal fun PlaylistTrackRow(
     onDownload: (() -> Unit)? = null,
 ) {
     val toggleLikeFromLocal = LocalToggleTrackLike.current
-    val likeSource = trackLikeSource(track.favoriteId())
-    val resolvedToggleLike = onToggleLike ?: if (likeSource != null && toggleLikeFromLocal != null) {
+    val resolvedToggleLike = onToggleLike ?: if (toggleLikeFromLocal != null && track.favoriteId() != null) {
         { toggleLikeFromLocal(track) }
     } else {
         null
@@ -237,7 +234,6 @@ internal fun PlaylistTrackRow(
                         trailingContent?.invoke()
                         PlaylistTrackMenu(
                             cloudId = SoundCloud.selected(track.id),
-                            localFavorite = likeSource != null && likeSource != TrackLikeSource.YANDEX,
                             onAddToPlaylist = onAddToPlaylist,
                             onQueue = onQueue,
                             onRemove = onRemove,
@@ -414,7 +410,6 @@ private fun PlaylistTrackThumbnail(
 @Composable
 private fun PlaylistTrackMenu(
     cloudId: Long?,
-    localFavorite: Boolean,
     onAddToPlaylist: (() -> Unit)?,
     onQueue: (() -> Unit)?,
     onRemove: (() -> Unit)?,
@@ -440,14 +435,7 @@ private fun PlaylistTrackMenu(
             extraMenuItems?.invoke { expanded = false }
             if (onToggleLike != null) {
                 DropdownMenuItem(
-                    text = {
-                        Text(when {
-                            localFavorite && isLiked -> "Убрать из избранного TRNX"
-                            localFavorite -> "В избранное TRNX"
-                            isLiked -> "Убрать из любимых"
-                            else -> "Добавить в любимые"
-                        }, maxLines = 2)
-                    },
+                    text = { Text(trackLikeLabel(isLiked), maxLines = 2) },
                     leadingIcon = {
                         Icon(
                             imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,

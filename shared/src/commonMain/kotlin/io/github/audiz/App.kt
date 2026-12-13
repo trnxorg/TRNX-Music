@@ -312,7 +312,7 @@ fun App() {
                 onAddToPlaylist = {
                     searchViewModel.playerActionTrack()?.let { dialog = AppDialog.AddToPlaylist(it) }
                 },
-                onToggleFavorite = if (playerState.canToggleFavorite(handheld = isCarUi)) {
+                onToggleFavorite = if (playerState.canToggleFavorite) {
                     searchViewModel::toggleLikeCurrentTrack
                 } else null,
                 onManageTrackRemoval = {
@@ -752,8 +752,6 @@ fun App() {
                             // Позиция скролла восстанавливается при возврате из альбома
                             listIdentity = searchViewModel.currentScreenTitle + "#" + searchViewModel.likesTab,
                             tracks = if (searchViewModel.currentScreenTitle == "Мне нравится" && searchViewModel.likesTab == 0) {
-                                // Лайки каталогов (Deezer + YouTube Music) идут первыми
-                                // в общей вкладке «Треки» (в Яндекс не отправляются)
                                 searchViewModel.catalogLikedFullTracks + displayedTracks
                             } else displayedTracks,
                             canLoadMore = !isWaveQueue && searchViewModel.canLoadMore,
