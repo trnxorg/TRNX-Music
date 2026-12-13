@@ -28,8 +28,6 @@ import io.github.audiz.models.toTrackInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullAlbumInfo
-import io.github.audiz.models.TrackInfo
-import io.github.audiz.models.TrackArtistInfo
 import io.github.audiz.models.PlaylistInfo
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.LrcParser
@@ -2295,49 +2293,32 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             } + fullTracks.map { TypedResult("track", track = it.toTrackInfo()) }
         }
         if (target.source == SearchSource.DEEZER) {
-            val deezerArtists = withContext(DispatcherIO) {
-                runCatching { io.github.audiz.fckcensor.DeezerClient.searchArtists(query) }
-                    .onFailure { if (it is CancellationException) throw it }
-                    .getOrDefault(emptyList())
+            val (deezerArtists, deezerAlbums, deezerTracks) = coroutineScope {
+                val artists = async(DispatcherIO) { DeezerClient.searchArtists(query) }
+                val albums = async(DispatcherIO) { DeezerClient.searchAlbums(query) }
+                val tracks = async(DispatcherIO) { DeezerClient.searchTracks(query) }
+                Triple(artists.await(), albums.await(), tracks.await())
             }
-            val deezerTracks = withContext(DispatcherIO) {
-                runCatching { io.github.audiz.fckcensor.DeezerClient.searchTracks(query) }
-                    .onFailure { if (it is CancellationException) throw it }
-                    .getOrDefault(emptyList())
-            }
-            deezerTracks.forEach { dz ->
-                // Регистрируем контекст сразу, чтобы резолв работал
-                // даже если плеер не найдёт трек в списках поиска.
-                runCatching {
-                    io.github.audiz.fckcensor.YtmFallback.registerTrack(
-                        "dz:${dz.id}",
-                        FullTrackInfo(
-                            id = "dz:${dz.id}",
-                            title = dz.title,
-                            durationMs = dz.durationSec * 1000,
-                            artists = listOf(FullArtistInfo(id = 0, name = dz.artistName)),
-                            coverUri = dz.coverUrl,
-                        ),
-                    )
-                }
-            }
+            val fullTracks = deezerTracks.map { it.toFullTrackInfo() }
+            registerDeezerContexts(fullTracks)
             return deezerArtists.map { da ->
                 TypedResult(
                     type = "artist",
                     artist = ArtistInfo(id = "dz:${da.id}", name = da.name, coverUri = da.pictureUrl),
                 )
-            } + deezerTracks.map { dz ->
+            } + deezerAlbums.map { album ->
                 TypedResult(
-                    type = "track",
-                    track = TrackInfo(
-                        id = "dz:${dz.id}",
-                        title = dz.title,
-                        durationMs = dz.durationSec * 1000,
-                        artists = listOf(TrackArtistInfo(id = 0, name = dz.artistName)),
-                        coverUri = dz.coverUrl,
+                    type = "album",
+                    album = AlbumInfo(
+                        id = -album.id,
+                        title = album.title,
+                        year = album.releaseDate?.take(4)?.toIntOrNull(),
+                        trackCount = album.nbTracks,
+                        coverUri = album.coverUrl,
+                        artistName = album.artistName,
                     ),
                 )
-            }
+            } + fullTracks.map { TypedResult("track", track = it.toTrackInfo()) }
         }
         return withContext(DispatcherIO) { repository.searchFull(query, target.filter.key) }
     }

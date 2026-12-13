@@ -105,6 +105,7 @@ internal fun CompactEntityRow(
     artistId: String? = null,
     coverUrl: String? = null,
     coverType: ContentType = ContentType.ALBUM,
+    titleLines: Int = 1,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val shape = RoundedCornerShape(12.dp)
@@ -136,7 +137,7 @@ internal fun CompactEntityRow(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = titleLines,
                 overflow = TextOverflow.Ellipsis
             )
             val metaText = meta.filter { it.isNotBlank() }.joinToString(" · ")

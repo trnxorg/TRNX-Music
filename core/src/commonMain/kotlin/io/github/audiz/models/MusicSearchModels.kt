@@ -102,7 +102,8 @@ data class AlbumInfo(
     val title: String,
     val year: Int? = null,
     val trackCount: Int,
-    val coverUri: String? = null
+    val coverUri: String? = null,
+    val artistName: String? = null
 )
 
 @Serializable

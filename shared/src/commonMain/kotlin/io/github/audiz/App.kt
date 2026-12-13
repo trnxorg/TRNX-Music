@@ -53,6 +53,7 @@ import io.github.audiz.ui.homeFreshSources
 import io.github.audiz.ui.rememberAppNavigationState
 import io.github.audiz.ui.SearchInputField
 import io.github.audiz.ui.SearchResultsList
+import io.github.audiz.ui.rememberSearchResultsState
 import io.github.audiz.ui.ArtistTracksList
 import io.github.audiz.ui.HomeHub
 import io.github.audiz.ui.HomeHeroCoverBackdrop
@@ -233,6 +234,7 @@ fun App() {
             val showTracksScreen = searchViewModel.isTracksListVisible &&
                 (searchViewModel.isPreviewingTrackList || isWaveQueue || displayedTracks.isNotEmpty() || searchViewModel.isLoading)
             val isSearchVisible = searchViewModel.searchResult != null || searchViewModel.activeSearchQuery != null
+            val searchResultsState = rememberSearchResultsState(searchViewModel.searchResult, searchViewModel.searchTarget.source)
             val nav = rememberAppNavigationState()
             var appTopInRoot by remember { mutableFloatStateOf(0f) }
             var miniPlayerTopInRoot by remember { mutableStateOf<Float?>(null) }
@@ -650,7 +652,7 @@ fun App() {
                             if (isSearchVisible) {
                                 val response = searchViewModel.searchResult
                                 SearchResultsList(
-                                    result = response,
+                                    state = searchResultsState,
                                     loading = searchViewModel.activeSearchQuery != null,
                                     onArtistClick = { artistId ->
                                         val artistName = response?.result?.results?.firstOrNull { it.artist?.id == artistId }?.artist?.name
@@ -695,6 +697,8 @@ fun App() {
                                                 title = album.title,
                                                 year = album.year,
                                                 trackCount = album.trackCount,
+                                                coverUri = album.coverUri,
+                                                artistName = album.artistName,
                                             )
                                         )
                                     }

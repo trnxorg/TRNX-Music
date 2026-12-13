@@ -83,7 +83,7 @@ internal fun artistAlbumListKey(album: ArtistAlbumBrief): String =
         "local:${album.artistName.orEmpty().lowercase()}\u0000${album.title.lowercase()}"
     }
 
-private fun playlistTrackCountLabel(count: Int): String {
+internal fun playlistTrackCountLabel(count: Int): String {
     val noun = when {
         count % 100 in 11..14 -> "треков"
         count % 10 == 1 -> "трек"
@@ -252,27 +252,41 @@ fun ArtistTracksList(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = title,
-                    modifier = Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "· " + when {
-                        isLoading && tracks.isEmpty() -> "Загрузка…"
-                        isLoading -> "Обновление…"
-                        tracks.isEmpty() -> "Нет треков"
-                        total > tracks.size -> "${tracks.size} из $total"
-                        else -> playlistTrackCountLabel(total)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val countLabel = when {
+                    isLoading && tracks.isEmpty() -> "Загрузка…"
+                    isLoading -> "Обновление…"
+                    tracks.isEmpty() -> "Нет треков"
+                    total > tracks.size -> "${tracks.size} из $total"
+                    else -> playlistTrackCountLabel(total)
+                }
+                val deezer = title.startsWith("Deezer: ") && (dzArtistLike != null || albumLike != null)
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = if (deezer) title.removePrefix("Deezer: ") else title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (deezer) {
+                        Text(
+                            text = "Deezer · $countLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (!deezer) {
+                    Text(
+                        text = "· $countLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 val sortBadge = sortOrder.shortBadge()
                 if (sortBadge != null && onSelectSortField != null) {
                     Surface(

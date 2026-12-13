@@ -13,6 +13,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -140,28 +142,23 @@ object DeezerClient {
         }.distinctBy { it.id }
     }
 
-    /** Поиск исполнителей Deezer (/search/artist). */
-    suspend fun searchArtists(query: String, limit: Int = 25): List<DeezerArtist> {
+    suspend fun searchArtists(query: String, limit: Int = 25): List<DeezerArtist> =
+        searchEntries("artist", query, limit, ::parseArtist).distinctBy { it.id }
+
+    suspend fun searchAlbums(query: String, limit: Int = 25): List<DeezerAlbum> =
+        searchEntries("album", query, limit) { parseAlbum(it, fallbackArtist = null) }
+            .filter { it.id > 0L }.distinctBy { it.id }
+
+    private suspend fun <T : Any> searchEntries(
+        type: String,
+        query: String,
+        limit: Int,
+        parse: (JsonObject) -> T?,
+    ): List<T> {
         if (query.isBlank()) return emptyList()
-        return try {
-            val response = client.get("https://api.deezer.com/search/artist") {
-                parameter("q", query)
-                parameter("limit", limit)
-                header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
-            }
-            if (response.status.value !in 200..299) return emptyList()
-            val root = json.parseToJsonElement(response.bodyAsText()).jsonObject
-            val data = root["data"]?.jsonArray ?: return emptyList()
-            data.mapNotNull { el ->
-                val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
-                parseArtist(obj)
-            }.distinctBy { it.id }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            CoreLogger.d("DeezerClient", "Поиск исполнителей Deezer не удался: ${e.message}")
-            emptyList()
-        }
+        val root = getJson("https://api.deezer.com/search/$type", limit, query = query)
+        val rows = root?.get("data") as? JsonArray ?: return emptyList()
+        return rows.mapNotNull { row -> runCatching { parse(row.jsonObject) }.getOrNull() }
     }
 
     /** Топ-треки исполнителя (/artist/{id}/top). */
@@ -336,9 +333,15 @@ object DeezerClient {
         return tracks to next
     }
 
-    private suspend fun getJson(url: String, limit: Int?, index: Int? = null): kotlinx.serialization.json.JsonObject? {
+    private suspend fun getJson(
+        url: String,
+        limit: Int?,
+        index: Int? = null,
+        query: String? = null,
+    ): JsonObject? {
         return try {
             val response = client.get(url) {
+                if (query != null) parameter("q", query)
                 if (limit != null) parameter("limit", limit)
                 if (index != null && index > 0) parameter("index", index)
                 header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")

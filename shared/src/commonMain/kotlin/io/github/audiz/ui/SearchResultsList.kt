@@ -1,12 +1,20 @@
 package io.github.audiz.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
@@ -15,6 +23,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.Alignment
@@ -23,6 +33,10 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +49,8 @@ import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.isLocal
 import io.github.audiz.player.PlaybackQueueManager
 import io.github.audiz.search.SearchFilter
+import io.github.audiz.search.SearchResultSections
+import io.github.audiz.search.SearchSource
 
 @Composable
 internal fun SearchTabsBar(filters: List<SearchFilter>, selected: SearchFilter, onSelect: (SearchFilter) -> Unit) {
@@ -53,9 +69,22 @@ internal fun SearchTabsBar(filters: List<SearchFilter>, selected: SearchFilter, 
     }
 }
 
+internal class SearchResultsState(val sections: SearchResultSections, val listState: LazyListState) {
+    var expanded by mutableStateOf(sections.initiallyExpanded)
+}
+
+// Remember the selection and scroll offset while the artist or album screen is open.
 @Composable
-fun SearchResultsList(
-    result: YandexMusicResponse?,
+internal fun rememberSearchResultsState(result: YandexMusicResponse?, source: SearchSource): SearchResultsState {
+    val listState = remember(result?.result?.text, source) { LazyListState() }
+    return remember(result, source) {
+        SearchResultsState(SearchResultSections(result?.result?.results.orEmpty(), source == SearchSource.DEEZER), listState)
+    }
+}
+
+@Composable
+internal fun SearchResultsList(
+    state: SearchResultsState,
     onArtistClick: (String) -> Unit,
     onPlaylistClick: (PlaylistInfo) -> Unit,
     onAlbumClick: ((albumId: Long, albumTitle: String) -> Unit)? = null,
@@ -84,7 +113,7 @@ fun SearchResultsList(
     loading: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
+    val listState = state.listState
     val visibleTrackIndices by listState.rememberVisiblePlaylistTrackIndices()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -94,34 +123,20 @@ fun SearchResultsList(
         focusManager.clearFocus()
     }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            dismissKeyboard()
-        }
+    // A D-pad focus move also scrolls the list. Only a touch drag should clear focus.
+    val dragging by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragging) {
+        if (dragging) dismissKeyboard()
     }
 
-    val displayItems = remember(result) {
-        result?.result?.results?.filter { item ->
-            when (item.type) {
-                "track" -> item.track != null
-                "artist" -> item.artist != null
-                "playlist" -> item.playlist != null
-                "album" -> item.album != null
-                "wave" -> item.wave != null
-                else -> false
-            }
-        } ?: emptyList()
-    }
-
-    LaunchedEffect(result?.result?.text) {
-        if (displayItems.isNotEmpty()) {
-            listState.scrollToItem(0)
-        }
-    }
+    val sections = state.sections
+    val expanded = state.expanded
+    val displayItems = remember(sections, expanded) { sections.visibleRows(expanded) }
+    val hasGroups = sections.groups.isNotEmpty()
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val narrowRows = maxWidth < 360.dp
-        if (loading && displayItems.isEmpty()) {
+        if (loading && sections.isEmpty) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -138,7 +153,7 @@ fun SearchResultsList(
                     )
                 }
             }
-        } else if (!loading && displayItems.isEmpty()) {
+        } else if (!loading && sections.isEmpty) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = "Ничего не найдено",
@@ -152,11 +167,34 @@ fun SearchResultsList(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
+                if (hasGroups) {
+                    item(key = "deezer-groups") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            sections.groups.forEach { (group, rows) ->
+                                DeezerGroupButton(
+                                    group = group,
+                                    count = rows.size,
+                                    expanded = expanded == group,
+                                    compact = narrowRows,
+                                    modifier = Modifier.weight(if (narrowRows && group == SearchFilter.ARTIST) 1.25f else 1f),
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        state.expanded = if (expanded == group) null else group
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 itemsIndexed(displayItems) { index, item ->
                     val firstTrack = displayItems.getOrNull(index - 1)?.type != "track"
                     val lastTrack = displayItems.getOrNull(index + 1)?.type != "track"
-                    val loadThumbnail by remember(index, listState, item.type) {
-                        derivedStateOf { item.type == "track" && index in visibleTrackIndices }
+                    val listIndex = if (hasGroups) index + 1 else index
+                    val loadThumbnail by remember(listIndex, listState, item.type) {
+                        derivedStateOf { item.type == "track" && listIndex in visibleTrackIndices }
                     }
                     Column {
                         ResultCard(
@@ -219,6 +257,59 @@ fun SearchResultsList(
                 }
             }
             PlatformScrollbar(state = listState, modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+        }
+    }
+}
+
+@Composable
+private fun DeezerGroupButton(
+    group: SearchFilter,
+    count: Int,
+    expanded: Boolean,
+    compact: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.semantics {
+            role = Role.Button
+            stateDescription = if (expanded) "Развёрнуто" else "Свёрнуто"
+        },
+        onClick = onClick,
+        interactionSource = interactions,
+        shape = RoundedCornerShape(14.dp),
+        color = if (expanded) colors.primaryContainer else colors.surfaceContainerHigh,
+        contentColor = if (expanded) colors.onPrimaryContainer else colors.onSurface,
+        border = if (focused) BorderStroke(2.dp, colors.primary) else null,
+    ) {
+        Row(
+            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = if (compact) 8.dp else 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
+        ) {
+            if (!compact) {
+                Icon(
+                    if (group == SearchFilter.ARTIST) Icons.Filled.Person else Icons.Filled.Album,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = group.label,
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!compact) Text(count.toString(), style = MaterialTheme.typography.labelMedium)
+            Icon(
+                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -341,10 +432,12 @@ private fun ResultCard(
                 title = album.title.ifBlank { "Без названия" },
                 coverUrl = album.coverUri,
                 coverType = ContentType.ALBUM,
+                titleLines = if (narrowTrack && album.artistName != null) 2 else 1,
                 typeLabel = listOfNotNull("Альбом", album.year?.takeIf { it > 0 }?.toString()).joinToString(" · "),
                 typeColor = searchTypeColor("album"),
-                meta = listOf(
-                    if (album.trackCount > 0) "${album.trackCount} треков" else ""
+                meta = listOfNotNull(
+                    album.artistName?.takeIf { it.isNotBlank() },
+                    album.trackCount.takeIf { it > 0 }?.let(::playlistTrackCountLabel),
                 ),
                 onClick = { onAlbumClick?.invoke(album.id, album.title) },
                 trailing = if (onToggleAlbumLike != null) {
