@@ -12,7 +12,6 @@ import io.github.audiz.api.MusicRepository
 import io.github.audiz.clearAllDownloadedMusic
 import io.github.audiz.clearPlaylistsCache
 import io.github.audiz.copyFileToDirectPath
-import io.github.audiz.copyFileToFolder
 import io.github.audiz.deleteTrackFile
 import io.github.audiz.loadAppConfig
 import io.github.audiz.localFileExists
@@ -20,12 +19,12 @@ import io.github.audiz.inspectLocalAudioFile
 import io.github.audiz.player.LocalTrackResolver
 import io.github.audiz.saveAppConfig
 import io.github.audiz.saveFileToDirectPath
-import io.github.audiz.saveTrackToFolder
 import io.github.audiz.models.BatchTrackDownloadInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.isLocalTrackId
 import io.github.audiz.ui.CoverImageLoader
 import io.github.audiz.util.AudioMetadataTagger
+import io.github.audiz.util.AudioTags
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -522,28 +521,23 @@ class DownloadManager(
             }
             if (existing != null) return existing
             if (isLocalTrackId(trackId)) return TrackDownloadFailure("Файл отсутствует на диске")
-            val audioData = if (batchInfo != null && canUseBatchLink(trackId)) {
-                repository.downloadTrackAudioFromInfo(batchInfo)
-            } else {
-                repository.downloadTrackAudio(trackId, quality = quality)
-            }
-            val extension = DownloadedAudioWriter.fileExtension(audioData)
-            val taggedBytes = prepareAndTagAudio(
-                trackId = trackId,
-                cleanTitle = cleanTitle,
-                cleanArtist = cleanArtist,
-                extension = extension,
-                rawAudioBytes = audioData.result,
-                albumTitle = albumTitle,
-                year = year,
-                coverUri = coverUri,
-                coverBytesOverride = coverBytesOverride,
-                skipCoverFetch = skipCoverFetch,
+            val youtube = repository.youtubeDownload(trackId)
+            val tags = resolveTags(
+                trackId, cleanTitle, cleanArtist, albumTitle, year, coverUri, coverBytesOverride, skipCoverFetch,
             )
-
-            if (key != downloadKey(trackId)) return TrackDownloadFailure("Версия изменилась. Повторите загрузку")
-            val savedPath = withContext(DispatcherIO) {
-                writer.savePrepared(quality, cleanArtist, cleanTitle, taggedBytes.extension, taggedBytes.bytes, key, duration)
+            val savedPath = if (youtube != null) {
+                writer.saveYoutube(trackId, youtube, quality, tags, key, duration)
+            } else {
+                val audioData = if (batchInfo != null && canUseBatchLink(trackId)) {
+                    repository.downloadTrackAudioFromInfo(batchInfo)
+                } else {
+                    repository.downloadTrackAudio(trackId, quality = quality)
+                }
+                val tagged = tags.prepare(audioData)
+                if (key != downloadKey(trackId)) return TrackDownloadFailure("Версия изменилась. Повторите загрузку")
+                withContext(DispatcherIO) {
+                    writer.savePrepared(quality, cleanArtist, cleanTitle, tagged.extension, tagged.bytes, key, duration)
+                }
             }
             if (notifyDownloadChanged) downloadVersion++
             if (getPlayingTrackId() == trackId) onUpdatePlayingFilePath(savedPath)
@@ -595,31 +589,34 @@ class DownloadManager(
                         }
                 }
                 onStatusMessage("Сохранение — $title")
-                val audio = if (source == null) {
+                val key = downloadKey(track.id)
+                val youtube = if (source == null) repository.youtubeDownload(track.id) else null
+                fun exportPath(ext: String): String {
+                    if (!folder) return withAudioExtension(target, ext)
+                    val name = customName?.trim()?.takeIf(String::isNotEmpty)
+                        ?: if (artist.isEmpty()) title else "$artist — $title"
+                    return "$target/${sanitizeKeepSpaces(withAudioExtension(name, ext))}"
+                }
+                withContext(DispatcherIO) {
+                    if (source != null) {
+                        val path = exportPath(source.substringAfterLast('.', "mp3"))
+                        check(!localFileExists(path)) { "Файл уже существует — $path" }
+                        return@withContext copyFileToDirectPath(source, path)
+                    }
                     check(!track.isLocal) { "Исходный файл отсутствует" }
-                    repository.downloadTrackAudio(track.id, quality = quality)
-                } else null
-                val prepared = audio?.let {
-                    prepareAndTagAudio(
-                        track.id, title, artist, DownloadedAudioWriter.fileExtension(it), it.result, track.albums.firstOrNull()?.title,
+                    val tags = resolveTags(
+                        track.id, title, artist, track.albums.firstOrNull()?.title,
                         track.albums.firstOrNull()?.year?.toString(), track.coverUri,
                     )
-                }
-                val ext = prepared?.extension ?: source!!.substringAfterLast('.', "mp3")
-                val bytes = prepared?.bytes
-                withContext(DispatcherIO) {
-                    if (folder) {
-                        val name = customName?.trim()?.takeIf(String::isNotEmpty)
-                            ?: if (artist.isEmpty()) title else "$artist — $title"
-                        val file = sanitizeKeepSpaces(withAudioExtension(name, ext))
-                        if (source != null) copyFileToFolder(source, target, file)
-                        else saveTrackToFolder(target, file, checkNotNull(bytes))
-                    } else {
-                        val path = withAudioExtension(target, ext)
-                        check(path == target || !localFileExists(path)) { "Файл уже существует — $path" }
-                        if (source != null) copyFileToDirectPath(source, path)
-                        else saveFileToDirectPath(path, checkNotNull(bytes))
+                    if (youtube != null) {
+                        return@withContext writer.saveYoutube(
+                            track.id, youtube, quality, tags, key, track.durationMs, ::exportPath,
+                        )
                     }
+                    val prepared = tags.prepare(repository.downloadTrackAudio(track.id, quality = quality))
+                    val path = exportPath(prepared.extension)
+                    check(path == target || !localFileExists(path)) { "Файл уже существует — $path" }
+                    saveFileToDirectPath(path, prepared.bytes)
                 }.also { onStatusMessage(if (it != null) "Сохранено — $it" else "Не удалось сохранить файл") }
             } catch (e: CancellationException) {
                 throw e
@@ -631,18 +628,21 @@ class DownloadManager(
         }
     }
 
-    private suspend fun prepareAndTagAudio(
+    private suspend fun AudioTags.prepare(audio: io.github.audiz.models.DownloadedTrackAudio) =
+        AudioMetadataTagger.prepareFile(
+            audio.result, DownloadedAudioWriter.fileExtension(audio), title, artist, album, year, cover,
+        )
+
+    private suspend fun resolveTags(
         trackId: String,
         cleanTitle: String,
         cleanArtist: String,
-        extension: String,
-        rawAudioBytes: ByteArray,
         albumTitle: String? = null,
         year: String? = null,
         coverUri: String? = null,
         coverBytesOverride: ByteArray? = null,
         skipCoverFetch: Boolean = false,
-    ): AudioMetadataTagger.Prepared {
+    ): AudioTags {
         val info = findTrackInfo?.invoke(trackId)
         var effectiveCoverUri = coverUri ?: info?.coverUri
         var effectiveAlbum = albumTitle ?: info?.albums?.firstOrNull()?.title
@@ -675,15 +675,7 @@ class DownloadManager(
             }
         }
 
-        return AudioMetadataTagger.prepareFile(
-            audioBytes = rawAudioBytes,
-            extension = extension,
-            title = cleanTitle,
-            artist = cleanArtist,
-            album = effectiveAlbum,
-            year = effectiveYear,
-            coverBytes = coverBytes
-        )
+        return AudioTags(cleanTitle, cleanArtist, effectiveAlbum, effectiveYear, coverBytes)
     }
 }
 

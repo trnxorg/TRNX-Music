@@ -32,6 +32,11 @@ expect fun saveVerifiedTrackFile(
     basePath: String, artist: String, fileName: String, bytes: ByteArray, expectedDurationMs: Long = 0L,
 ): LocalAudioFileInfo
 
+internal expect suspend fun writeYoutubeFile(
+    path: String, audio: io.github.audiz.fckcensor.YoutubeAudioSource, tags: io.github.audiz.util.AudioTags,
+    expectedDurationMs: Long, beforePublish: () -> Unit,
+): LocalAudioFileInfo
+
 expect fun canWriteMusicFolder(path: String): Boolean
 
 /** Файл трека, открытый для последовательной записи кусками (без загрузки целиком в память). */

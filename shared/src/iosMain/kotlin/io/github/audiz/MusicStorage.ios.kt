@@ -824,6 +824,8 @@ actual fun getLocalCoverArtUrl(pathOrUri: String): String? {
     return "file://$cleanPath"
 }
 
-
-
-
+// The Android YouTube download engine is not installed on iOS.
+internal actual suspend fun writeYoutubeFile(
+    path: String, audio: io.github.audiz.fckcensor.YoutubeAudioSource, tags: io.github.audiz.util.AudioTags,
+    expectedDurationMs: Long, beforePublish: () -> Unit,
+): LocalAudioFileInfo = error("Загрузка YouTube недоступна на этой платформе")

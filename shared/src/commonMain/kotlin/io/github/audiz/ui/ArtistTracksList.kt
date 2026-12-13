@@ -259,18 +259,22 @@ fun ArtistTracksList(
                     total > tracks.size -> "${tracks.size} из $total"
                     else -> playlistTrackCountLabel(total)
                 }
-                val deezer = title.startsWith("Deezer: ") && (dzArtistLike != null || albumLike != null)
+                val catalog = when {
+                    title.startsWith("Deezer: ") && (dzArtistLike != null || albumLike != null) -> "Deezer"
+                    title.startsWith("YouTube Music: ") && (ytmArtistLike != null || albumLike != null) -> "YouTube Music"
+                    else -> null
+                }
                 Column(modifier = Modifier.weight(1f, fill = false)) {
                     Text(
-                        text = if (deezer) title.removePrefix("Deezer: ") else title,
+                        text = if (catalog != null) title.removePrefix("$catalog: ") else title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (deezer) {
+                    if (catalog != null) {
                         Text(
-                            text = "Deezer · $countLabel",
+                            text = "$catalog · $countLabel",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -278,7 +282,7 @@ fun ArtistTracksList(
                         )
                     }
                 }
-                if (!deezer) {
+                if (catalog == null) {
                     Text(
                         text = "· $countLabel",
                         style = MaterialTheme.typography.bodySmall,

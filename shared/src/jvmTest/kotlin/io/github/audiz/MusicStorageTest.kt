@@ -1,6 +1,11 @@
 package io.github.audiz
 
 import io.github.audiz.util.AudioHeaderParser
+import io.github.audiz.fckcensor.YoutubeAudioSource
+import io.github.audiz.fckcensor.YoutubeReadFailure
+import io.github.audiz.util.AudioTags
+import kotlinx.coroutines.CancellationException
+import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
@@ -166,6 +171,52 @@ oD44KQAAAAAAAAAAAACrAQAAIInTTQB+KpvwIQAC/l2gPjgpAAAAAAAAAAAAAL0BAAAFf5dNAH4qm/Ah
 AAAAzgoAAEDl7hkAXirr5CEARhBaUBSAkwIAAAAAAAAAAABwzgGQc7lOZB3d8soDPolquVUAOTuecAMu9kQP6MeTgIkqAAAQY/Bp
 u32G222fr8cwmMJAwBCgr+ajvLadshwpfq3ZKWs7r/h1xX5bu/PWX2t2shyv+FY2wmPxdECHBzzgAUAD
 """)
+
+    @Test
+    fun streamingOpusPublishesOnlyCompleteAudioAndKeepsExistingFiles() = kotlinx.coroutines.runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("mix-stream").toFile()
+        val target = File(dir, "Mix.opus")
+        val tags = AudioTags("Микс", "Artist", "Album", "2026", ByteArray(91000) { it.toByte() })
+        // A trailing 512 KiB EBML Void forces a second range after the audio packets.
+        val void = byteArrayOf(0xec.toByte(), 0x28, 0, 0) + ByteArray(524288)
+        val data = realWebMBytes + void
+        fun source(failure: Exception? = null) = YoutubeAudioSource(data.size.toLong(), "webm", 160) { start, end ->
+            if (start > 0) {
+                if (failure != null) throw failure
+                assertFalse(target.exists())
+                assertTrue(scanDownloadedTrackPaths(dir.path).isEmpty())
+            }
+            data.copyOfRange(start.toInt(), end.toInt() + 1)
+        }
+        try {
+            assertFailsWith<YoutubeReadFailure> {
+                writeYoutubeFile(target.path, source(java.io.IOException("disconnect")), tags, 1000) {}
+            }
+            assertTrue(dir.listFiles()!!.isEmpty())
+            assertFailsWith<CancellationException> {
+                writeYoutubeFile(target.path, source(CancellationException()), tags, 1000) {}
+            }
+            assertTrue(dir.listFiles()!!.isEmpty())
+            assertFailsWith<YoutubeReadFailure> {
+                writeYoutubeFile(target.path, source(), tags, 3600000) {}
+            }
+            assertTrue(dir.listFiles()!!.isEmpty())
+            assertFailsWith<IllegalStateException> {
+                writeYoutubeFile(target.path, source(), tags, 1000) { error("version changed") }
+            }
+            assertTrue(dir.listFiles()!!.isEmpty())
+            val result = writeYoutubeFile(target.path, source(), tags, 1000) { assertFalse(target.exists()) }
+            assertEquals(1000L, result.durationMs)
+            assertEquals("Микс", AudioHeaderParser.extractAudioMetadata(target).title)
+            kotlin.test.assertContentEquals(tags.cover, AudioHeaderParser.extractCoverArtBytes(target))
+            assertEquals(listOf(target), dir.listFiles()?.toList())
+            val bytes = target.readBytes()
+            assertFailsWith<IllegalStateException> { writeYoutubeFile(target.path, source(), tags, 1000) {} }
+            kotlin.test.assertContentEquals(bytes, target.readBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 
     @Test
     fun opusDownloadsKeepDurationAndStoreCommentsAcrossOggPages() = kotlinx.coroutines.runBlocking {

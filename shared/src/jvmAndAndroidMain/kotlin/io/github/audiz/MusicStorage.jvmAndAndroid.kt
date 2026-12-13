@@ -12,6 +12,12 @@ import io.github.audiz.models.PersonalPlaylistItemData
 import io.github.audiz.models.PlaylistInfo
 import io.github.audiz.util.AppLogger
 import io.github.audiz.util.AudioHeaderParser
+import io.github.audiz.fckcensor.YoutubeAudioSource
+import io.github.audiz.fckcensor.YoutubeReadFailure
+import io.github.audiz.util.AudioTags
+import io.github.audiz.util.writeTagged
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -261,6 +267,46 @@ private fun writeTrackAtomically(outputFile: File, bytes: ByteArray, expectedDur
         // и восстанавливается при ошибке, а не удаляется до успешной публикации.
         publishTrackFile(part, outputFile)
         return outputFile
+    } finally {
+        if (part.exists()) part.delete()
+    }
+}
+
+internal expect fun notifyMusicScanner(path: String)
+
+/** No private storage fallback here: exported audio must be readable by other players. */
+internal actual suspend fun writeYoutubeFile(
+    path: String, audio: YoutubeAudioSource, tags: AudioTags,
+    expectedDurationMs: Long, beforePublish: () -> Unit,
+): LocalAudioFileInfo {
+    val target = File(path)
+    val dir = requireNotNull(target.parentFile)
+    check(dir.isDirectory || dir.mkdirs()) { "Не удалось создать папку для музыки" }
+    check(!target.exists()) { "Файл уже существует — $path" }
+    val space = dir.usableSpace
+    check(space <= 0L || space >= audio.length) { "Недостаточно места для записи" }
+    // Android shared Music needs a permitted audio suffix. Both library scans ignore this pattern.
+    val part = File(dir, "yam-download.${System.nanoTime()}.part.${target.extension}")
+    check(part.createNewFile()) { "Не удалось создать временный файл" }
+    try {
+        FileOutputStream(part).use { stream ->
+            val output = stream.buffered(128 * 1024)
+            audio.writeTagged(tags, output::write)
+            output.flush()
+            stream.fd.sync()
+        }
+        val info = inspectLocalAudioFile(part.absolutePath)
+        if (!info.isValid) throw YoutubeReadFailure(info.error ?: "Файл не прошёл проверку")
+        io.github.audiz.download.audioDurationMismatchError(expectedDurationMs, info.durationMs)?.let {
+            throw YoutubeReadFailure(it)
+        }
+        currentCoroutineContext().ensureActive()
+        beforePublish()
+        // Same directory, no overwrite and no second copy on the card.
+        java.nio.file.Files.move(part.toPath(), target.toPath())
+        io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+        notifyMusicScanner(target.absolutePath)
+        return info.copy(path = target.absolutePath)
     } finally {
         if (part.exists()) part.delete()
     }

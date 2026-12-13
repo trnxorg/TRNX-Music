@@ -78,7 +78,7 @@ internal class SearchResultsState(val sections: SearchResultSections, val listSt
 internal fun rememberSearchResultsState(result: YandexMusicResponse?, source: SearchSource): SearchResultsState {
     val listState = remember(result?.result?.text, source) { LazyListState() }
     return remember(result, source) {
-        SearchResultsState(SearchResultSections(result?.result?.results.orEmpty(), source == SearchSource.DEEZER), listState)
+        SearchResultsState(SearchResultSections(result?.result?.results.orEmpty(), source), listState)
     }
 }
 
@@ -168,13 +168,13 @@ internal fun SearchResultsList(
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
                 if (hasGroups) {
-                    item(key = "deezer-groups") {
+                    item(key = "music-groups") {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             sections.groups.forEach { (group, rows) ->
-                                DeezerGroupButton(
+                                MusicGroupButton(
                                     group = group,
                                     count = rows.size,
                                     expanded = expanded == group,
@@ -262,7 +262,7 @@ internal fun SearchResultsList(
 }
 
 @Composable
-private fun DeezerGroupButton(
+private fun MusicGroupButton(
     group: SearchFilter,
     count: Int,
     expanded: Boolean,
@@ -281,12 +281,12 @@ private fun DeezerGroupButton(
         onClick = onClick,
         interactionSource = interactions,
         shape = RoundedCornerShape(14.dp),
-        color = if (expanded) colors.primaryContainer else colors.surfaceContainerHigh,
+        color = wallpaperPanelColor(if (expanded) colors.primaryContainer else colors.surfaceContainerHigh),
         contentColor = if (expanded) colors.onPrimaryContainer else colors.onSurface,
         border = if (focused) BorderStroke(2.dp, colors.primary) else null,
     ) {
         Row(
-            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = if (compact) 8.dp else 12.dp),
+            modifier = Modifier.heightIn(min = if (compact) 40.dp else 48.dp).padding(horizontal = if (compact) 8.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
         ) {
@@ -432,7 +432,7 @@ private fun ResultCard(
                 title = album.title.ifBlank { "Без названия" },
                 coverUrl = album.coverUri,
                 coverType = ContentType.ALBUM,
-                titleLines = if (narrowTrack && album.artistName != null) 2 else 1,
+                titleLines = if (narrowTrack) 2 else 1,
                 typeLabel = listOfNotNull("Альбом", album.year?.takeIf { it > 0 }?.toString()).joinToString(" · "),
                 typeColor = searchTypeColor("album"),
                 meta = listOfNotNull(

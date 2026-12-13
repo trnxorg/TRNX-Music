@@ -141,7 +141,17 @@ internal class TrackPreloader(
                 // 3. Скачиваем трек в фоне (fallback для сред без прокси)
                 if (DownloadMemoryGuard.isAlbumActive) return@launch
                 println("⚡ [Предзагрузка] Фоновое скачивание трека: $cleanTitle ($cleanArtist) [Качество: $selectedQuality]")
-                val audioData = repository.downloadTrackAudio(targetTrackId, quality = selectedQuality, forLibrary = isRecordToDisk())
+                if (isRecordToDisk()) {
+                    val path = audioWriter.recordYoutube(targetTrackId, cleanTitle, cleanArtist, selectedQuality, null)
+                    if (path != null) {
+                        onTrackSavedToDisk?.invoke()
+                        if (plannedNextTrackId() == targetTrackId) {
+                            preloadedAudio = PreloadedAudio(targetTrackId, null, selectedQuality, path)
+                        }
+                        return@launch
+                    }
+                }
+                val audioData = repository.downloadTrackAudio(targetTrackId, quality = selectedQuality)
                 if (DownloadMemoryGuard.isAlbumActive) return@launch
 
                 if (plannedNextTrackId() != targetTrackId) {

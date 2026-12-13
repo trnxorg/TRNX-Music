@@ -52,3 +52,9 @@ actual fun saveMusicStoragePath(path: String) {
 actual fun loadMusicStoragePath(): String? {
     return AppContextHolder.loadStoragePath()
 }
+
+internal actual fun notifyMusicScanner(path: String) {
+    runCatching {
+        android.media.MediaScannerConnection.scanFile(AppContextHolder.appContext, arrayOf(path), null, null)
+    }.onFailure { io.github.audiz.util.AppLogger.w("MusicStorage", "Не удалось обновить медиатеку Android") }
+}

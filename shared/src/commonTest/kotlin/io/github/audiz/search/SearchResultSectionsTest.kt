@@ -17,8 +17,14 @@ class SearchResultSectionsTest {
     private val results = listOf(artist, first, album, second)
 
     @Test
-    fun deezerShowsTracksFirstAndOnlyOneExpandedGroup() {
-        val sections = SearchResultSections(results, groupDeezer = true)
+    fun bothCatalogsShowTracksFirstAndOnlyOneExpandedGroup() {
+        val sections = SearchResultSections(results, SearchSource.DEEZER)
+        val music = SearchResultSections(results, SearchSource.YOUTUBE_MUSIC)
+        assertEquals(sections.groups, music.groups)
+        assertNull(music.initiallyExpanded)
+        for (group in listOf(null, SearchFilter.ARTIST, SearchFilter.ALBUM)) {
+            assertEquals(sections.visibleRows(group), music.visibleRows(group))
+        }
         assertNull(sections.initiallyExpanded)
         assertEquals(listOf(SearchFilter.ARTIST, SearchFilter.ALBUM), sections.groups.keys.toList())
         assertEquals(listOf(first, second), sections.visibleRows(null))
@@ -29,7 +35,7 @@ class SearchResultSectionsTest {
 
     @Test
     fun onlyValidGroupsAreShownAndEmptyTrackListOpensFirstGroup() {
-        val sections = SearchResultSections(listOf(TypedResult("artist"), album), groupDeezer = true)
+        val sections = SearchResultSections(listOf(TypedResult("artist"), album), SearchSource.DEEZER)
         assertEquals(setOf(SearchFilter.ALBUM), sections.groups.keys)
         assertEquals(SearchFilter.ALBUM, sections.initiallyExpanded)
         assertEquals(listOf(album), sections.visibleRows(sections.initiallyExpanded))
@@ -38,15 +44,23 @@ class SearchResultSectionsTest {
 
     @Test
     fun trackOnlyOrEmptyResultsNeedNoButtons() {
-        val tracks = SearchResultSections(listOf(first, second), groupDeezer = true)
+        val tracks = SearchResultSections(listOf(first, second), SearchSource.DEEZER)
         assertTrue(tracks.groups.isEmpty())
         assertEquals(listOf(first, second), tracks.visibleRows(null))
-        assertTrue(SearchResultSections(listOf(TypedResult("album")), groupDeezer = true).isEmpty)
+        assertTrue(SearchResultSections(listOf(TypedResult("album")), SearchSource.DEEZER).isEmpty)
+    }
+
+    @Test
+    fun albumSubtitleShowsArtistAndYearOnce() {
+        assertEquals(AlbumDetails("Daft Punk", 2001), musicAlbumDetails("Album • Daft Punk • 2001"))
+        assertEquals(AlbumDetails("Daft Punk", null), musicAlbumDetails("Daft Punk"))
+        assertEquals(AlbumDetails("1975", null), musicAlbumDetails("1975"))
+        assertEquals(AlbumDetails(null, null), musicAlbumDetails(null))
     }
 
     @Test
     fun otherCatalogsKeepTheirOrder() {
-        val sections = SearchResultSections(results, groupDeezer = false)
+        val sections = SearchResultSections(results, SearchSource.YANDEX)
         assertTrue(sections.groups.isEmpty())
         assertEquals(results, sections.visibleRows(null))
     }

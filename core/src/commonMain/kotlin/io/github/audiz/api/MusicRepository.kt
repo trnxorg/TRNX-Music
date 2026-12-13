@@ -3,7 +3,7 @@ package io.github.audiz.api
 import io.github.audiz.fckcensor.YoutubeEngines
 import io.github.audiz.fckcensor.YtmCatalog
 import io.github.audiz.fckcensor.YtmFallback
-import io.github.audiz.fckcensor.downloadYoutubeAudio
+import io.github.audiz.fckcensor.YoutubeDownload
 import io.github.audiz.fckcensor.youtubeAudioId
 import io.github.audiz.models.*
 import kotlinx.coroutines.CancellationException
@@ -152,26 +152,27 @@ class MusicRepository(
         return track.coverUri?.takeIf { it.isNotBlank() }
     }
 
+    fun youtubeDownload(trackId: String): YoutubeDownload? {
+        val engine = YoutubeEngines.installed ?: return null
+        val videoId = youtubeAudioId(trackId, YtmFallback.getOverride(trackId)) ?: return null
+        return YoutubeDownload(
+            videoId,
+            direct = { YtmCatalog.downloadStreams(videoId) },
+            alternative = { engine.audioStreams(videoId) },
+            sizeOf = mediaStreamClient::fetchContentSize,
+            fetchRange = { stream, start, end ->
+                mediaStreamClient.fetchEncryptedRange(stream.url, start, end, stream.userAgent)
+            },
+        )
+    }
+
     suspend fun downloadTrackAudio(
         trackId: String,
         quality: String = "1",
         customTimestamp: String? = null,
-        forLibrary: Boolean = true,
     ): DownloadedTrackAudio {
-        io.github.audiz.fckcensor.YtmFallback.pinnedYandexId(trackId)?.let {
+        YtmFallback.pinnedYandexId(trackId)?.let {
             return mediaStreamClient.downloadTrackAudio(it, quality, customTimestamp)
-        }
-        val videoId = youtubeAudioId(trackId, YtmFallback.getOverride(trackId))
-        val engine = YoutubeEngines.installed
-        if (forLibrary && videoId != null && engine != null) {
-            return downloadYoutubeAudio(
-                direct = { YtmCatalog.downloadStreams(videoId) },
-                alternative = { engine.audioStreams(videoId) },
-                sizeOf = mediaStreamClient::fetchContentSize,
-                fetchRange = { stream, start, end ->
-                    mediaStreamClient.fetchEncryptedRange(stream.url, start, end, stream.userAgent)
-                },
-            )
         }
         // FckCensor: Deezer-треки (dz:), треки YouTube Music (ytm:) и треки с
         // выбранным источником качаем только из их источника — валидной

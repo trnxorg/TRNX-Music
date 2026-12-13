@@ -1,15 +1,15 @@
 package io.github.audiz.util
 
 /** Reader for single-track WebM audio. Unexpected layouts are kept in the original container. */
-internal class WebmOpus(private val data: ByteArray) {
-    private var pos = 0
+internal class WebmOpus(private val input: AudioInput) {
+    private val pos get() = input.position
     private var track = -1L
     private var padding = 0
-    private var packets = 0
+    private var hasPackets = false
 
-    private fun byte(): Int = data[pos++].toInt() and 255
+    private suspend fun byte() = input.byte()
 
-    private fun vint(id: Boolean = false): Long {
+    private suspend fun vint(id: Boolean = false): Long {
         val first = byte()
         val width = first.countLeadingZeroBits() - 23
         require(width in 1..(if (id) 4 else 8))
@@ -18,28 +18,28 @@ internal class WebmOpus(private val data: ByteArray) {
         return if (!id && value == (1L shl (7 * width)) - 1) -1 else value
     }
 
-    private fun number(end: Int): Long {
-        require(end - pos in 1..8)
+    private suspend fun number(end: Long): Long {
+        require(end - pos in 1L..8L)
         var value = 0L
         while (pos < end) value = (value shl 8) or byte().toLong()
         return value
     }
 
-    private inline fun children(end: Int, read: (Int, Int) -> Unit) {
+    private suspend inline fun children(end: Long, read: (Int, Long) -> Unit) {
         while (pos < end) {
             val id = vint(id = true).toInt()
             val length = vint()
             val next = if (length == -1L && id == 0x18538067) end else {
-                require(length in 0L..(end - pos).toLong())
-                pos + length.toInt()
+                require(length in 0L..(end - pos))
+                pos + length
             }
             read(id, next)
             require(pos <= next)
-            pos = next
+            input.skip(next - pos)
         }
     }
 
-    private fun trackEntry(end: Int): ByteArray {
+    private suspend fun trackEntry(end: Long): ByteArray {
         require(track == -1L)
         var opus = false
         var header: ByteArray? = null
@@ -47,10 +47,10 @@ internal class WebmOpus(private val data: ByteArray) {
         children(end) { id, next ->
             when (id) {
                 0xD7 -> track = number(next)
-                0x86 -> opus = next - pos == 6 && data.decodeToString(pos, next) == "A_OPUS"
+                0x86 -> opus = next - pos == 6L && input.bytes(6).decodeToString() == "A_OPUS"
                 0x63A2 -> {
-                    require(next - pos in 19..512)
-                    header = data.copyOfRange(pos, next)
+                    require(next - pos in 19L..512L)
+                    header = input.bytes((next - pos).toInt())
                 }
                 0x56AA -> delay = samples(number(next))
                 0x6D80 -> error("Unsupported track encoding")
@@ -71,16 +71,17 @@ internal class WebmOpus(private val data: ByteArray) {
         return ((ns * 48_000 + 500_000_000) / 1_000_000_000).toInt()
     }
 
-    private fun block(end: Int, writer: OggOpus) {
+    private suspend fun block(end: Long, writer: OggOpus) {
         require(padding == 0 && vint() == track)
-        pos += 2 // relative timecode
+        input.skip(2) // relative timecode
         val flags = byte()
         require(flags and 6 == 0 && pos < end) // YouTube audio uses one Opus packet per block.
-        require(++packets <= 1_000_000)
-        writer.audio(data, pos, end - pos)
+        require(end - pos < 65025)
+        input.opusPacket((end - pos).toInt(), writer)
+        hasPackets = true
     }
 
-    private fun cluster(end: Int, writer: OggOpus) {
+    private suspend fun cluster(end: Long, writer: OggOpus) {
         children(end) { id, next ->
             when (id) {
                 0xA3 -> block(next, writer)
@@ -98,19 +99,19 @@ internal class WebmOpus(private val data: ByteArray) {
         }
     }
 
-    fun remux(tags: ByteArray): ByteArray {
+    suspend fun remux(tags: ByteArray, write: AudioOutput) {
         var output: OggOpus? = null
-        children(data.size) { id, end ->
+        children(input.size) { id, end ->
             if (id == 0x18538067) children(end) { element, limit ->
                 when (element) {
                     0x1654AE6B -> children(limit) { tag, next ->
-                        if (tag == 0xAE) output = OggOpus(data.size, trackEntry(next), tags)
+                        if (tag == 0xAE) output = OggOpus(trackEntry(next), tags, write)
                     }
                     0x1F43B675 -> cluster(limit, requireNotNull(output))
                 }
             }
         }
-        require(packets > 0)
+        require(hasPackets)
         return requireNotNull(output).finish(padding)
     }
 }

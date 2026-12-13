@@ -315,9 +315,12 @@ object YtmCatalog {
         node["flexColumns"]?.jsonArray?.getOrNull(i)?.jsonObject
             ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject?.get("text")
 
-    private fun fixedCol(node: JsonObject, i: Int): JsonElement? =
-        node["fixedColumns"]?.jsonArray?.getOrNull(i)?.jsonObject
-            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject?.get("text")
+    private fun fixedCol(node: JsonObject, i: Int): JsonElement? {
+        val column = node["fixedColumns"]?.jsonArray?.getOrNull(i) as? JsonObject ?: return null
+        val renderer = column["musicResponsiveListItemFixedColumnRenderer"]
+            ?: column["musicResponsiveListItemFlexColumnRenderer"]
+        return (renderer as? JsonObject)?.get("text")
+    }
 
     private fun thumbOf(node: JsonObject): String? {
         val arr = node["thumbnail"]?.jsonObject
@@ -334,19 +337,40 @@ object YtmCatalog {
             ?.get("navigationEndpoint")?.jsonObject?.get("browseEndpoint")?.jsonObject
             ?.get("browseId")?.jsonPrimitive?.content
 
-    private fun trackOf(node: JsonObject): YtmTrack? {
+    private val durationLabel = Regex("""(?:[0-9]+:)?[0-9]{1,3}:[0-5][0-9]""")
+
+    internal fun trackOf(node: JsonObject): YtmTrack? {
         val videoId = node["playlistItemData"]?.jsonObject?.get("videoId")?.jsonPrimitive?.content
             ?: return null
         val title = textRuns(flexCol(node, 0)).trim()
         if (title.isBlank()) return null
-        val artistName = textRuns(flexCol(node, 1)).trim().ifBlank { "Unknown" }
-        val albumTitle = textRuns(flexCol(node, 2)).trim().takeIf { it.isNotBlank() }
-        val durText = textRuns(fixedCol(node, 0)).trim()
+        // WEB_REMIX groups artists, album and duration in one column. The next one is play count.
+        // On artist and album pages the same renderer can use separate columns instead.
+        val subtitle = flexCol(node, 1)
+        val fields = textRuns(subtitle).split('•').map(String::trim).filter(String::isNotEmpty)
+        val inlineDuration = fields.lastOrNull()?.takeIf(durationLabel::matches)
+        val fixedDuration = textRuns(fixedCol(node, 0)).trim()
+        val runs = (subtitle as? JsonObject)?.get("runs") as? JsonArray
+        val links = runs.orEmpty().mapNotNull { item ->
+            val run = item as? JsonObject ?: return@mapNotNull null
+            val id = run["navigationEndpoint"]?.jsonObject?.get("browseEndpoint")?.jsonObject
+                ?.get("browseId")?.jsonPrimitive?.content ?: return@mapNotNull null
+            val text = run["text"]?.jsonPrimitive?.content?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
+            id to text
+        }
+        val artists = links.filter { it.first.startsWith("UC") }
+        val artistName = artists.joinToString(", ") { it.second }.ifBlank { fields.firstOrNull() ?: "Unknown" }
+        val albumTitle = links.firstOrNull { it.first.startsWith("MPRE") }?.second ?: when {
+            inlineDuration != null -> if (fields.size == 3 && artists.isEmpty()) fields[1] else null
+            fields.size <= 1 -> textRuns(flexCol(node, 2)).trim().takeIf(String::isNotBlank)
+            else -> null
+        }
+        val durText = fixedDuration.takeIf(durationLabel::matches) ?: inlineDuration.orEmpty()
         return YtmTrack(
             videoId = videoId,
             title = title,
             artistName = artistName,
-            artistBrowseId = browseIdOf(node, 1),
+            artistBrowseId = artists.firstOrNull()?.first ?: browseIdOf(node, 1),
             durationSec = parseDuration(durText),
             coverUrl = thumbOf(node),
             albumTitle = albumTitle,
@@ -975,7 +999,7 @@ object YtmCatalog {
                     async {
                         try {
                             withTimeoutOrNull(if (compareAll) 4_500L else PLAYER_ATTEMPT_TIMEOUT_MS) {
-                                requestPlayerStream(videoId, ctx, metadata, compareAll)
+                                requestPlayerStream(videoId, ctx, metadata)
                             } ?: PlayerAttempt(ctx.name, null, "${ctx.name}: таймаут попытки")
                         } catch (e: CancellationException) {
                             throw e
@@ -1024,7 +1048,6 @@ object YtmCatalog {
         videoId: String,
         ctx: ClientCtx,
         metadata: PlayerMetadata?,
-        forDownload: Boolean,
     ): PlayerAttempt {
         val body = buildJsonObject {
             put("context", buildJsonObject {
@@ -1136,14 +1159,13 @@ object YtmCatalog {
             )
         }
         val candidates = preferredAudio(audioStreams, platformRequiresMp4Audio)
-            .filter { !forDownload || (it.contentLength ?: 0L) <= YOUTUBE_MAX_BYTES }
         if (candidates.isEmpty()) {
             return PlayerAttempt(ctx.name, null, "${ctx.name}: нет совместимой отдельной аудиодорожки")
         }
         val probeErrors = ArrayList<String>()
         for (candidate in candidates.take(4)) {
             val (verified, probeError) = probeStream(candidate, ctx)
-            if (verified != null && (!forDownload || (verified.contentLength ?: 0L) <= YOUTUBE_MAX_BYTES)) {
+            if (verified != null) {
                 return PlayerAttempt(ctx.name, verified, "")
             }
             probeErrors.add(probeError ?: "поток не читается")

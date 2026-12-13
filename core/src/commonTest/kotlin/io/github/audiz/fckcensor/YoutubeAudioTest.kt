@@ -6,9 +6,57 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
 class YoutubeAudioTest {
+    // A small in-memory test sink. Production writes each block to disk.
+    private suspend fun downloadYoutubeAudio(
+        direct: suspend () -> List<AudioStream>,
+        alternative: suspend () -> List<AudioStream>,
+        sizeOf: suspend (String) -> Long?,
+        fetchRange: suspend (AudioStream, Long, Long) -> ByteArray,
+    ) = YoutubeDownload("abcdEFG1234", direct, alternative, sizeOf, fetchRange).save { source ->
+        val bytes = ByteArray(source.length.toInt())
+        var pos = 0
+        while (pos < bytes.size) {
+            val chunk = source.read(pos.toLong())
+            chunk.copyInto(bytes, pos)
+            pos += chunk.size
+        }
+        io.github.audiz.models.DownloadedTrackAudio(bytes, source.extension, source.bitrate)
+    }
+
     private val aac = AudioStream("a", "audio/mp4", 128000, 65536)
     private val opus = AudioStream("b", "audio/webm; codecs=opus", 155000, 65536)
     private val data = ByteArray(65536).apply { byteArrayOf(26, 69, -33, -93).copyInto(this) }
+
+    @Test
+    fun songColumnsKeepPlaysOutOfTheAlbumAndDuration() {
+        fun parse(subtitle: String, extra: String, fixed: String) = YtmCatalog.trackOf(
+            kotlinx.serialization.json.Json.parseToJsonElement("""
+            {
+              "playlistItemData":{"videoId":"abcdEFG1234"},
+              "flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Harder"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[$subtitle]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"$extra"}]}}}
+              ],
+              "fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":{"simpleText":"$fixed"}}}]
+            }
+            """) as kotlinx.serialization.json.JsonObject,
+        )!!
+        val combined = parse("""
+            {"text":"Daft Punk","navigationEndpoint":{"browseEndpoint":{"browseId":"UC11"}}},
+            {"text":" • "},{"text":"Discovery","navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_42"}}},
+            {"text":" • "},{"text":"3:47"}
+        """, "403 млн прослушиваний", "")
+        val separate = parse("""{"text":"Daft Punk"}""", "Discovery", "3:47")
+        for (track in listOf(combined, separate)) {
+            assertEquals("Daft Punk", track.artistName)
+            assertEquals("Discovery", track.albumTitle)
+            assertEquals(227L, track.durationSec)
+        }
+        val mix = parse("""{"text":"Artist • 1:04:36"}""", "5 млн просмотров", "")
+        assertNull(mix.albumTitle)
+        assertEquals(3876L, mix.durationSec)
+    }
 
     @Test
     fun keepsExactSelectionAndSkipsOtherPlatforms() {
@@ -65,16 +113,38 @@ class YoutubeAudioTest {
     }
 
     @Test
-    fun retriesSameVideoOnTruncationAndSkipsOversizedAndDuplicateUrls() = runBlocking {
+    fun retriesSameVideoOnTruncationAndSkipsDuplicateUrls() = runBlocking {
         val fetched = mutableListOf<String>()
-        val large = opus.copy(url = "too-big", bitrate = 256000, contentLength = YOUTUBE_MAX_BYTES + 1)
         val broken = opus.copy(url = "short", bitrate = 180000)
-        val audio = downloadYoutubeAudio({ listOf(broken, large) }, { listOf(opus, broken) }, { null }) { stream, _, _ ->
+        val audio = downloadYoutubeAudio({ listOf(broken) }, { listOf(opus, broken) }, { null }) { stream, _, _ ->
             fetched.add(stream.url)
             if (stream == broken) data.copyOf(100) else data
         }
         assertEquals(listOf("short", "b"), fetched)
         assertEquals(155, audio.bitrate)
+    }
+
+    @Test
+    fun longMixKeepsBestFormatAndUsesLongOffsets() = runBlocking {
+        val length = 3_000_000_000L
+        val mix = opus.copy(contentLength = length)
+        val calls = mutableListOf<Long>()
+        val download = YoutubeDownload("abcdEFG1234", { listOf(aac) }, { listOf(mix) }, { null }) { stream, start, end ->
+            assertEquals(mix, stream)
+            calls.add(start)
+            assertEquals(length - 1, end)
+            ByteArray(150)
+        }
+        download.save {
+            assertEquals(length, it.length)
+            assertEquals(150, it.read(length - 150).size)
+        }
+        assertEquals(listOf(length - 150), calls)
+        var attempts = 0
+        assertFailsWith<IllegalStateException> {
+            download.save<Unit> { attempts++; error("ENOSPC") }
+        }
+        assertEquals(1, attempts)
     }
 
     @Test

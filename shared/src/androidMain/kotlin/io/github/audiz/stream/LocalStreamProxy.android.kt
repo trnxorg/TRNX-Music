@@ -150,6 +150,15 @@ actual object LocalStreamProxy {
                 }
 
                 val repo = repository ?: return@launch
+                if (repo.youtubeDownload(trackId) != null) {
+                    val resolver = io.github.audiz.player.LocalTrackResolver { storagePath }
+                    val previous = resolver.findLocalTrackFile(trackId, cleanArtist, title.trim(), quality)
+                    if (key != downloadKey(trackId)) return@launch
+                    val path = previous ?: DownloadedAudioWriter(repo, resolver) { null }
+                        .recordYoutube(trackId, title.trim(), cleanArtist, quality, null)
+                    if (path != null && key == downloadKey(trackId)) onTrackSavedCallback?.invoke(trackId, path)
+                    return@launch
+                }
                 val totalSize = meta.totalSizeBytes
                 if (totalSize <= 0L) return@launch
 

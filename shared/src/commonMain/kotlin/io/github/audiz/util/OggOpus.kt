@@ -3,9 +3,8 @@ package io.github.audiz.util
 import kotlin.random.Random
 
 /** RFC 7845. Only the container and comment header change, never the Opus packets. */
-internal class OggOpus(inputSize: Int, head: ByteArray, tags: ByteArray) {
+internal class OggOpus(head: ByteArray, tags: ByteArray, private val write: AudioOutput) {
     private val serial = Random.nextInt()
-    private val output = AudioMetadataTagger.ByteArrayBuilder(inputSize + tags.size + 4096)
     private val header = ByteArray(27 + 255)
     private val payload = ByteArray(255 * 255)
     private var sequence = 0
@@ -29,8 +28,8 @@ internal class OggOpus(inputSize: Int, head: ByteArray, tags: ByteArray) {
         header[26] = segments.toByte()
         val crc = checksum(payload, used, checksum(header, 27 + segments, 0))
         header.putLE(22, crc.toLong(), 4)
-        output.write(header, 0, 27 + segments)
-        output.write(payload, 0, used)
+        write(header, 0, 27 + segments)
+        write(payload, 0, used)
         used = 0
         segments = 0
         pageStart = granule
@@ -68,10 +67,9 @@ internal class OggOpus(inputSize: Int, head: ByteArray, tags: ByteArray) {
         granule += packetSamples(data, start, length)
     }
 
-    fun finish(discard: Int): ByteArray {
+    fun finish(discard: Int) {
         require(segments > 0 && discard in 0..(granule - pageStart))
         flush(4, granule - discard)
-        return output.toByteArray()
     }
 
     companion object {
@@ -89,7 +87,8 @@ internal class OggOpus(inputSize: Int, head: ByteArray, tags: ByteArray) {
             val first = pageEnd()
             val head = data.copyOfRange(27 + (data[26].toInt() and 255), first)
             require(head.size in 19..512 && head.decodeToString(0, 8) == "OpusHead")
-            val writer = OggOpus(data.size, head, tags)
+            val output = AudioMetadataTagger.ByteArrayBuilder(data.size + tags.size + 4096)
+            val writer = OggOpus(head, tags, output::write)
             pos = first
             val comments = pos + 27 + (data[pos + 26].toInt() and 255)
             require(data.decodeToString(comments, comments + 8) == "OpusTags")
@@ -107,10 +106,10 @@ internal class OggOpus(inputSize: Int, head: ByteArray, tags: ByteArray) {
                 page.putLE(18, writer.sequence++.toLong(), 4)
                 page.putLE(22, 0, 4)
                 page.putLE(22, checksum(page, page.size, 0).toLong(), 4)
-                writer.output.write(page)
+                output.write(page)
                 pos = end
             }
-            return writer.output.toByteArray()
+            return output.toByteArray()
         }
 
         // RFC 6716 section 3.1, durations in samples at the Ogg Opus clock of 48 kHz.

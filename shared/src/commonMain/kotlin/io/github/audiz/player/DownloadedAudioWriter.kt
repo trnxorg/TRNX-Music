@@ -1,6 +1,12 @@
 package io.github.audiz.player
 
+import io.github.audiz.DispatcherIO
 import io.github.audiz.api.MusicRepository
+import io.github.audiz.fckcensor.YoutubeDownload
+import io.github.audiz.sanitizeDirName
+import io.github.audiz.util.AudioTags
+import io.github.audiz.writeYoutubeFile
+import kotlinx.coroutines.withContext
 import io.github.audiz.models.DownloadedTrackAudio
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.saveVerifiedTrackFile
@@ -37,6 +43,48 @@ internal class DownloadedAudioWriter(
         val displayTitle = LocalTrackResolver.formatTrackTitle(title, findTrackInfo(trackId)?.version)
         val taggedBytes = tagAudio(trackId, displayTitle, artist, extension, audio.result, coverUri)
         return savePrepared(quality, artist, displayTitle, taggedBytes.extension, taggedBytes.bytes, downloadKey(trackId))
+    }
+
+    suspend fun saveYoutube(
+        trackId: String,
+        request: YoutubeDownload,
+        quality: String,
+        tags: AudioTags,
+        key: String?,
+        expectedDurationMs: Long,
+        exportPath: ((String) -> String)? = null,
+    ): String = withContext(DispatcherIO) {
+        val label = if (key == null) tags.title else "${tags.title} [$key]"
+        val directory = sanitizeDirName(tags.artist.ifBlank { "Unknown Artist" })
+        require(directory != "." && directory != "..")
+        val base = qualityBasePath(quality)
+        val beforeWrite = LocalTrackResolver.globalCacheVersion
+        val saved = request.save { source ->
+            val extension = if (source.extension == "webm") "opus" else source.extension
+            val path = exportPath?.invoke(extension) ?: "$base/$directory/${fileName(tags.artist, label, extension)}"
+            writeYoutubeFile(path, source, tags, expectedDurationMs) {
+                check(key == downloadKey(trackId)) { "Версия изменилась. Повторите загрузку" }
+            }
+        }
+        if (exportPath == null) localTrackResolver.rememberSaved(saved.path, beforeWrite)
+        saved.path
+    }
+
+    /** Also used if playback falls back to a file instead of the streaming proxy. */
+    suspend fun recordYoutube(
+        trackId: String, title: String, artist: String, quality: String, coverUri: String?,
+    ): String? {
+        val key = downloadKey(trackId)
+        val request = repository.youtubeDownload(trackId) ?: return null
+        val info = findTrackInfo(trackId)
+        val album = info?.albums?.firstOrNull()
+        val cover = CoverImageLoader.formatCoverUrl(coverUri ?: info?.coverUri, 600)
+            ?: "https://i.ytimg.com/vi/${request.videoId}/hqdefault.jpg"
+        val tags = AudioTags(
+            LocalTrackResolver.formatTrackTitle(title, info?.version), artist, album?.title,
+            album?.year?.toString(), repository.fetchImageBytes(cover),
+        )
+        return saveYoutube(trackId, request, quality, tags, key, info?.durationMs ?: 0L)
     }
 
     fun savePrepared(

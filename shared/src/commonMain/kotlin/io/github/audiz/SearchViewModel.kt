@@ -73,6 +73,7 @@ import io.github.audiz.tracklist.TrackListSortField
 import io.github.audiz.util.AppLogger
 import io.github.audiz.search.PlaylistTrackIndex
 import io.github.audiz.search.SearchSource
+import io.github.audiz.search.musicAlbumDetails
 import io.github.audiz.search.SearchTarget
 import io.github.audiz.search.SearchFilter
 import io.github.audiz.search.SearchSuggestion
@@ -2193,7 +2194,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     fun onLikesTabChange(tab: Int) {
         likesTab = tab.coerceIn(0, 2)
         when (likesTab) {
-            0 -> registerDeezerContexts(catalogLikedFullTracks)
+            0 -> registerCatalogTracks(catalogLikedFullTracks)
             1, 2 -> loadFavoritesTabs()
         }
     }
@@ -2248,79 +2249,57 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 io.github.audiz.fckcensor.YoutubeRecovery.attempt("Поиск", { engine.search(query) }) { builtIn() }
             }
             val tracks = rows.map { it.toFullTrackInfo() }
-            registerDeezerContexts(tracks)
+            registerCatalogTracks(tracks)
             return tracks.map { TypedResult("track", track = it.toTrackInfo()) }
         }
-        if (target.source == SearchSource.YOUTUBE_MUSIC) {
-            suspend fun <T> section(type: SearchFilter, load: suspend () -> List<T>): List<T> {
-                if (!target.includes(type)) return emptyList()
-                return try {
+        if (!target.source.hasMusicGroups) {
+            return withContext(DispatcherIO) { repository.searchFull(query, target.filter.key) }
+        }
+        val music = target.source == SearchSource.YOUTUBE_MUSIC
+        return coroutineScope {
+            // A slow or unavailable category must not discard successful results from the others.
+            fun <T> section(load: suspend () -> List<T>) = async(DispatcherIO) {
+                try {
                     withTimeoutOrNull(12_000) { load() }.orEmpty()
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
-                    if (target.filter != SearchFilter.ALL) throw e
+                } catch (_: Exception) {
                     emptyList()
                 }
             }
-            val (ytmArtists, ytmAlbums, ytmTracks) = coroutineScope {
-                val artists = async(DispatcherIO) { section(SearchFilter.ARTIST) { YtmCatalog.searchArtists(query) } }
-                val albums = async(DispatcherIO) { section(SearchFilter.ALBUM) { YtmCatalog.searchAlbums(query) } }
-                val tracks = async(DispatcherIO) { section(SearchFilter.TRACK) { YtmCatalog.searchTracks(query) } }
-                Triple(artists.await(), albums.await(), tracks.await())
+            val artists = section {
+                if (music) YtmCatalog.searchArtists(query).map {
+                    ArtistInfo(id = "${YtmCatalog.TRACK_ID_PREFIX}${it.browseId}", name = it.name, coverUri = it.pictureUrl)
+                } else DeezerClient.searchArtists(query).map {
+                    ArtistInfo(id = "dz:${it.id}", name = it.name, coverUri = it.pictureUrl)
+                }
             }
-            val fullTracks = ytmTracks.map { it.toFullTrackInfo() }
-            registerDeezerContexts(fullTracks)
-            return ytmArtists.map { ya ->
-                TypedResult(
-                    type = "artist",
-                    artist = ArtistInfo(
-                        id = "${io.github.audiz.fckcensor.YtmCatalog.TRACK_ID_PREFIX}${ya.browseId}",
-                        name = ya.name,
-                        coverUri = ya.pictureUrl,
-                    ),
-                )
-            } + ytmAlbums.map { yal ->
-                TypedResult(
-                    type = "album",
-                    album = AlbumInfo(
-                        id = io.github.audiz.YtmLikesStore.registerMarker(yal.browseId),
-                        title = yal.title,
-                        trackCount = 0,
-                        coverUri = yal.coverUrl,
-                    ),
-                )
-            } + fullTracks.map { TypedResult("track", track = it.toTrackInfo()) }
-        }
-        if (target.source == SearchSource.DEEZER) {
-            val (deezerArtists, deezerAlbums, deezerTracks) = coroutineScope {
-                val artists = async(DispatcherIO) { DeezerClient.searchArtists(query) }
-                val albums = async(DispatcherIO) { DeezerClient.searchAlbums(query) }
-                val tracks = async(DispatcherIO) { DeezerClient.searchTracks(query) }
-                Triple(artists.await(), albums.await(), tracks.await())
-            }
-            val fullTracks = deezerTracks.map { it.toFullTrackInfo() }
-            registerDeezerContexts(fullTracks)
-            return deezerArtists.map { da ->
-                TypedResult(
-                    type = "artist",
-                    artist = ArtistInfo(id = "dz:${da.id}", name = da.name, coverUri = da.pictureUrl),
-                )
-            } + deezerAlbums.map { album ->
-                TypedResult(
-                    type = "album",
-                    album = AlbumInfo(
-                        id = -album.id,
-                        title = album.title,
-                        year = album.releaseDate?.take(4)?.toIntOrNull(),
-                        trackCount = album.nbTracks,
+            val albums = section {
+                if (music) YtmCatalog.searchAlbums(query).map { album ->
+                    val details = musicAlbumDetails(album.artistName)
+                    AlbumInfo(
+                        id = YtmLikesStore.registerMarker(album.browseId), title = album.title,
+                        trackCount = 0, year = details.year, artistName = details.artist,
                         coverUri = album.coverUrl,
-                        artistName = album.artistName,
-                    ),
-                )
-            } + fullTracks.map { TypedResult("track", track = it.toTrackInfo()) }
+                    )
+                } else DeezerClient.searchAlbums(query).map { album ->
+                    AlbumInfo(
+                        id = -album.id, title = album.title, trackCount = album.nbTracks,
+                        year = album.releaseDate?.take(4)?.toIntOrNull(), artistName = album.artistName,
+                        coverUri = album.coverUrl,
+                    )
+                }
+            }
+            val tracks = section {
+                if (music) YtmCatalog.searchTracks(query).map { it.toFullTrackInfo() }
+                else DeezerClient.searchTracks(query).map { it.toFullTrackInfo() }
+            }
+            val fullTracks = tracks.await()
+            registerCatalogTracks(fullTracks)
+            artists.await().map { TypedResult("artist", artist = it) } +
+                albums.await().map { TypedResult("album", album = it) } +
+                fullTracks.map { TypedResult("track", track = it.toTrackInfo()) }
         }
-        return withContext(DispatcherIO) { repository.searchFull(query, target.filter.key) }
     }
 
     /** Альбомы текущего экрана исполнителя (подгружаются из Яндекс Музыки). */
@@ -2748,7 +2727,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             coverUri = coverUrl ?: fallbackCover,
         )
 
-    private fun registerDeezerContexts(tracks: List<FullTrackInfo>) {
+    private fun registerCatalogTracks(tracks: List<FullTrackInfo>) {
         tracks.forEach { t ->
             runCatching { io.github.audiz.fckcensor.YtmFallback.registerTrack(t.id, t) }
         }
@@ -2806,7 +2785,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 // Лечим сохранённый ранее лайк без обложки (v1.6.6 и раньше она терялась)
                 card?.pictureUrl?.let { DeezerLikesStore.updateArtistPicture(dzArtistId, it) }
                 val tracks = top.map { it.toFullTrackInfo() }
-                registerDeezerContexts(tracks)
+                registerCatalogTracks(tracks)
                 // Запоминаем координатор ИМЕННО этой страницы артиста: пока
                 // пользователь просто смотрит список, страница — превью, а
                 // trackListNavigation.active — чужая играющая очередь. Дописывать
@@ -2841,7 +2820,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                                 return@getArtistAllTracks
                             }
                             val full = batch.map { it.toFullTrackInfo() }
-                            registerDeezerContexts(full)
+                            registerCatalogTracks(full)
                             target.appendCustomTracks(full)
                         }
                     } catch (e: CancellationException) {
@@ -2892,7 +2871,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                     artistName = album.artistName,
                 )
                 val tracks = dzTracks.map { it.toFullTrackInfo(album.coverUrl) }
-                registerDeezerContexts(tracks)
+                registerCatalogTracks(tracks)
                 browseTrackList(
                     LastPlaybackSession(
                         type = LastPlaybackType.ALBUM,
@@ -2921,7 +2900,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             artists = listOf(FullArtistInfo(id = 0, name = track.artist)),
             coverUri = track.coverUrl,
         )
-        registerDeezerContexts(listOf(full))
+        registerCatalogTracks(listOf(full))
         playTrack(full.id, track.title, track.artist)
     }
 
@@ -2988,7 +2967,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 openedYtmArtist = YtmLikesStore.YtArtist(browseId, name, card?.pictureUrl)
                 card?.pictureUrl?.let { YtmLikesStore.updateArtistPicture(browseId, it) }
                 val full = tracks.map { it.toFullTrackInfo() }
-                registerDeezerContexts(full)
+                registerCatalogTracks(full)
                 browseTrackList(
                     LastPlaybackSession(
                         type = LastPlaybackType.ARTIST,
@@ -3042,7 +3021,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                     artistName = card?.artistName,
                 )
                 val full = tracks.map { it.toFullTrackInfo() }
-                registerDeezerContexts(full)
+                registerCatalogTracks(full)
                 browseTrackList(
                     LastPlaybackSession(
                         type = LastPlaybackType.ALBUM,
@@ -3071,7 +3050,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             artists = listOf(FullArtistInfo(id = 0, name = track.artist)),
             coverUri = track.coverUrl,
         )
-        registerDeezerContexts(listOf(full))
+        registerCatalogTracks(listOf(full))
         playTrack(full.id, track.title, track.artist)
     }
 
@@ -3122,7 +3101,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         // Подгружаем любимых исполнителей/альбомы для вкладок экрана «Мне нравится»
         loadFavoritesTabs()
         // Контексты каталоговых лайков — чтобы трек играл по тапу без предварительного поиска
-        registerDeezerContexts(catalogLikedFullTracks)
+        registerCatalogTracks(catalogLikedFullTracks)
     }
 
     fun loadHistory(restoreTrackId: String? = null) = browseOrRestore(
@@ -3430,7 +3409,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                     errorMessage = "Deezer не вернул доступные треки альбома"
                     return@launchSafe
                 }
-                registerDeezerContexts(tracks)
+                registerCatalogTracks(tracks)
                 playbackManager.releasePreloadedAudioForHeavyDownload()
                 downloadManager.downloadAlbum(
                     tracks = tracks,

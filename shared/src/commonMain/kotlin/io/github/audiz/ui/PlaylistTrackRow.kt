@@ -2,6 +2,8 @@ package io.github.audiz.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
@@ -125,7 +127,9 @@ internal fun PlaylistTrackRow(
     val localFilePath = track.realId?.takeIf(::isLocalTrackId) ?: track.id.takeIf(::isLocalTrackId)
     val albumId = track.albums.firstOrNull()?.id?.takeIf { it > 0L }
 
+    var focused by remember(track.id) { mutableStateOf(false) }
     val playbackModifier = if (onActivate == null) Modifier else Modifier
+        .onFocusChanged { focused = it.isFocused }
         .clickable(
             role = Role.Button,
             onClickLabel = if (isPlaying) "Пауза" else "Воспроизвести",
@@ -140,6 +144,7 @@ internal fun PlaylistTrackRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(if (isActive) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
+                .then(if (focused) Modifier.border(2.dp, colors.primary, shape) else Modifier)
                 .then(playbackModifier)
                 .padding(start = if (leadingContent != null) 4.dp else 12.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
                 .heightIn(min = 54.dp),
@@ -188,7 +193,7 @@ internal fun PlaylistTrackRow(
                         )
                         AiTrackBadge(track.id, track.artists)
                     }
-                    Row(
+                    if (album.isBlank()) Spacer(Modifier.size(0.dp)) else Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = if (albumId != null && onAlbumClick != null) {
@@ -205,9 +210,8 @@ internal fun PlaylistTrackRow(
                                 modifier = Modifier.size(12.dp),
                             )
                         }
-                        val albumName = album.ifBlank { "—" }
                         Text(
-                            text = if (narrow) albumName else "Альбом: $albumName",
+                            text = album,
                             style = MaterialTheme.typography.bodySmall,
                             color = if (albumId != null && onAlbumClick != null) colors.primary else colors.onSurfaceVariant,
                             maxLines = 1,
@@ -248,14 +252,14 @@ internal fun PlaylistTrackRow(
                 val textWidth = (width - controls.width - 8.dp.roundToPx()).coerceAtLeast(0)
                 val wideTextConstraints = rowConstraints.copy(maxWidth = width - 4.dp.roundToPx().coerceAtMost(width))
                 val artistConstraints = rowConstraints.copy(maxWidth = textWidth)
-                val titlePlaceable = titleLine.measure(if (narrow) wideTextConstraints else artistConstraints)
+                val titlePlaceable = titleLine.measure(if (narrow && album.isNotBlank()) wideTextConstraints else artistConstraints)
                 val artistPlaceable = artistLine.measure(artistConstraints)
                 val albumPlaceable = albumLine.measure(if (narrow) wideTextConstraints else artistConstraints)
                 val metadataHeight = titlePlaceable.height + artistPlaceable.height + albumPlaceable.height
                 val height = constraints.constrainHeight(maxOf(metadataHeight, controls.height))
                 val textTop = (height - metadataHeight) / 2
                 val artistTop = textTop + titlePlaceable.height
-                val controlsCenter = if (narrow) artistTop + artistPlaceable.height / 2 else height / 2
+                val controlsCenter = if (narrow && album.isNotBlank()) artistTop + artistPlaceable.height / 2 else height / 2
                 val controlsTop = (controlsCenter - controls.height / 2).coerceIn(0, (height - controls.height).coerceAtLeast(0))
 
                 layout(width, height) {

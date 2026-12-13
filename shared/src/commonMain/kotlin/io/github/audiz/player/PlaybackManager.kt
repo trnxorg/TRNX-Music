@@ -854,7 +854,6 @@ class PlaybackManager(
         thisJob = scope.launch {
             val cleanArtist = targetArtistName.trim()
             val cleanTitle = targetTrackTitle.trim()
-            val musicStoragePath = localTrackResolver.getMusicStoragePath()
             val selectedQuality = getSelectedQuality()
             var isStreamingStarted = false
             try {
@@ -984,32 +983,17 @@ class PlaybackManager(
                     return@launch
                 }
 
-                val audioData = if (isPreloadedInMemory) {
-                    println("⚡ [Предзагрузка] Используем готовое аудио из памяти для: $cleanTitle")
-                    preloaded.audioData
-                } else {
-                    repository.downloadTrackAudio(targetTrackId, quality = selectedQuality, forLibrary = isRecordToDisk())
-                }
+                val download = preparePlaybackDownload(
+                    targetTrackId, cleanTitle, cleanArtist, selectedQuality,
+                    if (isPreloadedInMemory) preloaded.audioData else null,
+                )
                 preloader.clearAudio()
 
                 trackId = targetTrackId
                 albumId = resolvedAlbumId
                 trackTitle = cleanTitle
                 artistName = cleanArtist
-                applyDownloadedAudioInfo(
-                    audioData, targetTrackId, selectedQuality, startPositionMs = resumePositionMs,
-                )
-
-                if (isRecordToDisk() && musicStoragePath.isNotBlank()) {
-                    val savedPath = audioWriter.save(targetTrackId, cleanTitle, cleanArtist, selectedQuality, audioData, coverUri)
-                    onTrackSavedToDisk?.invoke()
-                    currentPlayingFilePath = savedPath
-                    audioPlayer.playFromFile(savedPath, effectiveCrossfade)
-                } else {
-                    println("💾 Record to disk выключен: воспроизводим трек без сохранения в библиотеку")
-                    currentPlayingFilePath = null
-                    audioPlayer.playFromBytes(audioData.result, effectiveCrossfade)
-                }
+                playDownloaded(download, cleanTitle, cleanArtist, resumePositionMs, effectiveCrossfade)
 
                 isPlaying = true
                 isPaused = false
@@ -1072,7 +1056,6 @@ class PlaybackManager(
         thisJob = scope.launch {
             val cleanArtist = targetArtistName.trim()
             val cleanTitle = targetTrackTitle.trim()
-            val musicStoragePath = localTrackResolver.getMusicStoragePath()
             try {
                 val existingFilePath = localTrackResolver.findLocalTrackFile(
                     trackId = targetTrackId,
@@ -1157,22 +1140,11 @@ class PlaybackManager(
                 }
 
                 println("📥 Скачиваем LQ трек...")
-                val audioData = repository.downloadTrackAudio(targetTrackId, quality = "1", forLibrary = isRecordToDisk())
-
+                val download = preparePlaybackDownload(targetTrackId, cleanTitle, cleanArtist, "1")
                 trackId = targetTrackId
                 trackTitle = cleanTitle
                 artistName = cleanArtist
-                applyDownloadedAudioInfo(audioData, targetTrackId, quality = "1")
-
-                if (isRecordToDisk() && musicStoragePath.isNotBlank()) {
-                    val savedPath = audioWriter.save(targetTrackId, cleanTitle, cleanArtist, "1", audioData, coverUri)
-                    onTrackSavedToDisk?.invoke()
-                    currentPlayingFilePath = savedPath
-                    audioPlayer.playFromFile(savedPath)
-                } else {
-                    currentPlayingFilePath = null
-                    audioPlayer.playFromBytes(audioData.result)
-                }
+                playDownloaded(download, cleanTitle, cleanArtist, 0L, 0L)
 
                 isPlaying = true
                 isPaused = false
@@ -1384,28 +1356,11 @@ class PlaybackManager(
                     }
                 }
                 val selectedQuality = getSelectedQuality()
-                val audioData = repository.downloadTrackAudio(currentId, quality = selectedQuality, forLibrary = isRecordToDisk())
-
-                if (trackId != currentId) {
-                    println("PlaybackManager: Трек сменился во время фоллбэк-скачивания ($currentId -> $trackId), отменяем воспроизведение")
-                    return
-                }
-
                 val cleanTitle = currentTitle.trim()
                 val cleanArtist = currentArtist.trim()
-                applyDownloadedAudioInfo(
-                    audioData, currentId, selectedQuality, startPositionMs = failurePositionMs,
-                )
-
-                if (isRecordToDisk()) {
-                    val filePath = audioWriter.save(currentId, cleanTitle, cleanArtist, selectedQuality, audioData, coverUri)
-                    onTrackSavedToDisk?.invoke()
-                    currentPlayingFilePath = filePath
-                    audioPlayer.playFromFile(filePath, 0L)
-                } else {
-                    currentPlayingFilePath = null
-                    audioPlayer.playFromBytes(audioData.result, 0L)
-                }
+                val download = preparePlaybackDownload(currentId, cleanTitle, cleanArtist, selectedQuality)
+                if (trackId != currentId) return
+                playDownloaded(download, cleanTitle, cleanArtist, failurePositionMs, 0L)
 
                 isPlaying = true
                 isPaused = false
@@ -1695,6 +1650,45 @@ class PlaybackManager(
     private fun planNextAndPreload() {
         queueManager.plannedNextTrack = calculateNextTrackCandidate()
         schedulePreload()
+    }
+
+    private suspend fun preparePlaybackDownload(
+        id: String, title: String, artist: String, quality: String, cached: DownloadedTrackAudio? = null,
+    ): PreloadedAudio {
+        if (isRecordToDisk() && localTrackResolver.getMusicStoragePath().isNotBlank()) {
+            audioWriter.recordYoutube(id, title, artist, quality, coverUri)?.let {
+                return PreloadedAudio(id, null, quality, it)
+            }
+        }
+        return PreloadedAudio(id, cached ?: repository.downloadTrackAudio(id, quality), quality)
+    }
+
+    private suspend fun playDownloaded(
+        download: PreloadedAudio, title: String, artist: String, position: Long, crossfade: Long,
+    ) {
+        val (id, audio, quality, file) = download
+        val path = if (file != null) {
+            val info = withContext(DispatcherIO) { io.github.audiz.inspectLocalAudioFile(file) }
+            currentPlayingSizeBytes = info.sizeBytes
+            durationMs = info.durationMs
+            positionMs = position.coerceAtLeast(0L)
+            bitrate = info.estimatedBitrateKbps
+            bitrateEstimated = true
+            playbackSource = "На диске"
+            isCurrentTrackHQ = quality == "2"
+            file
+        } else {
+            applyDownloadedAudioInfo(checkNotNull(audio), id, quality, position)
+            if (!isRecordToDisk() || localTrackResolver.getMusicStoragePath().isBlank()) {
+                currentPlayingFilePath = null
+                audioPlayer.playFromBytes(audio.result, crossfade)
+                return
+            }
+            audioWriter.save(id, title, artist, quality, audio, coverUri)
+        }
+        onTrackSavedToDisk?.invoke()
+        currentPlayingFilePath = path
+        audioPlayer.playFromFile(path, crossfade)
     }
 
     internal fun applyDownloadedAudioInfo(

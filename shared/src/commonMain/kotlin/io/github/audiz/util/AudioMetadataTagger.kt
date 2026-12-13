@@ -32,8 +32,11 @@ object AudioMetadataTagger {
             try {
                 val tags = "OpusTags".encodeToByteArray() +
                     buildVorbisComment(title, artist, album, year, coverBytes)
-                val bytes = if (extension == "webm") WebmOpus(audioBytes).remux(tags)
-                            else OggOpus.retag(audioBytes, tags)
+                val bytes = if (extension == "webm") {
+                    val output = ByteArrayBuilder(audioBytes.size + tags.size + 4096)
+                    WebmOpus(AudioInput(audioBytes.size.toLong()) { audioBytes }).remux(tags, output::write)
+                    output.toByteArray()
+                } else OggOpus.retag(audioBytes, tags)
                 return@withContext Prepared("opus", bytes)
             } catch (e: Exception) {
                 // In particular, never relabel an unsupported WebM file as Ogg Opus.
@@ -312,7 +315,7 @@ object AudioMetadataTagger {
         return out.toByteArray()
     }
 
-    private fun buildVorbisComment(
+    internal fun buildVorbisComment(
         title: String?,
         artist: String?,
         album: String?,
@@ -379,13 +382,14 @@ object AudioMetadataTagger {
                 data[6] == 'y'.code.toByte() && data[7] == 'p'.code.toByte()
     }
 
-    private fun embedM4a(
+    internal fun embedM4a(
         audioBytes: ByteArray,
         title: String?,
         artist: String?,
         album: String?,
         year: String?,
-        coverBytes: ByteArray?
+        coverBytes: ByteArray?,
+        beforeMedia: Boolean = false,
     ): ByteArray {
         val rootBoxes = parseMp4Boxes(audioBytes, 0, audioBytes.size)
         val moovBox = rootBoxes.firstOrNull { it.type == "moov" } ?: return audioBytes
@@ -418,10 +422,11 @@ object AudioMetadataTagger {
         val delta = newMoovBytes.size - moovBox.size
 
         // Если moov расположен ДО mdat, сдвиг mdat требует коррекции chunk offset таблиц (stco / co64)
-        if (delta != 0 && mdatBox != null && moovBox.offset < mdatBox.offset) {
+        if (delta != 0 && (beforeMedia || (mdatBox != null && moovBox.offset < mdatBox.offset))) {
             adjustChunkOffsets(newMoovBytes, delta)
         }
 
+        if (moovBox.size == audioBytes.size) return newMoovBytes
         val result = ByteArrayBuilder(audioBytes.size + delta)
         result.write(audioBytes, 0, moovBox.offset)
         result.write(newMoovBytes)
