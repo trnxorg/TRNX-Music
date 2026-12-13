@@ -13,7 +13,9 @@ internal fun JSONObject.stringOrNull(key: String) =
 internal fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
-internal class CloudChoice(val endpoint: HttpUrl, val hls: Boolean, val format: CloudFormat)
+internal class CloudChoice(
+    val endpoint: HttpUrl, val hls: Boolean, val format: CloudFormat, val widevine: Boolean,
+)
 
 internal object SoundCloudProtocol {
     const val API = "api-v2.soundcloud.com"
@@ -41,17 +43,23 @@ internal object SoundCloudProtocol {
         }.build()
     }
 
-    fun choices(raw: JSONObject): List<CloudChoice> {
+    private val supportsWidevine by lazy {
+        runCatching { android.media.MediaDrm.isCryptoSchemeSupported(androidx.media3.common.C.WIDEVINE_UUID) }
+            .getOrDefault(false)
+    }
+
+    fun choices(raw: JSONObject, widevine: Boolean = supportsWidevine): List<CloudChoice> {
         val duration = raw.optLong("duration")
         val full = raw.optLong("full_duration", duration)
         if (duration <= 0 || full - duration > 1500L || !raw.optBoolean("streamable", true) ||
             raw.optString("policy") in setOf("BLOCK", "SNIP") || raw.optBoolean("private")) return emptyList()
         return raw.optJSONObject("media")?.optJSONArray("transcodings").objects().mapNotNull { item ->
             val protocol = item.optJSONObject("format")?.optString("protocol")
-            if (protocol !in listOf("hls", "progressive") || item.optBoolean("snipped") ||
+            val cenc = protocol == "ctr-encrypted-hls" && widevine
+            if ((!cenc && protocol != "hls" && protocol != "progressive") || item.optBoolean("snipped") ||
                 item.optLong("duration", duration) < full - 1500L) return@mapNotNull null
             val endpoint = apiUrl(item.optString("url")) ?: return@mapNotNull null
-            if (endpoint.pathSegments.any { it == "preview" || "encrypted" in it }) return@mapNotNull null
+            if (endpoint.pathSegments.any { it == "preview" || (!cenc && "encrypted" in it) }) return@mapNotNull null
             val preset = item.optString("preset")
             val codec = when (preset.substringBefore('_')) {
                 "aac" -> "AAC"
@@ -61,9 +69,9 @@ internal object SoundCloudProtocol {
             }
             val high = item.optString("quality") == "hq"
             val kbps = rate.find(preset)?.groupValues?.get(1)?.toIntOrNull()
-            CloudChoice(endpoint, protocol == "hls", CloudFormat(codec, kbps, high))
+            CloudChoice(endpoint, protocol == "hls" || cenc, CloudFormat(codec, kbps, high), cenc)
         }.sortedWith(compareByDescending<CloudChoice> { it.format.high }
-            .thenByDescending { it.format.kbps ?: 0 }.thenBy { it.hls })
+            .thenByDescending { it.format.kbps ?: 0 }.thenBy { it.widevine }.thenBy { it.hls })
     }
 
     private fun artwork(raw: JSONObject): String? =

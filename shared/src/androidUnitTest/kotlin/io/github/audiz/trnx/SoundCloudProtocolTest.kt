@@ -48,7 +48,27 @@ class SoundCloudProtocolTest {
         assertEquals(160, api.track(track(entry("aac_96k"), entry()))!!.format.kbps)
     }
 
-    @Test fun skipsProtectedAndAdaptiveTracksAndKeepsClearFallback() {
+    @Test fun widevineRequiresDeviceSupportAndFullCtrStream() {
+        val ctr = entry("aac_160k", protocol = "ctr-encrypted-hls")
+        val media = track(ctr, entry(protocol = "cbc-encrypted-hls"))
+        assertTrue(api.choices(media, widevine = false).isEmpty())
+        val selected = api.choices(media, widevine = true).single()
+        assertTrue(selected.widevine && selected.hls)
+        assertFalse(api.choices(track(ctr, entry()), widevine = true).first().widevine)
+        assertTrue(api.choices(track(ctr).put("policy", "SNIP"), widevine = true).isEmpty())
+        assertTrue(api.choices(track(ctr.put("snipped", true)), widevine = true).isEmpty())
+    }
+
+    @Test fun licenseGrantCannotBeAttachedToUnrelatedMedia() {
+        val valid = api.mediaUrl("https://playback.media-streaming.soundcloud.cloud/cenc/x/playlist.m3u8")!!
+        assertFalse(SoundCloudPlayback.authorize(valid, ""))
+        assertFalse(SoundCloudPlayback.authorize(valid.newBuilder().host("other.test").build(), "test"))
+        assertFalse(SoundCloudPlayback.authorize(valid.newBuilder().encodedPath("/cbcs/x").build(), "test"))
+        assertTrue(SoundCloudPlayback.authorize(valid, "test"))
+        SoundCloudPlayback.clear()
+    }
+
+    @Test fun skipsFairPlayAndAdaptiveTracksAndKeepsClearFallback() {
         val protected = entry("aac_256k", "hq", "cbc-encrypted-hls")
         assertNull(api.track(track(protected, entry("abr_sq"))))
         assertEquals(160, api.track(track(protected, entry(), entry("aac_256k", "hq").put("snipped", true)))!!.format.kbps)

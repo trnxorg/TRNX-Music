@@ -41,6 +41,7 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
             cookies.setCookie(site, "oauth_token=; Path=/; Max-Age=0; Secure; HttpOnly$domain")
         }
         cookies.flush()
+        SoundCloudPlayback.clear()
         SoundCloud.clear()
     }
 
@@ -190,6 +191,10 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
                 "track_authorization" to track.stringOrNull("track_authorization"), optional = true))
             val url = mediaUrl(data.stringOrNull("url")) ?: continue
             if ("/preview/" in url.encodedPath || "/playlist/0/30/" in url.encodedPath) continue
+            if (choice.widevine) {
+                val grant = data.stringOrNull("licenseAuthToken") ?: continue
+                if (!SoundCloudPlayback.authorize(url, grant)) continue
+            }
             return@io CloudStream(url.toString(), choice.hls, choice.format, track.getLong("duration"))
         }
         error("Полная запись SoundCloud недоступна. Проверьте вход или выберите другую версию.")

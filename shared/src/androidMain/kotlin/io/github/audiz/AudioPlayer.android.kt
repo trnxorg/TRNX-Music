@@ -474,11 +474,16 @@ actual class AudioPlayer actual constructor() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    val causeMsg = error.cause?.message ?: error.message ?: "unknown"
+                    val cloud = sourceLabel == "SoundCloud"
+                    val causeMsg = when {
+                        cloud && error.errorCode in 6000..6999 -> "Не удалось получить лицензию Widevine у SoundCloud"
+                        cloud -> "Запись SoundCloud недоступна"
+                        else -> error.cause?.message ?: error.message ?: "unknown"
+                    }
                     AppLogger.e(
                         "AudioPlayer",
                         "Ошибка ExoPlayer ($sourceLabel, сессия=$sessionId, code=${error.errorCodeName}): $causeMsg",
-                        error
+                        if (cloud) null else error
                     )
                     prepareTimeoutJob?.cancel()
                     prepareTimeoutJob = null
@@ -633,7 +638,7 @@ actual class AudioPlayer actual constructor() {
                     else DefaultDataSource.Factory(context)
                 val mediaSource = if (url.startsWith("hls+https://")) {
                     androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
-                        .createMediaSource(MediaItem.fromUri(Uri.parse(url.removePrefix("hls+"))))
+                        .createMediaSource(io.github.audiz.trnx.SoundCloudPlayback.item(url.removePrefix("hls+")))
                 } else ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
                     .createMediaSource(MediaItem.fromUri(Uri.parse(url.removePrefix("sc+"))))
 
