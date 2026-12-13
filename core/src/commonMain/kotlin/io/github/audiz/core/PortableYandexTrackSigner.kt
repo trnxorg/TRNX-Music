@@ -1,10 +1,6 @@
 package io.github.audiz.core
 
-/**
- * Переносимая реализация существующего нативного алгоритма подписи ссылок Яндекс Музыки.
- * Используется на iOS, где прежний Rust XCFramework отсутствует. Android/JVM сохраняют
- * свои прежние реализации и не зависят от этого файла.
- */
+/** Общая реализация для iOS и 32-битного Android. */
 internal object PortableYandexTrackSigner {
     private const val CODECS_URL = "flac,aac,he-aac,mp3,flac-mp4,aac-mp4,he-aac-mp4"
     private const val CODECS_SIGN = "flacaache-aacmp3flac-mp4aac-mp4he-aac-mp4"

@@ -20,6 +20,9 @@ val appVersionCode: Int = appVersion.split(".")
         (major * 10000 + minor * 100 + patch).coerceAtLeast(1)
     }
 
+// -ParmApks=true produces both ARM variants and a combined APK in a single build.
+val armApks = providers.gradleProperty("armApks").orNull == "true"
+
 val releaseKeystoreFile = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
     ?.takeIf { it.isNotBlank() }
     ?.let { file(it) }
@@ -40,12 +43,23 @@ android {
     defaultConfig {
         applicationId = "org.trnx.music"
         minSdk = 26
-        if (providers.gradleProperty("hammerArm64").orNull == "true") {
+        if (!armApks && providers.gradleProperty("hammerArm64").orNull == "true") {
             ndk.abiFilters += "arm64-v8a"
         }
         targetSdk = 34
         versionCode = appVersionCode
         versionName = "$appVersion-handheld"
+    }
+
+    splits {
+        abi {
+            isEnable = armApks
+            if (armApks) {
+                reset()
+                include("arm64-v8a", "armeabi-v7a")
+                isUniversalApk = true
+            }
+        }
     }
 
     signingConfigs {
@@ -67,14 +81,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            ndk {
-                abiFilters += listOf("arm64-v8a")
-            }
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            if (!armApks) ndk.abiFilters += "arm64-v8a"
+            // Leave unsigned builds for local signing with apksigner.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -82,12 +91,14 @@ android {
         val variant = this
         outputs.all {
             val output = this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            val baseName = "TRNX-Music"
-            output?.outputFileName = if (variant.buildType.name == "release") {
-                "$baseName-$appVersion.apk"
-            } else {
-                "$baseName-$appVersion-debug.apk"
+            val abi = output?.getFilter(com.android.build.OutputFile.ABI) ?: "universal"
+            val suffix = if (armApks) "-$abi" else ""
+            val kind = when {
+                variant.buildType.name != "release" -> "-debug"
+                !hasReleaseSigning -> "-unsigned"
+                else -> ""
             }
+            output?.outputFileName = "TRNX-Music-$appVersion$suffix$kind.apk"
         }
     }
 
@@ -104,6 +115,10 @@ android {
         jniLibs {
             // yt-dlp launches the bundled Python executable from nativeLibraryDir.
             useLegacyPackaging = true
+            if (armApks) {
+                // A universal APK would otherwise include other ABIs from transitive AARs.
+                excludes += listOf("**/x86/**", "**/x86_64/**", "**/armeabi/**", "**/mips/**", "**/mips64/**")
+            }
         }
         resources {
             excludes += "META-INF/AL2.0"

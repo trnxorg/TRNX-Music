@@ -5,6 +5,7 @@ import com.sun.jna.Pointer
 
 actual class NativeTrackSigner actual constructor() {
 
+    // The native library is available on Android only for 64-bit processes.
     private val libYandex: JnaYandexLib by lazy {
         val activityThread = Class.forName("android.app.ActivityThread")
         val currentApplicationMethod = activityThread.getMethod("currentApplication")
@@ -19,6 +20,7 @@ actual class NativeTrackSigner actual constructor() {
 
     actual fun signTrackUrl(trackId: String, quality: String, timestamp: String?): String? {
         val ts = timestamp ?: (System.currentTimeMillis() / 1000).toString()
+        if (!android.os.Process.is64Bit()) return PortableYandexTrackSigner.signTrackUrl(trackId, quality, ts)
         val accessKey = SecurityConfig.getAccessKey()
         val authToken = Sha256.digest("$trackId:$ts:$accessKey")
 
@@ -32,6 +34,7 @@ actual class NativeTrackSigner actual constructor() {
 
     actual fun signBatchUrl(trackIds: String, quality: String, timestamp: String?): String? {
         val ts = timestamp ?: (System.currentTimeMillis() / 1000).toString()
+        if (!android.os.Process.is64Bit()) return PortableYandexTrackSigner.signBatchUrl(trackIds, quality, ts)
         val accessKey = SecurityConfig.getAccessKey()
         val authToken = Sha256.digest("$trackIds:$ts:$accessKey")
 
