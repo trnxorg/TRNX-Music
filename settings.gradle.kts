@@ -1,6 +1,16 @@
 rootProject.name = "YandexMusicDownloader"
 
 pluginManagement {
+    // The R8 bundled with AGP 8.6 cannot read Kotlin 2.4 metadata.
+    buildscript {
+        repositories {
+            google()
+            mavenCentral()
+        }
+        dependencies {
+            classpath("com.android.tools:r8:9.1.57")
+        }
+    }
     repositories {
         google()
         mavenCentral()
