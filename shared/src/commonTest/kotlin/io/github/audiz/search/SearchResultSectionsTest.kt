@@ -17,13 +17,16 @@ class SearchResultSectionsTest {
     private val results = listOf(artist, first, album, second)
 
     @Test
-    fun bothCatalogsShowTracksFirstAndOnlyOneExpandedGroup() {
+    fun musicCatalogsShowTracksFirstAndOnlyOneExpandedGroup() {
         val sections = SearchResultSections(results, SearchSource.DEEZER)
         val music = SearchResultSections(results, SearchSource.YOUTUBE_MUSIC)
+        val cloud = SearchResultSections(results, SearchSource.SOUNDCLOUD)
+        assertEquals(sections.groups, cloud.groups)
         assertEquals(sections.groups, music.groups)
         assertNull(music.initiallyExpanded)
         for (group in listOf(null, SearchFilter.ARTIST, SearchFilter.ALBUM)) {
             assertEquals(sections.visibleRows(group), music.visibleRows(group))
+            assertEquals(sections.visibleRows(group), cloud.visibleRows(group))
         }
         assertNull(sections.initiallyExpanded)
         assertEquals(listOf(SearchFilter.ARTIST, SearchFilter.ALBUM), sections.groups.keys.toList())

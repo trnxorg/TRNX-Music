@@ -75,6 +75,7 @@ internal enum class SettingsBlock {
     FckCensor,
     Youtube,
     Deezer,
+    SoundCloud,
     RuTracker;
 
     @Composable
@@ -107,6 +108,7 @@ internal enum class SettingsBlock {
                 YtmAccountBlock()
             }
             Deezer -> DeezerAccountBlock()
+            SoundCloud -> SoundCloudSettings()
             RuTracker -> RuTrackerAccountBlock(actions.onRuTrackerReady)
         }
     }

@@ -1,5 +1,6 @@
 package io.github.audiz.search
 
+import io.github.audiz.soundcloud.SoundCloud
 import io.github.audiz.DispatcherIO
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.fckcensor.DeezerClient
@@ -73,7 +74,9 @@ internal suspend fun runVersionSearch(
 
 internal class VersionSearch(private val repository: MusicRepository, private val quality: () -> String) {
     suspend fun inspect(key: String) = withContext(DispatcherIO) {
-        YtmFallback.inspectVersion(key, repository.mediaStreamClient, quality())
+        val id = SoundCloud.id(key)
+        if (id == null) YtmFallback.inspectVersion(key, repository.mediaStreamClient, quality())
+        else SoundCloud.backend.stream(id).format.let { YtmFallback.soundCloudVersion(id, it.codec, it.kbps) }
     }
 
     fun sources(track: FullTrackInfo): List<VersionLookup> = buildList {
@@ -95,6 +98,20 @@ internal class VersionSearch(private val repository: MusicRepository, private va
                 }
                 YtmMatcher.pickRanked(query.title, track.artists.map { it.name }, 0, candidates, allowEdits = true)
                     .map { VersionRow(it.videoId, it.title, it.uploader, it.durationSec, label) }
+            }
+        }
+        SoundCloud.client?.let { client ->
+            catalog("SoundCloud") {
+                client.search(query.song, songsOnly = true).songs.filter { it.track.id != track.id }.map { row ->
+                    val t = row.track
+                    VersionRow(t.id, t.title, t.artists.joinToString { it.name }, t.durationMs / 1000,
+                        "SoundCloud", row.subtitle)
+                }.filter { row ->
+                    query.matchesCatalogEntry(row) || YtmMatcher.normalize(row.title).let { title ->
+                        title.contains(YtmMatcher.normalize(query.title)) &&
+                            (query.artist.isBlank() || title.contains(YtmMatcher.normalize(query.artist)))
+                    }
+                }
             }
         }
         catalog("Deezer") {

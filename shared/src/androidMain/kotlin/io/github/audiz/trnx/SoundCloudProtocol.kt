@@ -1,0 +1,129 @@
+package io.github.audiz.trnx
+
+import io.github.audiz.models.*
+import io.github.audiz.soundcloud.*
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal fun JSONObject.stringOrNull(key: String) =
+    optString(key).trim().takeUnless { isNull(key) || it.isEmpty() || it == "null" }
+
+internal fun JSONArray?.objects(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+internal class CloudChoice(val endpoint: HttpUrl, val hls: Boolean, val format: CloudFormat)
+
+internal object SoundCloudProtocol {
+    const val API = "api-v2.soundcloud.com"
+    private val rate = Regex("""(?:^|_)(\d{2,4})k$""")
+    private val slug = Regex("[A-Za-z0-9_:-]+")
+    private fun HttpUrl.trusted() = isHttps && port == 443 && username.isEmpty() && password.isEmpty()
+
+    fun apiUrl(raw: String) = raw.toHttpUrlOrNull()?.takeIf { it.trusted() && it.host == API }
+
+    fun mediaUrl(raw: String?) = raw?.toHttpUrlOrNull()?.takeIf { url ->
+        url.trusted() && listOf("sndcdn.com", "soundcloud.cloud", "soundcloud.com").any {
+            url.host == it || url.host.endsWith(".$it")
+        }
+    }
+
+    /** Strip tracking parameters. Never pass user URLs to the signed-in API as request destinations. */
+    fun link(raw: String): HttpUrl {
+        val url = raw.toHttpUrlOrNull()
+        require(url != null && url.trusted() && url.host in setOf("soundcloud.com", "m.soundcloud.com",
+            "www.soundcloud.com", "on.soundcloud.com") && url.pathSegments.filter(String::isNotBlank).let {
+            it.size in 1..3 && it.all(slug::matches) && (it.size != 3 || it[1] == "sets")
+        }) { "Нужна публичная ссылка на трек, исполнителя или подборку SoundCloud" }
+        return url.newBuilder().query(null).fragment(null).apply {
+            if (url.host != "on.soundcloud.com") host("soundcloud.com")
+        }.build()
+    }
+
+    fun choices(raw: JSONObject): List<CloudChoice> {
+        val duration = raw.optLong("duration")
+        val full = raw.optLong("full_duration", duration)
+        if (duration <= 0 || full - duration > 1500L || !raw.optBoolean("streamable", true) ||
+            raw.optString("policy") in setOf("BLOCK", "SNIP") || raw.optBoolean("private")) return emptyList()
+        return raw.optJSONObject("media")?.optJSONArray("transcodings").objects().mapNotNull { item ->
+            val protocol = item.optJSONObject("format")?.optString("protocol")
+            if (protocol !in listOf("hls", "progressive") || item.optBoolean("snipped") ||
+                item.optLong("duration", duration) < full - 1500L) return@mapNotNull null
+            val endpoint = apiUrl(item.optString("url")) ?: return@mapNotNull null
+            if (endpoint.pathSegments.any { it == "preview" || "encrypted" in it }) return@mapNotNull null
+            val preset = item.optString("preset")
+            val codec = when (preset.substringBefore('_')) {
+                "aac" -> "AAC"
+                "mp3" -> "MP3"
+                "opus" -> "Opus"
+                else -> return@mapNotNull null // e.g. adaptive master with an unspecified bitrate
+            }
+            val high = item.optString("quality") == "hq"
+            val kbps = rate.find(preset)?.groupValues?.get(1)?.toIntOrNull()
+            CloudChoice(endpoint, protocol == "hls", CloudFormat(codec, kbps, high))
+        }.sortedWith(compareByDescending<CloudChoice> { it.format.high }
+            .thenByDescending { it.format.kbps ?: 0 }.thenBy { it.hls })
+    }
+
+    private fun artwork(raw: JSONObject): String? =
+        mediaUrl(raw.stringOrNull("artwork_url") ?: raw.stringOrNull("avatar_url")
+            ?: raw.optJSONObject("user")?.stringOrNull("avatar_url"))
+            ?.toString()?.replace("-large.", "-t300x300.")
+
+    fun originalOffered(raw: JSONObject) =
+        raw.optBoolean("downloadable") && raw.optBoolean("has_downloads_left", true)
+
+    fun track(raw: JSONObject): CloudTrack? {
+        val id = raw.optLong("id").takeIf { it > 0 } ?: return null
+        val choice = choices(raw).firstOrNull() ?: return null
+        val publisher = raw.optJSONObject("publisher_metadata")
+        val artist = publisher?.stringOrNull("artist") ?: raw.optJSONObject("user")?.stringOrNull("username")
+            ?: "SoundCloud"
+        val album = publisher?.stringOrNull("album_title")
+        val url = raw.stringOrNull("permalink_url")?.let { runCatching { link(it) }.getOrNull()?.toString() }
+        val info = FullTrackInfo(id = "sc:$id", title = raw.stringOrNull("title") ?: return null,
+            durationMs = raw.optLong("duration"), available = true, coverUri = artwork(raw),
+            artists = listOf(FullArtistInfo(id = 0, name = artist)),
+            albums = album?.let { listOf(FullAlbumInfo(id = 0, title = it)) }.orEmpty())
+        return CloudTrack(info, choice.format, originalOffered(raw), url)
+    }
+
+    fun artist(raw: JSONObject): ArtistInfo? {
+        val id = raw.optLong("id").takeIf { it > 0 } ?: return null
+        return ArtistInfo(id = "sc:$id", name = raw.stringOrNull("username") ?: return null,
+            counts = ArtistCounts(tracks = raw.optInt("track_count")), coverUri = artwork(raw))
+    }
+
+    fun album(raw: JSONObject): AlbumInfo? {
+        val id = raw.optLong("id").takeIf { it > 0 } ?: return null
+        val total = raw.optInt("track_count")
+        val entries = raw.optJSONArray("tracks").objects()
+        // The API may inline a complete album, just the first few songs, or only IDs.
+        // Never infer that unknown tracks are unplayable.
+        val known = entries.size == total && entries.all { it.has("media") }
+        val count = if (known) entries.count { choices(it).isNotEmpty() } else total
+        if (known && count == 0) return null
+        return AlbumInfo(id = SoundCloud.albumMarker(id), title = raw.stringOrNull("title") ?: return null,
+            trackCount = count, coverUri = artwork(raw),
+            artistName = raw.optJSONObject("user")?.stringOrNull("username"),
+            year = raw.stringOrNull("release_date")?.take(4)?.toIntOrNull())
+    }
+
+    fun extension(disposition: String?, mime: String?, path: String): String? {
+        val name = disposition?.substringAfterLast("filename=", "")?.substringBefore(';')?.trim(' ', '"')
+            ?.takeIf(String::isNotEmpty) ?: path
+        return when (val ext = name.substringAfterLast('.', "").lowercase()) {
+            "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "mp4" -> ext
+            else -> when (mime?.substringBefore(';')?.trim()?.lowercase()) {
+                "audio/mpeg" -> "mp3"
+                "audio/flac", "audio/x-flac" -> "flac"
+                "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
+                "audio/mp4", "audio/x-m4a" -> "m4a"
+                "audio/ogg" -> "ogg"
+                "audio/aac" -> "aac"
+                else -> null
+            }
+        }
+    }
+}

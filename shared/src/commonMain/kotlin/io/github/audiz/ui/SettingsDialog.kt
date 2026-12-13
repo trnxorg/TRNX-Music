@@ -237,6 +237,7 @@ fun SettingsDialog(
                                 SettingsSectionMenu(state, onOpen = { selectedSection = it })
                             } else if (currentSection.blocks.isEmpty() && currentPage == null) {
                                 SettingsPage.entries.filter { it.section == currentSection }.forEach { page ->
+                                    if (page == SettingsPage.SoundCloud && io.github.audiz.soundcloud.SoundCloud.client == null) return@forEach
                                     if (page == SettingsPage.RuTracker && io.github.audiz.torrent.Trackers.direct == null) return@forEach
                                     SettingsMenuRow(page.title, page.icon, page.summary(state)) {
                                         selectedPage = page
@@ -272,6 +273,7 @@ private enum class SettingsPage(
     Yandex(SettingsSection.Account, "Яндекс Музыка", Icons.Filled.PersonOutline, SettingsBlock.YandexAccount),
     Youtube(SettingsSection.Account, "YouTube", Icons.Filled.Login, SettingsBlock.Youtube),
     Deezer(SettingsSection.Account, "Deezer", Icons.Filled.Login, SettingsBlock.Deezer),
+    SoundCloud(SettingsSection.Account, "SoundCloud", Icons.Filled.Login, SettingsBlock.SoundCloud),
     RuTracker(SettingsSection.Account, "RuTracker", Icons.Filled.Download, SettingsBlock.RuTracker),
     FckCensor(SettingsSection.Addons, "Версии треков", Icons.Filled.Lock, SettingsBlock.FckCensor),
     AiFilter(SettingsSection.Addons, "Фильтр ИИ-музыки", Icons.Filled.GraphicEq, SettingsBlock.AiFilter);
@@ -281,6 +283,8 @@ private enum class SettingsPage(
         Youtube -> if (io.github.audiz.fckcensor.YoutubeEngines.installed == null) "Аккаунт YouTube Music"
                    else "Аккаунт YouTube Music и обновление yt-dlp"
         Deezer -> if (io.github.audiz.fckcensor.DeezerGateway.isLoggedIn) "Аккаунт подключён" else "Вход в Deezer"
+        SoundCloud -> if (io.github.audiz.soundcloud.SoundCloud.client?.hasSession() == true)
+            "Аккаунт подключён" else "Вход для Go+ и загрузки оригиналов"
         RuTracker -> "Вход и проверка сессии форума"
         FckCensor -> state.fckCensorControl.title
         AiFilter -> state.aiFilterMode.title
@@ -333,7 +337,9 @@ private enum class SettingsSection(
         Home -> "${state.homeLayout.visibleSections.size} из ${HomeSection.entries.size} блоков на главной"
         MyWave -> if (state.waveLoopProtectionEnabled) "Защита от зацикливания включена" else null
         Addons -> "Версии треков · ${state.fckCensorControl.title}"
-        Account -> SettingsPage.entries.filter { it.section == Account && (it != SettingsPage.RuTracker || io.github.audiz.torrent.Trackers.direct != null) }.joinToString(" · ") { it.title }
+        Account -> SettingsPage.entries.filter { it.section == Account &&
+            (it != SettingsPage.SoundCloud || io.github.audiz.soundcloud.SoundCloud.client != null) &&
+            (it != SettingsPage.RuTracker || io.github.audiz.torrent.Trackers.direct != null) }.joinToString(" · ") { it.title }
         Diagnostics, Support -> null
     }
 }

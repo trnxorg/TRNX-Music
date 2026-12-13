@@ -19,7 +19,7 @@ class SearchTargetTest {
 
     @Test
     fun clearingExternalSearchKeepsItsCatalogAndDoesNotUseYandexSuggestions() {
-        for ((source, key) in listOf(SearchSource.DEEZER to "deezer", SearchSource.YOUTUBE_VIDEO to "youtube", SearchSource.YOUTUBE_MUSIC to "ytm")) {
+        for ((source, key) in listOf(SearchSource.DEEZER to "deezer", SearchSource.YOUTUBE_VIDEO to "youtube", SearchSource.YOUTUBE_MUSIC to "ytm", SearchSource.SOUNDCLOUD to "soundcloud")) {
             val target = SearchTarget(source).clearQuery()
             assertEquals(source, target.source)
             assertFalse(target.showFilters("Air"))
@@ -31,7 +31,7 @@ class SearchTargetTest {
     @Test
     fun musicCatalogsUseInlineGroupsInsteadOfStickyTabs() {
         assertEquals(
-            listOf(SearchSource.DEEZER, SearchSource.YOUTUBE_MUSIC),
+            listOf(SearchSource.DEEZER, SearchSource.YOUTUBE_MUSIC, SearchSource.SOUNDCLOUD),
             SearchSource.entries.filter { it.hasMusicGroups },
         )
         assertFalse(SearchTarget(SearchSource.YOUTUBE_VIDEO).showFilters("Artist"))
@@ -40,6 +40,10 @@ class SearchTargetTest {
     @Test
     fun newSessionStartsInYandex() {
         assertEquals(SearchSource.YANDEX, SearchTarget().source)
-        assertEquals(SearchSource.YANDEX, SearchSource.entries.first())
+        assertEquals(
+            listOf(SearchSource.YANDEX, SearchSource.DEEZER, SearchSource.YOUTUBE_MUSIC,
+                SearchSource.YOUTUBE_VIDEO, SearchSource.SOUNDCLOUD),
+            SearchSource.entries.toList(),
+        )
     }
 }

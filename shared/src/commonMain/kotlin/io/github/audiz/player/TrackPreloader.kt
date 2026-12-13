@@ -91,6 +91,7 @@ internal class TrackPreloader(
         // Обложка следующего трека нужна сразу при переключении — загружаем её заранее
         CoverImageLoader.prefetch(nextTrack.coverUri)
         val targetTrackId = nextTrack.id
+        if (io.github.audiz.soundcloud.SoundCloud.selected(targetTrackId) != null) return
         val cleanTitle = nextTrack.title.trim()
         val cleanArtist = nextTrack.artists.joinToString { it.name }.trim()
         val selectedQuality = getSelectedQuality()

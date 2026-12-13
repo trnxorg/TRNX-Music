@@ -1,5 +1,7 @@
 package io.github.audiz
 
+import io.github.audiz.soundcloud.SoundCloud
+import io.github.audiz.soundcloud.CloudLikes
 import io.github.audiz.fckcensor.YtmCatalog
 import kotlin.concurrent.Volatile
 import androidx.compose.runtime.*
@@ -719,6 +721,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     val isCurrentTrackLiked: Boolean
         get() {
             val id = playerTrackId ?: currentWaveTrack?.id
+            if (id != null && SoundCloud.id(id) != null) return CloudLikes.liked(id)
             if (id != null && DeezerClient.isDeezerTrackId(id)) return DeezerLikesStore.isTrackLiked(id)
             if (id != null && io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(id)) {
                 return YtmLikesStore.isTrackLiked(id)
@@ -738,6 +741,12 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     fun toggleLikeCurrentTrack() {
         if (isCurrentTrackLocal) return
         val trackId = playerTrackId ?: currentWaveTrack?.id ?: return
+        if (SoundCloud.id(trackId) != null) {
+            toggleLikeTrack(playbackManager.findTrackInfo(trackId) ?: SoundCloud.row(trackId)?.track
+                ?: FullTrackInfo(id = trackId, title = playerTrackTitle, durationMs = playerDurationMs,
+                    artists = listOf(FullArtistInfo(id = 0, name = playerArtistName)), coverUri = playerCoverUri))
+            return
+        }
         if (DeezerClient.isDeezerTrackId(trackId)) {
             // Лайк Deezer-трека живёт локально и не связан с Яндекс Музыкой.
             // Метаданные берём из контекста воспроизведения (не только Волны!):
@@ -806,6 +815,11 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             ?: track.id.takeIf { it.isNotBlank() && !isLocalTrackId(it) }
             ?: return
         val albumId = track.albums.firstOrNull()?.id
+        if (SoundCloud.id(targetId) != null) {
+            CloudLikes.toggle(track.copy(id = targetId))
+            if (targetId == playerTrackId) playbackManager.systemMediaControls.updateLikedState(CloudLikes.liked(targetId))
+            return
+        }
         playlistManager.toggleLike(targetId, albumId)
         val currentId = playerTrackId ?: currentWaveTrack?.id
         if (currentId != null && PlaybackQueueManager.isSameTrack(track, currentId)) {
@@ -824,6 +838,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             return
         }
         val albumId = playerAlbumId ?: currentWaveTrack?.albums?.firstOrNull()?.id
+        if (SoundCloud.id(trackId) != null) {
+            playNextTrack(source = TrackPlaySource.PLAY)
+            return
+        }
         playlistManager.dislikeTrack(trackId, albumId) {
             playNextTrack(source = TrackPlaySource.PLAY)
         }
@@ -834,6 +852,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         if (isCurrentTrackLocal) return
         val trackId = playerTrackId ?: currentWaveTrack?.id ?: return
         val albumId = playerAlbumId ?: currentWaveTrack?.albums?.firstOrNull()?.id
+        if (SoundCloud.id(trackId) != null) {
+            showMessage("Дизлайки доступны в Яндекс Музыке")
+            return
+        }
         playlistManager.toggleDislike(trackId, albumId) {
             playNextTrack(source = TrackPlaySource.PLAY)
         }
@@ -1299,6 +1321,14 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         // wasVisible=false — список был закрыт: грузим данные, но экран не открываем.
         coordinator.deezerRestoreHandler = handler@{ session, wasVisible ->
             when {
+                session.type == LastPlaybackType.ARTIST && SoundCloud.id(session.artistId) != null -> {
+                    loadSoundCloudCollection(SoundCloud.id(session.artistId)!!, false, session.artistName, wasVisible)
+                    true
+                }
+                session.type == LastPlaybackType.ALBUM && SoundCloud.albumId(session.albumId ?: 0L) != null -> {
+                    loadSoundCloudCollection(SoundCloud.albumId(session.albumId!!)!!, true, session.title, wasVisible)
+                    true
+                }
                 session.type == LastPlaybackType.ARTIST &&
                     session.artistId?.startsWith(DeezerClient.ID_PREFIX) == true -> {
                     val dzId = DeezerClient.deezerIdOf(session.artistId!!) ?: return@handler false
@@ -1632,6 +1662,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         playbackManager.isTrackLiked = { id ->
             when {
                 id == null -> false
+                SoundCloud.id(id) != null -> CloudLikes.liked(id)
                 DeezerClient.isDeezerTrackId(id) -> DeezerLikesStore.isTrackLiked(id)
                 io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(id) -> YtmLikesStore.isTrackLiked(id)
                 else -> playlistManager.isTrackLiked(id)
@@ -2240,6 +2271,15 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     }
 
     private suspend fun searchCatalog(target: SearchTarget, query: String): List<TypedResult> {
+        if (target.source == SearchSource.SOUNDCLOUD) {
+            val result = SoundCloud.backend.search(query)
+            SoundCloud.remember(result.songs)
+            val full = result.songs.map { it.track }
+            registerCatalogTracks(full)
+            return result.artists.map { TypedResult("artist", artist = it) } +
+                result.albums.map { TypedResult("album", album = it) } +
+                full.map { TypedResult("track", track = it.toTrackInfo()) }
+        }
         if (target.source == SearchSource.YOUTUBE_VIDEO) {
             val engine = io.github.audiz.fckcensor.YoutubeEngines.installed
             suspend fun builtIn() = withContext(DispatcherIO) {
@@ -2374,7 +2414,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 coverUri = it.coverUrl,
                 artistName = it.artistName,
             )
-        } + favoriteAlbums
+        } + CloudLikes.albums + favoriteAlbums
 
     /** Вкладка «Треки»: Deezer-лайки как FullTrackInfo (id "dz:…"), идут первыми. */
     val deezerLikedFullTracks: List<FullTrackInfo>
@@ -2408,7 +2448,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
 
     /** Каталоговые лайки (Deezer + YouTube Music) одним списком — общий порядок UI. */
     val catalogLikedFullTracks: List<FullTrackInfo>
-        get() = deezerLikedFullTracks + ytmLikedFullTracks
+        get() = deezerLikedFullTracks + ytmLikedFullTracks + CloudLikes.tracks
 
     /** Лайк/анлайк исполнителя из объединённой вкладки: маркеры каталогов → локальные сторы, иначе Яндекс. */
     fun toggleArtistLikeMixed(artist: FullArtistInfo) {
@@ -2462,7 +2502,8 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     fun isArtistLiked(id: Long): Boolean = favoriteArtists.any { it.id == id }
 
     fun isAlbumLiked(id: Long): Boolean =
-        if (YtmLikesStore.isYtmMarker(id)) {
+        if (SoundCloud.albumId(id) != null) CloudLikes.albums.any { it.id == id }
+        else if (YtmLikesStore.isYtmMarker(id)) {
             YtmLikesStore.browseIdOfMarker(id)?.let { YtmLikesStore.isAlbumLiked(it) } == true
         } else if (id < 0L) DeezerLikesStore.isAlbumLiked(-id)
         else favoriteAlbums.any { it.id == id }
@@ -2487,6 +2528,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     }
 
     fun toggleAlbumLike(album: ArtistAlbumBrief) {
+        if (SoundCloud.albumId(album.id) != null) {
+            CloudLikes.toggle(album)
+            return
+        }
         if (YtmLikesStore.isYtmMarker(album.id)) {
             // В объединённом списке удаляем именно сохранённую запись. Реестр
             // маркеров нужен только для нового лайка вне списка избранного.
@@ -2572,6 +2617,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     }
 
     fun loadArtistTracks(artistId: String, artistName: String? = null, restoreTrackId: String? = null) {
+        SoundCloud.id(artistId)?.let {
+            loadSoundCloudCollection(it, album = false, artistName)
+            return
+        }
         // Исполнитель из каталога Deezer (dz:) — отдельный путь без Яндекса
         if (artistId.startsWith("dz:")) {
             loadDeezerArtist(artistId.removePrefix("dz:").toLongOrNull() ?: return, artistName)
@@ -2686,6 +2735,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         restoreTrackId: String? = null,
         origin: TracksListOrigin? = null
     ) {
+        SoundCloud.albumId(albumId)?.let {
+            loadSoundCloudCollection(it, album = true, albumTitle)
+            return
+        }
         // Альбом из каталога YouTube Music: маркер → browseId из реестра
         if (YtmLikesStore.isYtmMarker(albumId)) {
             val browseId = YtmLikesStore.browseIdOfMarker(albumId) ?: return
@@ -2726,6 +2779,49 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 ?: emptyList(),
             coverUri = coverUrl ?: fallbackCover,
         )
+
+    private fun loadSoundCloudCollection(id: Long, album: Boolean, name: String?, showList: Boolean = true) {
+        if (isLoading) return
+        val generation = deezerNavGeneration
+        queueScrollRequest = null
+        captureTracksBackTarget()
+        artistAlbums.clear()
+        artistAlbumsArtistId = null
+        artistAlbumsLoading = false
+        openedAlbum = null
+        openedDeezerArtist = null
+        openedYtmArtist = null
+        isLoading = true
+        viewModelScope.launch {
+            try {
+                val result = SoundCloud.backend.collection(id, album)
+                if (showList && generation != deezerNavGeneration) return@launch
+                val full = result.songs.map { it.track }
+                check(full.isNotEmpty()) { "В этой подборке нет доступных полных записей SoundCloud" }
+                SoundCloud.remember(result.songs)
+                registerCatalogTracks(full)
+                val title = result.title ?: name ?: "SoundCloud"
+                val marker = if (album) SoundCloud.albumMarker(id) else null
+                if (marker != null) {
+                    val card = result.albums.firstOrNull()
+                    openedAlbum = ArtistAlbumBrief(id = marker, title = title, trackCount = full.size,
+                        coverUri = card?.coverUri, year = card?.year, artistName = card?.artistName)
+                }
+                browseTrackList(LastPlaybackSession(
+                    type = if (album) LastPlaybackType.ALBUM else LastPlaybackType.ARTIST,
+                    artistId = if (album) null else "sc:$id", artistName = if (album) null else title,
+                    albumId = marker, title = title,
+                )) { it.loadCustomTracks(full, "SoundCloud · $title") }
+                if (!showList) isTracksListVisible = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Не удалось открыть подборку SoundCloud"
+            } finally {
+                isLoading = false
+            }
+        }
+    }
 
     private fun registerCatalogTracks(tracks: List<FullTrackInfo>) {
         tracks.forEach { t ->

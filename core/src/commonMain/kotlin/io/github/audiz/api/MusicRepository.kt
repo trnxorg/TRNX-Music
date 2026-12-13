@@ -171,6 +171,9 @@ class MusicRepository(
         quality: String = "1",
         customTimestamp: String? = null,
     ): DownloadedTrackAudio {
+        check(!(YtmFallback.getOverride(trackId) ?: trackId).startsWith("sc:")) {
+            "Для SoundCloud используйте прямой поток или скачивание оригинала"
+        }
         YtmFallback.pinnedYandexId(trackId)?.let {
             return mediaStreamClient.downloadTrackAudio(it, quality, customTimestamp)
         }
@@ -289,6 +292,9 @@ class MusicRepository(
         quality: String = "1",
         customTimestamp: String? = null
     ): TrackStreamMeta {
+        check(!(YtmFallback.getOverride(trackId) ?: trackId).startsWith("sc:")) {
+            "Для SoundCloud используйте прямой поток или скачивание оригинала"
+        }
         io.github.audiz.fckcensor.YtmFallback.pinnedYandexId(trackId)?.let {
             return mediaStreamClient.getTrackStreamMeta(it, quality, customTimestamp)
         }

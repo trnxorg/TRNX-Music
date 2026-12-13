@@ -13,6 +13,8 @@ enum class WebLoginTarget {
     /** music.youtube.com — захват cookies с SAPISID (каталог YouTube Music). */
     YOUTUBE_MUSIC,
 
+    SOUNDCLOUD,
+
     /** rutracker.org — явный вход пользователя и cookies его собственной сессии. */
     RUTRACKER,
 }

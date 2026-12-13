@@ -95,6 +95,7 @@ internal fun SearchEngineSelector(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             SearchSource.entries.forEach { item ->
+                if (item == SearchSource.SOUNDCLOUD && io.github.audiz.soundcloud.SoundCloud.client == null) return@forEach
                 if (item == SearchSource.YOUTUBE_VIDEO && io.github.audiz.fckcensor.YoutubeEngines.installed == null) return@forEach
                 DropdownMenuItem(
                     text = { Text(item.label, maxLines = 1) },
@@ -125,6 +126,7 @@ private fun SourceIcon(source: SearchSource) {
     when (source) {
         SearchSource.YANDEX -> RoundIcon(Color(0xFFFC3F1D), null)
         SearchSource.DEEZER -> RoundIcon(Color(0xFFA238FF), Icons.Default.BarChart)
+        SearchSource.SOUNDCLOUD -> RoundIcon(Color(0xFFFF5500), Icons.Default.Cloud)
         SearchSource.YOUTUBE_VIDEO -> RoundIcon(Color(0xFFFF0000), Icons.Default.PlayArrow)
         SearchSource.YOUTUBE_MUSIC -> RoundIcon(Color(0xFFCE1742), Icons.Default.MusicNote)
     }

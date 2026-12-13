@@ -279,19 +279,28 @@ internal actual suspend fun writeYoutubeFile(
     path: String, audio: YoutubeAudioSource, tags: AudioTags,
     expectedDurationMs: Long, beforePublish: () -> Unit,
 ): LocalAudioFileInfo {
+    return publishAudioFile(path, audio.length, expectedDurationMs, beforePublish) { output ->
+        audio.writeTagged(tags, output::write)
+    }
+}
+
+internal suspend fun publishAudioFile(
+    path: String, length: Long, expectedDurationMs: Long, beforePublish: () -> Unit,
+    write: suspend (java.io.OutputStream) -> Unit,
+): LocalAudioFileInfo {
     val target = File(path)
     val dir = requireNotNull(target.parentFile)
     check(dir.isDirectory || dir.mkdirs()) { "Не удалось создать папку для музыки" }
     check(!target.exists()) { "Файл уже существует — $path" }
     val space = dir.usableSpace
-    check(space <= 0L || space >= audio.length) { "Недостаточно места для записи" }
+    check(space <= 0L || space >= length) { "Недостаточно места для записи" }
     // Android shared Music needs a permitted audio suffix. Both library scans ignore this pattern.
     val part = File(dir, "yam-download.${System.nanoTime()}.part.${target.extension}")
     check(part.createNewFile()) { "Не удалось создать временный файл" }
     try {
         FileOutputStream(part).use { stream ->
             val output = stream.buffered(128 * 1024)
-            audio.writeTagged(tags, output::write)
+            write(output)
             output.flush()
             stream.fd.sync()
         }

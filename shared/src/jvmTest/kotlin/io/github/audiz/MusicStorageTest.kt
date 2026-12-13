@@ -13,6 +13,38 @@ import kotlin.test.assertEquals
 import java.io.File
 
 class MusicStorageTest {
+    @Test
+    fun originalDownloadIsByteExactAndNoPartialFileIsPublished() = kotlinx.coroutines.runBlocking {
+        val root = kotlin.io.path.createTempDirectory("soundcloud-original").toFile()
+        val path = File(root, "Artist — Demo [sc_32].wav")
+        val audio = validWavBytes(16000)
+        try {
+            assertFailsWith<java.io.IOException> {
+                publishAudioFile(path.path, audio.size.toLong(), 2000, {}) {
+                    it.write(audio, 0, 1000)
+                    throw java.io.IOException("disconnect")
+                }
+            }
+            assertTrue(root.listFiles().orEmpty().isEmpty())
+            assertFailsWith<CancellationException> {
+                publishAudioFile(path.path, audio.size.toLong(), 2000, { throw CancellationException() }) {
+                    it.write(audio)
+                }
+            }
+            assertTrue(root.listFiles().orEmpty().isEmpty())
+            val file = publishAudioFile(path.path, audio.size.toLong(), 2000, {}) { it.write(audio) }
+            assertEquals("WAV", file.format)
+            assertTrue(path.readBytes().contentEquals(audio))
+            assertFailsWith<IllegalStateException> {
+                publishAudioFile(path.path, audio.size.toLong(), 2000, {}) { it.write(audio) }
+            }
+            assertEquals(1, root.listFiles().orEmpty().size)
+            assertTrue(path.readBytes().contentEquals(audio))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
 
     private fun validWavBytes(sampleCount: Int = 8_000): ByteArray {
         fun Int.le(): ByteArray = byteArrayOf(toByte(), (this ushr 8).toByte(), (this ushr 16).toByte(), (this ushr 24).toByte())

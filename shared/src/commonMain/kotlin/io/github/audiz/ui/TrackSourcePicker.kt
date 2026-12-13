@@ -103,6 +103,7 @@ internal fun TrackSourcePickerDialog(
                         SourceRow(
                             title = "Как в настройках",
                             subtitle = when {
+                                track.id.startsWith("sc:") -> "Полная запись SoundCloud"
                                 io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(track.id) ->
                                     "Напрямую с YouTube Music — без подбора замен"
                                 DeezerClient.isDeezerTrackId(track.id) && DeezerGateway.isLoggedIn ->
@@ -132,7 +133,7 @@ internal fun TrackSourcePickerDialog(
                                 YtmFallback.setOverride(track.id, YtmFallback.DZ_ORIGINAL_OVERRIDE)
                                 selected = YtmFallback.DZ_ORIGINAL_OVERRIDE
                             }
-                        } else if (!io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(track.id)) {
+                        } else if (!track.id.startsWith("sc:") && !io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(track.id)) {
                             // У ytm:-трека «оригинала Яндекса» не существует — строка не нужна
                             SourceRow(
                                 title = "Оригинал Яндекс Музыки",

@@ -9,6 +9,19 @@ import kotlin.test.assertNull
 
 class LocalTrackResolverTest {
     @Test
+    fun soundCloudPreservesTrackIdentityAcrossReread() {
+        val key = downloadKey("sc:3210000002", null)
+        assertEquals("sc_3210000002", key)
+        val index = DownloadedIndex()
+        val path = "Music/SoundCloud/Artist/Artist — Test [sc_3210000002].wav"
+        index.add(path)
+        index.add("Music/Artist/Artist — Test.mp3")
+        assertEquals(path, index.lookup(key, "Artist", "Test", "1"))
+        assertNull(index.lookup("sc_3210000003", "Artist", "Test", "1"))
+        assertNull(index.lookup(downloadKey("sc:3210000002", "dz:42"), "Artist", "Test", "1"))
+    }
+
+    @Test
     fun doesNotUseAnotherArtistsDownloadWithTheSameTitle() {
         val directory = createTempDirectory().toFile()
         try {

@@ -1,6 +1,8 @@
 package io.github.audiz.ui
 
-
+import androidx.compose.material.icons.filled.OpenInNew
+import io.github.audiz.soundcloud.SoundCloud
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -180,6 +182,9 @@ internal fun SearchTrackRow(
     narrow: Boolean,
     loadThumbnail: Boolean,
 ) {
+    val cloudId = SoundCloud.selected(track.id)
+    val cloud = cloudId?.let { SoundCloud.row("sc:$it") }
+    val browser = LocalUriHandler.current
     PlaylistTrackRow(
         track = track,
         artists = artists,
@@ -213,6 +218,8 @@ internal fun SearchTrackRow(
                         when {
                             state.isDownloading -> "Скачивается…"
                             state.isDownloaded -> "Сохранено на диске"
+                            cloud?.original == false -> "Оригинал недоступен"
+                            cloudId != null -> "Скачать оригинал"
                             else -> "Скачать"
                         },
                         maxLines = 1,
@@ -221,10 +228,17 @@ internal fun SearchTrackRow(
                 leadingIcon = {
                     Icon(if (state.isDownloaded) Icons.Filled.Check else Icons.Filled.Download, contentDescription = null)
                 },
-                enabled = !state.isDownloading,
+                enabled = !state.isDownloading && (cloud?.original != false || state.isDownloaded),
                 onClick = { dismiss(); actions.onDownload() },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             )
+            cloud?.permalink?.let { url ->
+                DropdownMenuItem(
+                    text = { Text("Открыть в SoundCloud") },
+                    leadingIcon = { Icon(Icons.Filled.OpenInNew, null) },
+                    onClick = { dismiss(); runCatching { browser.openUri(url) } },
+                )
+            }
             if (state.isDownloaded && !state.isDownloading) actions.onDelete?.let { delete ->
                 DropdownMenuItem(
                     text = { Text("Удалить с диска", color = MaterialTheme.colorScheme.error, maxLines = 1) },

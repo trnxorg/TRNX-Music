@@ -7,9 +7,10 @@ internal enum class SearchSource(val label: String) {
     YANDEX("Яндекс Музыка"),
     DEEZER("Deezer"),
     YOUTUBE_MUSIC("YouTube Music"),
-    YOUTUBE_VIDEO("YouTube");
+    YOUTUBE_VIDEO("YouTube"),
+    SOUNDCLOUD("SoundCloud");
 
-    val hasMusicGroups: Boolean get() = this == DEEZER || this == YOUTUBE_MUSIC
+    val hasMusicGroups: Boolean get() = this == DEEZER || this == YOUTUBE_MUSIC || this == SOUNDCLOUD
 }
 
 internal enum class SearchFilter(val key: String, val label: String) {
@@ -27,6 +28,7 @@ internal data class SearchTarget(
     val tab: String get() = when (source) {
         SearchSource.YANDEX -> filter.key
         SearchSource.DEEZER -> "deezer"
+        SearchSource.SOUNDCLOUD -> "soundcloud"
         SearchSource.YOUTUBE_VIDEO -> "youtube"
         SearchSource.YOUTUBE_MUSIC -> "ytm"
     }

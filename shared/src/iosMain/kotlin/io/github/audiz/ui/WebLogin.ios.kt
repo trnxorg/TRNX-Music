@@ -103,6 +103,7 @@ private fun captureLoginCookies(target: WebLoginTarget, rawCookies: List<*>): St
             if (authorized) relevant.joinToString("; ") { "${it.name}=${it.value}" } else null
         }
 
+        WebLoginTarget.SOUNDCLOUD -> null // Android service only
         WebLoginTarget.RUTRACKER -> {
             val relevant = cookies.filter { cookieMatchesDomain(it, "rutracker.org") }
             if (relevant.any { it.name == "bb_session" && it.value.isNotBlank() }) {
@@ -146,11 +147,13 @@ actual fun WebLoginDialog(
         WebLoginTarget.YOUTUBE_MUSIC ->
             "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true" +
                 "&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=ru"
+        WebLoginTarget.SOUNDCLOUD -> "https://soundcloud.com/signin"
         WebLoginTarget.RUTRACKER -> "https://rutracker.org/forum/login.php"
     }
     val title = when (target) {
         WebLoginTarget.DEEZER -> "Вход в Deezer"
         WebLoginTarget.YOUTUBE_MUSIC -> "Вход в YouTube Music"
+        WebLoginTarget.SOUNDCLOUD -> "Вход в SoundCloud"
         WebLoginTarget.RUTRACKER -> "Вход в RuTracker"
     }
     val hint = when (target) {
@@ -160,6 +163,7 @@ actual fun WebLoginDialog(
         WebLoginTarget.YOUTUBE_MUSIC ->
             "Войди в Google-аккаунт. Если Google блокирует встроенный браузер, используй вход " +
                 "по коду в настройках. Окно закроется после появления сессии."
+        WebLoginTarget.SOUNDCLOUD -> "Войдите на сайте SoundCloud. После входа окно закроется."
         WebLoginTarget.RUTRACKER ->
             "Войди в свой аккаунт и при необходимости пройди проверку сайта. Cookie останутся " +
                 "только в настройках приложения."

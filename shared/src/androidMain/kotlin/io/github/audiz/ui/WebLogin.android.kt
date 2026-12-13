@@ -55,11 +55,13 @@ actual fun WebLoginDialog(
     val startUrl = when (target) {
         WebLoginTarget.DEEZER -> "https://www.deezer.com/login"
         WebLoginTarget.YOUTUBE_MUSIC -> "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=ru"
+        WebLoginTarget.SOUNDCLOUD -> "https://soundcloud.com/signin"
         WebLoginTarget.RUTRACKER -> "https://rutracker.org/forum/login.php"
     }
     val title = when (target) {
         WebLoginTarget.DEEZER -> "Вход в Deezer"
         WebLoginTarget.YOUTUBE_MUSIC -> "Вход в YouTube Music"
+        WebLoginTarget.SOUNDCLOUD -> "Вход в SoundCloud"
         WebLoginTarget.RUTRACKER -> "Вход в RuTracker"
     }
     val hint = when (target) {
@@ -71,6 +73,7 @@ actual fun WebLoginDialog(
             "Войди в Google-аккаунт. Если Google пишет «браузер небезопасен» — " +
                 "закрой окно и используй вход по коду (как на ТВ) в настройках. " +
                 "После входа окно закроется само."
+        WebLoginTarget.SOUNDCLOUD -> "Войдите на сайте SoundCloud. После входа окно закроется."
         WebLoginTarget.RUTRACKER ->
             "Пройдите проверку сайта и войдите в аккаунт. Затем нажмите «Готово»."
     }
@@ -102,6 +105,12 @@ actual fun WebLoginDialog(
                 } else false
             }
             // User confirms login after completing the site challenge. Cookies stay in WebView.
+            WebLoginTarget.SOUNDCLOUD -> {
+                if (io.github.audiz.soundcloud.SoundCloud.client?.hasSession() != true) return false
+                cm.flush()
+                onResult("")
+                true
+            }
             WebLoginTarget.RUTRACKER -> false
         }
     }
@@ -150,6 +159,15 @@ actual fun WebLoginDialog(
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            if (target == WebLoginTarget.SOUNDCLOUD) {
+                                settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
+                                    "(KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                settings.setSupportZoom(true)
+                                settings.builtInZoomControls = true
+                                settings.displayZoomControls = false
+                            }
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
                             cm.setAcceptThirdPartyCookies(this, target != WebLoginTarget.RUTRACKER)
@@ -157,6 +175,7 @@ actual fun WebLoginDialog(
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView, request: android.webkit.WebResourceRequest,
                                 ): Boolean {
+                                    if (target == WebLoginTarget.SOUNDCLOUD) return request.url.scheme != "https"
                                     if (target != WebLoginTarget.RUTRACKER || !request.isForMainFrame) return false
                                     return request.url.scheme != "https" || request.url.host != "rutracker.org" ||
                                         request.url.port !in listOf(-1, 443)

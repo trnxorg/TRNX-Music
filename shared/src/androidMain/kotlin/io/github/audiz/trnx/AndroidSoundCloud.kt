@@ -1,0 +1,235 @@
+package io.github.audiz.trnx
+
+import android.content.Context
+import android.webkit.CookieManager
+import io.github.audiz.publishAudioFile
+import io.github.audiz.soundcloud.*
+import io.github.audiz.trnx.SoundCloudProtocol.API
+import io.github.audiz.trnx.SoundCloudProtocol.apiUrl
+import io.github.audiz.trnx.SoundCloudProtocol.mediaUrl
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Android web catalogue. Account cookies stay in the app's WebView, never on disk in app config. */
+internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
+    private val prefs = context.getSharedPreferences("trnx_sc", Context.MODE_PRIVATE)
+    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(7, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS).build()
+    private val discovering = Mutex()
+    private val site = "https://soundcloud.com/"
+    private val asset = Regex("""<script[^>]+src="(https://[^"]+\.sndcdn\.com/[^"]+\.js)"""")
+    private val clientPattern = Regex("""client_id\s*:\s*"([0-9a-zA-Z]{32})"""")
+
+    private fun session(): String? = CookieManager.getInstance().getCookie(site)?.split(';')
+        ?.firstOrNull { it.trim().startsWith("oauth_token=") }?.substringAfter('=')?.trim()
+        ?.takeIf { it.isNotBlank() && it.all { c -> c.code in 33..126 } }
+
+    override fun hasSession() = session() != null
+    override fun logout() {
+        val cookies = CookieManager.getInstance()
+        for (domain in listOf("", "; Domain=.soundcloud.com")) {
+            cookies.setCookie(site, "oauth_token=; Path=/; Max-Age=0; Secure; HttpOnly$domain")
+        }
+        cookies.flush()
+        SoundCloud.clear()
+    }
+
+    private fun request(url: HttpUrl, auth: Boolean = false): Response {
+        val req = Request.Builder().url(url).header("User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
+        if (auth) {
+            require(apiUrl(url.toString()) != null)
+            session()?.let { req.header("Authorization", "OAuth $it") }
+        }
+        return try {
+            http.newCall(req.build()).execute()
+        } catch (_: IOException) { error("Нет связи с SoundCloud. Проверьте подключение.") }
+    }
+
+    // Only the public web application identifier is cached. Refresh once when the web build changes.
+    private suspend fun clientId(stale: String? = null): String = discovering.withLock {
+        prefs.getString("web_client", null)?.takeIf { it != stale }?.let { return it }
+        val html = request(site.toHttpUrl()).use { it.body?.string().orEmpty() }
+        val scripts = asset.findAll(html).map { it.groupValues[1] }.toList().asReversed()
+        for (src in scripts.take(8)) {
+            currentCoroutineContext().ensureActive()
+            val js = request(mediaUrl(src) ?: continue).use { it.body?.string().orEmpty() }
+            val key = clientPattern.find(js)?.groupValues?.get(1) ?: continue
+            prefs.edit().putString("web_client", key).apply()
+            return key
+        }
+        error("Не удалось открыть каталог SoundCloud. Проверьте доступ к сайту.")
+    }
+
+    private suspend fun api(
+        path: String, vararg params: Pair<String, String?>, optional: Boolean = false,
+    ): String {
+        val base = requireNotNull(apiUrl(if (path.startsWith("https://")) path else "https://$API/$path"))
+        var key = clientId()
+        repeat(2) { attempt ->
+            currentCoroutineContext().ensureActive()
+            val url = base.newBuilder().setQueryParameter("client_id", key).apply {
+                params.forEach { (k, v) -> if (v != null) setQueryParameter(k, v) }
+            }.build()
+            val status = request(url, auth = true).use { res ->
+                if (res.isSuccessful) return res.body?.string().orEmpty()
+                res.code
+            }
+            if (optional && status in listOf(401, 403, 404)) return "{}"
+            when {
+                status == 401 && attempt == 0 && !hasSession() -> key = clientId(key)
+                status == 401 -> error("Войдите в SoundCloud в настройках аккаунтов")
+                status == 403 -> error("SoundCloud ограничил доступ к этой записи")
+                status == 404 -> error("Запись не найдена в SoundCloud")
+                status == 429 -> error("SoundCloud ограничил запросы. Повторите позже.")
+                else -> error("SoundCloud временно недоступен ($status)")
+            }
+        }
+        error("Не удалось подключиться к SoundCloud")
+    }
+
+    private suspend fun <T> io(action: suspend CoroutineScope.() -> T): T = withContext(Dispatchers.IO) {
+        try {
+            action()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (_: IllegalArgumentException) {
+            error("Проверьте ссылку SoundCloud. Поддерживаются открытые треки, профили и подборки.")
+        } catch (_: IOException) {
+            error("Не удалось прочитать или сохранить запись SoundCloud")
+        } catch (_: org.json.JSONException) {
+            error("Не удалось прочитать ответ SoundCloud")
+        }
+    }
+
+    override suspend fun account() = io {
+        check(hasSession()) { "Войдите в SoundCloud" }
+        JSONObject(api("me")).getString("username")
+    }
+
+    private suspend fun items(path: String, q: String, limit: Int) =
+        JSONObject(api(path, "q" to q, "limit" to "$limit", "linked_partitioning" to "1")).optJSONArray("collection").objects()
+
+    private suspend fun <T> group(fetch: suspend () -> List<T>) = try {
+        withTimeoutOrNull(7000) { fetch() }.orEmpty()
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+
+    override suspend fun search(query: String, songsOnly: Boolean): CloudResults = io {
+        val q = query.trim()
+        require(q.isNotEmpty() && q.length <= 512)
+        if (!songsOnly && "://" in q) {
+            var url = SoundCloudProtocol.link(q)
+            if (url.host == "on.soundcloud.com") {
+                val redirect = request(url).use { it.header("Location") }
+                url = SoundCloudProtocol.link(redirect.orEmpty())
+            }
+            val row = JSONObject(api("resolve", "url" to url.toString()))
+            return@io when (row.optString("kind")) {
+                "playlist", "user" -> collection(row.getLong("id"), row.optString("kind") == "playlist")
+                else -> CloudResults(listOf(checkNotNull(SoundCloudProtocol.track(row)) {
+                    "Полная запись недоступна. Проверьте вход в SoundCloud."
+                }))
+            }
+        }
+        clientId()
+        val users = async { if (songsOnly) emptyList() else group {
+            items("search/users", q, 12).mapNotNull(SoundCloudProtocol::artist)
+        } }
+        val albums = async { if (songsOnly) emptyList() else group {
+            // Some albums contain just the first few entries and stubs for the rest.
+            // Lead with albums that have a confirmed full track, without resolving whole discographies.
+            items("search/albums", q, 16).sortedByDescending { set ->
+                set.optJSONArray("tracks").objects().any { SoundCloudProtocol.choices(it).isNotEmpty() }
+            }.mapNotNull(SoundCloudProtocol::album)
+        } }
+        val tracks = items("search/tracks", q, if (songsOnly) 24 else 60)
+            .mapNotNull(SoundCloudProtocol::track).distinctBy { it.track.id }
+        CloudResults(tracks, users.await(), albums.await())
+    }
+
+    override suspend fun collection(id: Long, album: Boolean): CloudResults = io {
+        require(id > 0)
+        if (!album) {
+            val user = async { JSONObject(api("users/$id")).stringOrNull("username") }
+            val songs = JSONObject(api("users/$id/tracks", "limit" to "100", "linked_partitioning" to "1"))
+                .optJSONArray("collection").objects().mapNotNull(SoundCloudProtocol::track)
+            return@io CloudResults(songs, title = user.await())
+        }
+        val set = JSONObject(api("playlists/$id"))
+        val entries = set.optJSONArray("tracks").objects()
+        val missing = entries.filterNot { it.has("media") }.map { it.optLong("id") }.filter { it > 0 }
+        val details = missing.distinct().chunked(40).flatMap { ids ->
+            JSONArray(api("tracks", "ids" to ids.joinToString(","))).objects()
+        }.associateBy { it.optLong("id") }
+        val songs = entries.mapNotNull { SoundCloudProtocol.track(details[it.optLong("id")] ?: it) }
+        CloudResults(songs, albums = listOfNotNull(SoundCloudProtocol.album(set)), title = set.stringOrNull("title"))
+    }
+
+    private suspend fun details(id: Long): JSONObject {
+        require(id > 0)
+        return JSONObject(api("tracks/$id")).also { check(it.optLong("id") == id) { "SoundCloud вернул другой трек" } }
+    }
+
+    override suspend fun stream(id: Long, standard: Boolean): CloudStream = io {
+        val track = details(id)
+        val choices = SoundCloudProtocol.choices(track)
+        for (choice in choices) {
+            if (standard && choice.format.high) continue
+            val data = JSONObject(api(choice.endpoint.toString(),
+                "track_authorization" to track.stringOrNull("track_authorization"), optional = true))
+            val url = mediaUrl(data.stringOrNull("url")) ?: continue
+            if ("/preview/" in url.encodedPath || "/playlist/0/30/" in url.encodedPath) continue
+            return@io CloudStream(url.toString(), choice.hls, choice.format, track.getLong("duration"))
+        }
+        error("Полная запись SoundCloud недоступна. Проверьте вход или выберите другую версию.")
+    }
+
+    override suspend fun original(id: Long, path: (String) -> String, beforePublish: () -> Unit): String = io {
+        check(hasSession()) { "Для оригинала войдите в SoundCloud в настройках аккаунтов" }
+        val track = details(id)
+        check(SoundCloudProtocol.originalOffered(track)) { "Автор не открыл загрузку оригинала или лимит исчерпан" }
+        val data = JSONObject(api("tracks/$id/download"))
+        var url = checkNotNull(mediaUrl(data.stringOrNull("redirectUri"))) { "SoundCloud не выдал оригинал" }
+        repeat(4) {
+            currentCoroutineContext().ensureActive()
+            CloudReader(url, 0, -1, java.util.concurrent.atomic.AtomicBoolean()).use { input ->
+                val response = input.open(allowRedirect = true)
+                if (response.isRedirect) {
+                    url = checkNotNull(mediaUrl(response.header("Location"))) { "Недоступный адрес оригинала" }
+                    return@repeat
+                }
+                check(response.code == 200) { "SoundCloud не предоставил файл оригинала" }
+                val body = checkNotNull(response.body)
+                val length = body.contentLength()
+                val ext = checkNotNull(SoundCloudProtocol.extension(response.header("Content-Disposition"),
+                    response.header("Content-Type"), url.encodedPath)) { "Формат оригинала пока не поддерживается" }
+                return@io publishAudioFile(path(ext), length, track.optLong("full_duration", track.optLong("duration")),
+                    beforePublish) { output ->
+                    val buffer = ByteArray(128 * 1024)
+                    var written = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val size = input.read(buffer, 0, buffer.size)
+                        if (size < 0) break
+                        output.write(buffer, 0, size)
+                        written += size
+                    }
+                    check(written > 0 && (length < 0 || written == length)) { "Оригинал загружен не полностью" }
+                }.path
+            }
+        }
+        error("Слишком много перенаправлений SoundCloud")
+    }
+}

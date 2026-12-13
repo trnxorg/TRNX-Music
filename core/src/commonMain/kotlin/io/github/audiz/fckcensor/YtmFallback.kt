@@ -391,6 +391,9 @@ object YtmFallback {
         internal val video: YtmMatcher.AudioStream? = null,
     )
 
+    fun soundCloudVersion(id: Long, codec: String, bitrate: Int?) =
+        VersionAudio("sc:$id", codec, bitrate, null)
+
     fun pinnedYandexId(trackId: String): String? =
         getOverride(trackId)?.takeIf { it.startsWith("ym:") }?.substringAfter(':')
             ?.takeIf { (it.toLongOrNull() ?: 0) > 0 }

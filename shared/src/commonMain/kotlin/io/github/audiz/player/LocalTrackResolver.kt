@@ -12,7 +12,7 @@ import io.github.audiz.fckcensor.YtmFallback
 internal fun downloadKey(trackId: String, override: String? = YtmFallback.getOverride(trackId)): String? {
     val clean = trackId.trim()
     val key = when {
-        clean.startsWith("ytm:") || clean.startsWith("dz:") ->
+        clean.startsWith("ytm:") || clean.startsWith("dz:") || clean.startsWith("sc:") ->
             clean.replaceFirst(':', '_').takeIf { it.matches(catalogId) }
         else -> clean.substringBefore(':').takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
     } ?: return null
@@ -22,8 +22,8 @@ internal fun downloadKey(trackId: String, override: String? = YtmFallback.getOve
     return "$key@$source"
 }
 
-private val catalogId = Regex("""(?:ytm|dz)_[A-Za-z0-9_-]+""")
-private val savedSuffix = Regex("""\s+\[((?:\d+|(?:ytm|dz)_[A-Za-z0-9_-]+)(?:@[0-9a-f]+)?)]\s*$""")
+private val catalogId = Regex("""(?:ytm|dz|sc)_[A-Za-z0-9_-]+""")
+private val savedSuffix = Regex("""\s+\[((?:\d+|(?:ytm|dz|sc)_[A-Za-z0-9_-]+)(?:@[0-9a-f]+)?)]\s*$""")
 private val delimiters = listOf(" — ", " – ", " - ", "_—_", "_-_")
 private val ignoredFolders = setOf("hq", "lq", "yamsync", "trnx music", "music", "yandexdownloader", "download", "downloads")
 
@@ -53,7 +53,7 @@ internal class DownloadedIndex {
 
     fun lookup(id: String?, artist: String, title: String, quality: String): String? {
         val exact = id?.let { byKey["id:$it"] }
-        if (exact == null && (id?.contains('@') == true || title.isBlank())) return null
+        if (exact == null && (id?.contains('@') == true || id?.startsWith("sc_") == true || title.isBlank())) return null
         val paths = exact ?: byKey[nameKey(artist, title)] ?: return null
         if (paths.size == 1) return paths.first()
         val folder = "/" + DownloadedAudioWriter.qualityFolder(quality) + "/"

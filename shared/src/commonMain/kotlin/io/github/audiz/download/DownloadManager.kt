@@ -1,5 +1,6 @@
 package io.github.audiz.download
 
+import io.github.audiz.soundcloud.SoundCloud
 import io.github.audiz.models.isLocal
 import io.github.audiz.player.downloadKey
 import io.github.audiz.player.DownloadedAudioWriter
@@ -64,7 +65,7 @@ internal fun downloadFailure(error: Throwable): TrackDownloadFailure {
 }
 
 private fun canUseBatchLink(id: String): Boolean =
-    YtmFallback.getOverride(id) == null && !YtmFallback.isKnownCensoredTrack(id)
+    SoundCloud.id(id) == null && YtmFallback.getOverride(id) == null && !YtmFallback.isKnownCensoredTrack(id)
 
 /** Повтор имеет смысл только для временных сетевых ошибок, а не для прав, токенов и невалидного аудио. */
 internal fun isRetryableDownloadFailure(message: String): Boolean {
@@ -521,6 +522,13 @@ class DownloadManager(
             }
             if (existing != null) return existing
             if (isLocalTrackId(trackId)) return TrackDownloadFailure("Файл отсутствует на диске")
+            val cloudId = SoundCloud.selected(trackId)
+            if (cloudId != null) {
+                val path = writer.saveOriginal(trackId, cloudId, cleanTitle, cleanArtist, key)
+                if (notifyDownloadChanged) downloadVersion++
+                if (getPlayingTrackId() == trackId) onUpdatePlayingFilePath(path)
+                return SavedTrack(path, alreadyPresent = false)
+            }
             val youtube = repository.youtubeDownload(trackId)
             val tags = resolveTags(
                 trackId, cleanTitle, cleanArtist, albumTitle, year, coverUri, coverBytesOverride, skipCoverFetch,
@@ -604,6 +612,9 @@ class DownloadManager(
                         return@withContext copyFileToDirectPath(source, path)
                     }
                     check(!track.isLocal) { "Исходный файл отсутствует" }
+                    SoundCloud.selected(track.id)?.let { cloudId ->
+                        return@withContext writer.saveOriginal(track.id, cloudId, title, artist, key, ::exportPath)
+                    }
                     val tags = resolveTags(
                         track.id, title, artist, track.albums.firstOrNull()?.title,
                         track.albums.firstOrNull()?.year?.toString(), track.coverUri,

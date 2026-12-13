@@ -1,5 +1,8 @@
 package io.github.audiz.ui
 
+import io.github.audiz.soundcloud.SoundCloud
+import io.github.audiz.soundcloud.CloudLikes
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,6 +57,7 @@ internal val LocalPlaylistTrackKeys = compositionLocalOf<Set<String>> { emptySet
 internal val LocalToggleTrackLike = compositionLocalOf<((FullTrackInfo) -> Unit)?> { null }
 
 internal fun isTrackLikedInSet(track: FullTrackInfo, likedIds: Set<String>): Boolean {
+    if (SoundCloud.id(track.id) != null) return CloudLikes.liked(track.id)
     if (likedIds.isEmpty()) return false
     val cleanId = track.id.removePrefix("local:").substringBefore(":")
     if (cleanId in likedIds || track.id in likedIds) return true
@@ -121,7 +125,9 @@ internal fun PlaylistTrackRow(
         bottomEnd = if (isLast) corner else 0.dp,
     )
     val title = track.title.ifBlank { "Без названия" }
-    val album = track.albums.firstOrNull()?.title.orEmpty()
+    val cloud = if (SoundCloud.id(track.id) != null) SoundCloud.row(track.id) else null
+    val album = listOfNotNull(cloud?.subtitle, track.albums.firstOrNull()?.title?.takeIf(String::isNotBlank))
+        .joinToString(" · ")
     val showVersions = LocalShowVersions.current
     var showFileProperties by remember(track.id) { mutableStateOf(false) }
     val localFilePath = track.realId?.takeIf(::isLocalTrackId) ?: track.id.takeIf(::isLocalTrackId)
@@ -204,8 +210,8 @@ internal fun PlaylistTrackRow(
                     ) {
                         if (narrow) {
                             Icon(
-                                Icons.Filled.Album,
-                                contentDescription = "Альбом",
+                                if (cloud == null) Icons.Filled.Album else Icons.Filled.Cloud,
+                                contentDescription = if (cloud == null) "Альбом" else "SoundCloud",
                                 tint = colors.onSurfaceVariant,
                                 modifier = Modifier.size(12.dp),
                             )
@@ -230,6 +236,7 @@ internal fun PlaylistTrackRow(
                         }
                         trailingContent?.invoke()
                         PlaylistTrackMenu(
+                            cloudId = SoundCloud.selected(track.id),
                             onAddToPlaylist = onAddToPlaylist,
                             onQueue = onQueue,
                             onRemove = onRemove,
@@ -405,6 +412,7 @@ private fun PlaylistTrackThumbnail(
 
 @Composable
 private fun PlaylistTrackMenu(
+    cloudId: Long?,
     onAddToPlaylist: (() -> Unit)?,
     onQueue: (() -> Unit)?,
     onRemove: (() -> Unit)?,
@@ -444,7 +452,8 @@ private fun PlaylistTrackMenu(
             }
             if (onDownload != null) {
                 DropdownMenuItem(
-                    text = { Text("Скачать", maxLines = 1) },
+                    text = { Text(if (cloudId == null) "Скачать" else "Скачать оригинал", maxLines = 1) },
+                    enabled = cloudId == null || SoundCloud.row("sc:$cloudId")?.original != false,
                     leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
                     onClick = { expanded = false; onDownload() },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),

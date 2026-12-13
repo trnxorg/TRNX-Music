@@ -628,16 +628,21 @@ actual class AudioPlayer actual constructor() {
                 )
             } else {
                 val context = AppContextHolder.appContext
-                val dataSourceFactory = DefaultDataSource.Factory(context)
-                val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
-                    .createMediaSource(MediaItem.fromUri(Uri.parse(url)))
+                val cloud = url.startsWith("hls+https://") || url.startsWith("sc+https://")
+                val dataSourceFactory: DataSource.Factory = if (cloud) io.github.audiz.trnx.SoundCloudDataSource.Factory()
+                    else DefaultDataSource.Factory(context)
+                val mediaSource = if (url.startsWith("hls+https://")) {
+                    androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSourceFactory)
+                        .createMediaSource(MediaItem.fromUri(Uri.parse(url.removePrefix("hls+"))))
+                } else ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
+                    .createMediaSource(MediaItem.fromUri(Uri.parse(url.removePrefix("sc+"))))
 
                 startMediaSource(
                     mediaSource = mediaSource,
                     streamSession = null,
                     crossfadeMs = crossfadeMs,
-                    sourceLabel = "url",
-                    timeoutMs = 12000L
+                    sourceLabel = if (cloud) "SoundCloud" else "url",
+                    timeoutMs = if (cloud) 30000L else 12000L
                 )
             }
         }

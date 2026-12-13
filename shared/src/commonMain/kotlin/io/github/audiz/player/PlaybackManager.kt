@@ -1,5 +1,6 @@
 package io.github.audiz.player
 
+import io.github.audiz.soundcloud.SoundCloud
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -494,6 +495,7 @@ class PlaybackManager(
         val isYtm = runCatching {
             io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(id)
         }.getOrDefault(false)
+        if (SoundCloud.selected(id) != null) return false
         val isForeignCatalog = isDeezer || isYtm
         val replaced = isForeignCatalog || runCatching {
             YtmFallback.isReplaced(id) ||
@@ -788,6 +790,21 @@ class PlaybackManager(
             ?: standaloneTrack?.takeIf(::matches)
     }
 
+    private suspend fun streamAddress(id: String, quality: String, title: String, artist: String,
+                                      standard: Boolean = false): String {
+        val cloudId = SoundCloud.selected(id)
+            ?: return LocalStreamProxy.getStreamUrl(id, quality, title, artist)
+        val stream = SoundCloud.backend.stream(cloudId, standard)
+        check(SoundCloud.selected(id) == cloudId) { "Версия записи изменилась" }
+        bitrate = stream.format.kbps
+        bitrateEstimated = false
+        isCurrentTrackHQ = stream.format.high
+        durationMs = stream.durationMs
+        playbackSource = "SoundCloud · " + stream.format.codec + if (stream.format.high) " HQ" else ""
+        // Only a URL signed by SoundCloud goes to Media3. Never log the query string.
+        return (if (stream.hls) "hls+" else "sc+") + stream.url
+    }
+
     fun playTrack(
         targetTrackId: String,
         targetTrackTitle: String,
@@ -949,13 +966,7 @@ class PlaybackManager(
                     currentPlayingFilePath = null
                     currentPlayingSizeBytes = null
 
-                    val streamUrl = LocalStreamProxy.getStreamUrl(
-                        trackId = targetTrackId,
-                        quality = selectedQuality,
-                        title = cleanTitle,
-                        artist = cleanArtist
-                    )
-                    println("⚡ [Стриминг] Мгновенный запуск потока через LocalStreamProxy: $streamUrl")
+                    val streamUrl = streamAddress(targetTrackId, selectedQuality, cleanTitle, cleanArtist)
                     isStreamingStarted = true
                     audioPlayer.playFromUrl(streamUrl, effectiveCrossfade)
 
@@ -1103,13 +1114,7 @@ class PlaybackManager(
                     currentPlayingFilePath = null
                     currentPlayingSizeBytes = null
 
-                    val streamUrl = LocalStreamProxy.getStreamUrl(
-                        trackId = targetTrackId,
-                        quality = "1",
-                        title = cleanTitle,
-                        artist = cleanArtist
-                    )
-                    println("⚡ [Стриминг LQ] Запуск потока через LocalStreamProxy: $streamUrl")
+                    val streamUrl = streamAddress(targetTrackId, "1", cleanTitle, cleanArtist, standard = true)
                     audioPlayer.playFromUrl(streamUrl)
 
                     val resolvedCoverUri = findTrackInfo(targetTrackId)?.coverUri
@@ -1341,7 +1346,8 @@ class PlaybackManager(
         val currentArtist = artistName
         val failurePositionMs = positionMs.coerceAtLeast(0L)
 
-        if (currentId != null && !currentId.startsWith("local:") && currentPlayingFilePath == null && !isFallbackDownloading) {
+        if (currentId != null && SoundCloud.selected(currentId) == null &&
+            !currentId.startsWith("local:") && currentPlayingFilePath == null && !isFallbackDownloading) {
             println("PlaybackManager: 🔄 Потоковое воспроизведение не удалось. Переключаемся на прямое скачивание для трека $currentTitle ($currentId)...")
             isFallbackDownloading = true
             playbackStartConfirmedTrackId = null
