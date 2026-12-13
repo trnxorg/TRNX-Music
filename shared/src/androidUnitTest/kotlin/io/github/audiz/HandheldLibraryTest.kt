@@ -74,6 +74,37 @@ class HandheldLibraryTest {
         assertNull(nextSuggestion(2, 3, true))
     }
 
+    @Test fun handheldHeartFollowsYandexEntryNotPlaybackSource() {
+        val wave = PlayerUiState(trackId = "79142127", isWave = true)
+        assertTrue(wave.canToggleFavorite(handheld = true))
+        assertTrue(wave.copy(isPaused = true, isFavorite = true, isSavedToDisk = true).canToggleFavorite(true))
+        assertTrue(wave.copy(trackId = "79142127:42", isWave = false, playbackSource = "SoundCloud").canToggleFavorite(true))
+        for (id in listOf("sc:123", "dz:42", "ytm:abcdef")) {
+            val external = PlayerUiState(trackId = id, playbackSource = "Яндекс", hasTrackCandidate = true)
+            assertFalse(external.canToggleFavorite(handheld = true))
+            assertTrue(external.canToggleFavorite(handheld = false))
+        }
+        assertFalse(PlayerUiState(hasTrackCandidate = true).canToggleFavorite(true))
+        assertFalse(PlayerUiState(trackId = " ", hasTrackCandidate = true).canToggleFavorite(true))
+        assertFalse(PlayerUiState(trackId = "local:/Music/file.flac", isLocalTrack = true).canToggleFavorite(true))
+    }
+
+    @Test fun catalogFavoritesDoNotLeakIntoYandex() {
+        for ((key, source) in listOf("sc:123" to TrackLikeSource.SOUNDCLOUD, "dz:123" to TrackLikeSource.DEEZER,
+            "ytm:123" to TrackLikeSource.YOUTUBE)) {
+            val row = FullTrackInfo(id = key, realId = "123", title = "Same numeric ID")
+            assertEquals(key, row.favoriteId())
+            assertEquals(source, trackLikeSource(row.favoriteId()))
+        }
+        assertEquals(TrackLikeSource.YANDEX, trackLikeSource("123:456"))
+        assertTrue(isTrackFavorite("123:456") { it == "123:456" })
+        assertNull(trackLikeSource("torrent:123"))
+        assertNull(trackLikeSource("dz:bad"))
+        assertNull(trackLikeSource("local:123"))
+        assertNull(FullTrackInfo(id = "local:/track.flac", title = "File").favoriteId())
+        assertEquals("123", FullTrackInfo(id = "local:/track.flac", title = "File", realId = "123").favoriteId())
+    }
+
     @Test fun unknownBitrateIsNeverAQualityPreset() {
         assertNull(PlayerUiState().audioLabel())
         assertEquals("YouTube", PlayerUiState(playbackSource = "YouTube").audioLabel())

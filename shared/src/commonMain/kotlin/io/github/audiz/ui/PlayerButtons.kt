@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -273,23 +274,28 @@ fun FavoriteButton(
     size: Dp = 28.dp,
     onClick: () -> Unit
 ) {
-    if (isFavorite) {
-        FilledIconButton(
-            icon = Icons.Filled.Favorite,
-            contentDescription = "Favorited",
-            size = size,
-            modifier = modifier,
-            onClick = onClick
-        )
-    } else {
-        OutlineIconButton(
-            icon = Icons.Filled.FavoriteBorder,
-            contentDescription = "Favorite",
-            size = size,
-            modifier = modifier,
-            onClick = onClick
-        )
-    }
+    // Retain one focus target when the selected track or the like state changes.
+    var focused by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    FilledIconButton(
+        icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+        contentDescription = if (isFavorite) "Убрать из любимых" else "Добавить в любимые",
+        containerColor = if (isFavorite) colors.primary else Color.Transparent,
+        contentColor = if (isFavorite) colors.onPrimary else colors.onSurfaceVariant,
+        size = size,
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .border(
+                width = if (focused) 2.dp else 0.5.dp,
+                color = when {
+                    focused -> colors.onSurface
+                    isFavorite -> Color.Transparent
+                    else -> colors.outline
+                },
+                shape = CircleShape,
+            ),
+        onClick = onClick,
+    )
 }
 
 /** 3-state repeat cycle: off -> all -> one -> off. */

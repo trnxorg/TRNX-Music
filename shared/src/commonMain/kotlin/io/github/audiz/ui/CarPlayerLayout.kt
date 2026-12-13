@@ -191,15 +191,13 @@ private fun CompactFullPlayer(
                         if (short) 14.sp else 20.sp
                     } else 15.sp,
                 )
-                if (mobileControls) {
-                    actions.onToggleFavorite?.let { toggleFavorite ->
-                        Spacer(Modifier.width(8.dp))
-                        FavoriteButton(
-                            isFavorite = state.isFavorite,
-                            size = if (short) 40.dp else 48.dp,
-                            onClick = toggleFavorite,
-                        )
-                    }
+                actions.onToggleFavorite?.let { toggleFavorite ->
+                    Spacer(Modifier.width(8.dp))
+                    FavoriteButton(
+                        isFavorite = state.isFavorite,
+                        size = if (short && mobileControls) 40.dp else 48.dp,
+                        onClick = toggleFavorite,
+                    )
                 }
             }
         }

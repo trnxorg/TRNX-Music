@@ -1,7 +1,10 @@
 package io.github.audiz.ui
 
 import io.github.audiz.soundcloud.SoundCloud
-import io.github.audiz.soundcloud.CloudLikes
+import io.github.audiz.TrackLikeSource
+import io.github.audiz.favoriteId
+import io.github.audiz.isTrackFavorite
+import io.github.audiz.trackLikeSource
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -57,13 +60,10 @@ internal val LocalPlaylistTrackKeys = compositionLocalOf<Set<String>> { emptySet
 internal val LocalToggleTrackLike = compositionLocalOf<((FullTrackInfo) -> Unit)?> { null }
 
 internal fun isTrackLikedInSet(track: FullTrackInfo, likedIds: Set<String>): Boolean {
-    if (SoundCloud.id(track.id) != null) return CloudLikes.liked(track.id)
-    if (likedIds.isEmpty()) return false
-    val cleanId = track.id.removePrefix("local:").substringBefore(":")
-    if (cleanId in likedIds || track.id in likedIds) return true
-    val realId = track.realId?.takeIf { it.isNotBlank() } ?: return false
-    val cleanRealId = realId.removePrefix("local:").substringBefore(":")
-    return cleanRealId in likedIds || realId in likedIds
+    return isTrackFavorite(track.favoriteId()) { id ->
+        id in likedIds || id.substringBefore(":") in likedIds ||
+            track.id in likedIds || track.id.removePrefix("local:").substringBefore(":") in likedIds
+    }
 }
 
 internal fun isTrackInPlaylistKeys(track: FullTrackInfo, playlistKeys: Set<String>): Boolean {
@@ -110,8 +110,8 @@ internal fun PlaylistTrackRow(
     onDownload: (() -> Unit)? = null,
 ) {
     val toggleLikeFromLocal = LocalToggleTrackLike.current
-    val canLikeTrack = !isLocalTrackId(track.id) || (track.realId != null && !isLocalTrackId(track.realId))
-    val resolvedToggleLike = onToggleLike ?: if (canLikeTrack && toggleLikeFromLocal != null) {
+    val likeSource = trackLikeSource(track.favoriteId())
+    val resolvedToggleLike = onToggleLike ?: if (likeSource != null && toggleLikeFromLocal != null) {
         { toggleLikeFromLocal(track) }
     } else {
         null
@@ -237,6 +237,7 @@ internal fun PlaylistTrackRow(
                         trailingContent?.invoke()
                         PlaylistTrackMenu(
                             cloudId = SoundCloud.selected(track.id),
+                            localFavorite = likeSource != null && likeSource != TrackLikeSource.YANDEX,
                             onAddToPlaylist = onAddToPlaylist,
                             onQueue = onQueue,
                             onRemove = onRemove,
@@ -413,6 +414,7 @@ private fun PlaylistTrackThumbnail(
 @Composable
 private fun PlaylistTrackMenu(
     cloudId: Long?,
+    localFavorite: Boolean,
     onAddToPlaylist: (() -> Unit)?,
     onQueue: (() -> Unit)?,
     onRemove: (() -> Unit)?,
@@ -438,7 +440,14 @@ private fun PlaylistTrackMenu(
             extraMenuItems?.invoke { expanded = false }
             if (onToggleLike != null) {
                 DropdownMenuItem(
-                    text = { Text(if (isLiked) "Убрать из любимых" else "Добавить в любимые", maxLines = 1) },
+                    text = {
+                        Text(when {
+                            localFavorite && isLiked -> "Убрать из избранного TRNX"
+                            localFavorite -> "В избранное TRNX"
+                            isLiked -> "Убрать из любимых"
+                            else -> "Добавить в любимые"
+                        }, maxLines = 2)
+                    },
                     leadingIcon = {
                         Icon(
                             imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,

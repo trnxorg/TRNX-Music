@@ -719,111 +719,57 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     val dislikedTrackIds: androidx.compose.runtime.snapshots.SnapshotStateSet<String> get() = playlistManager.dislikedTrackIds
 
     val isCurrentTrackLiked: Boolean
-        get() {
-            val id = playerTrackId ?: currentWaveTrack?.id
-            if (id != null && SoundCloud.id(id) != null) return CloudLikes.liked(id)
-            if (id != null && DeezerClient.isDeezerTrackId(id)) return DeezerLikesStore.isTrackLiked(id)
-            if (id != null && io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(id)) {
-                return YtmLikesStore.isTrackLiked(id)
-            }
-            return playlistManager.isTrackLiked(id)
-        }
+        get() = isTrackFavorite(playerTrackId ?: currentWaveTrack?.id, playlistManager::isTrackLiked)
 
     val isCurrentTrackDisliked: Boolean
         get() {
             val id = playerTrackId ?: currentWaveTrack?.id
-            return playlistManager.isTrackDisliked(id)
+            return trackLikeSource(id) == TrackLikeSource.YANDEX && playlistManager.isTrackDisliked(id)
         }
 
     /** 🔄 Версия состояния плейлистов (для реактивного обновления UI при добавлении/удалении треков) */
     val playlistsVersion: Long get() = playlistManager.playlistsVersion
 
     fun toggleLikeCurrentTrack() {
-        if (isCurrentTrackLocal) return
-        val trackId = playerTrackId ?: currentWaveTrack?.id ?: return
-        if (SoundCloud.id(trackId) != null) {
-            toggleLikeTrack(playbackManager.findTrackInfo(trackId) ?: SoundCloud.row(trackId)?.track
-                ?: FullTrackInfo(id = trackId, title = playerTrackTitle, durationMs = playerDurationMs,
-                    artists = listOf(FullArtistInfo(id = 0, name = playerArtistName)), coverUri = playerCoverUri))
+        val id = playerTrackId ?: currentWaveTrack?.id ?: return
+        val source = trackLikeSource(id) ?: return
+        val wave = currentWaveTrack?.takeIf { it.id == id }
+        if (source == TrackLikeSource.YANDEX) {
+            playlistManager.toggleLike(id, playerAlbumId ?: wave?.albums?.firstOrNull()?.id)
+            playbackManager.systemMediaControls.updateLikedState(playlistManager.isTrackLiked(id))
             return
         }
-        if (DeezerClient.isDeezerTrackId(trackId)) {
-            // Лайк Deezer-трека живёт локально и не связан с Яндекс Музыкой.
-            // Метаданные берём из контекста воспроизведения (не только Волны!):
-            // карточка трека → состояние плеера. Иначе в «Мне нравится»
-            // запись сохранялась пустой («Без названия», без обложки).
-            val dzId = DeezerClient.deezerIdOf(trackId) ?: return
-            val wave = currentWaveTrack
-            val info = playbackManager.findTrackInfo(trackId)
-            DeezerLikesStore.toggleTrack(
-                DeezerLikesStore.DzTrack(
-                    id = dzId,
-                    title = wave?.title?.takeIf { it.isNotBlank() }
-                        ?: info?.title?.takeIf { it.isNotBlank() }
-                        ?: playerTrackTitle,
-                    artist = wave?.artists?.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name }
-                        ?: info?.artists?.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name }
-                        ?: playerArtistName,
-                    durationMs = wave?.durationMs?.takeIf { it > 0L }
-                        ?: info?.durationMs?.takeIf { it > 0L }
-                        ?: playerDurationMs,
-                    coverUrl = wave?.coverUri?.takeIf { it.isNotBlank() }
-                        ?: info?.coverUri?.takeIf { it.isNotBlank() }
-                        ?: playerCoverUri,
-                    albumTitle = wave?.albums?.firstOrNull()?.title?.takeIf { it.isNotBlank() }
-                        ?: info?.albums?.firstOrNull()?.title?.takeIf { it.isNotBlank() },
-                )
-            )
-            playbackManager.systemMediaControls.updateLikedState(DeezerLikesStore.isTrackLiked(trackId))
-            return
-        }
-        if (io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(trackId)) {
-            // Лайк YouTube Music — локальный, по правилам Deezer-лайков.
-            val videoId = io.github.audiz.fckcensor.YtmCatalog.videoIdOf(trackId) ?: return
-            val wave = currentWaveTrack
-            val info = playbackManager.findTrackInfo(trackId)
-            YtmLikesStore.toggleTrack(
-                YtmLikesStore.YtTrack(
-                    videoId = videoId,
-                    title = wave?.title?.takeIf { it.isNotBlank() }
-                        ?: info?.title?.takeIf { it.isNotBlank() }
-                        ?: playerTrackTitle,
-                    artist = wave?.artists?.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name }
-                        ?: info?.artists?.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name }
-                        ?: playerArtistName,
-                    durationMs = wave?.durationMs?.takeIf { it > 0L }
-                        ?: info?.durationMs?.takeIf { it > 0L }
-                        ?: playerDurationMs,
-                    coverUrl = wave?.coverUri?.takeIf { it.isNotBlank() }
-                        ?: info?.coverUri?.takeIf { it.isNotBlank() }
-                        ?: playerCoverUri,
-                    albumTitle = wave?.albums?.firstOrNull()?.title?.takeIf { it.isNotBlank() }
-                        ?: info?.albums?.firstOrNull()?.title?.takeIf { it.isNotBlank() },
-                )
-            )
-            playbackManager.systemMediaControls.updateLikedState(YtmLikesStore.isTrackLiked(trackId))
-            return
-        }
-        val albumId = playerAlbumId ?: currentWaveTrack?.albums?.firstOrNull()?.id
-        playlistManager.toggleLike(trackId, albumId)
-        val isLikedNow = playlistManager.isTrackLiked(trackId)
-        playbackManager.systemMediaControls.updateLikedState(isLikedNow)
+        val info = playbackManager.findTrackInfo(id) ?: SoundCloud.row(id)?.track ?: wave
+            ?: FullTrackInfo(id = id, title = playerTrackTitle)
+        toggleLikeTrack(info.copy(
+            id = id,
+            title = info.title.ifBlank { playerTrackTitle },
+            artists = info.artists.ifEmpty { listOf(FullArtistInfo(id = 0, name = playerArtistName)) },
+            durationMs = info.durationMs.takeIf { it > 0L } ?: playerDurationMs,
+            coverUri = info.coverUri ?: playerCoverUri,
+        ))
     }
 
     fun toggleLikeTrack(track: FullTrackInfo) {
-        val targetId = track.realId?.takeIf { it.isNotBlank() && !isLocalTrackId(it) }
-            ?: track.id.takeIf { it.isNotBlank() && !isLocalTrackId(it) }
-            ?: return
-        val albumId = track.albums.firstOrNull()?.id
-        if (SoundCloud.id(targetId) != null) {
-            CloudLikes.toggle(track.copy(id = targetId))
-            if (targetId == playerTrackId) playbackManager.systemMediaControls.updateLikedState(CloudLikes.liked(targetId))
-            return
+        val id = track.favoriteId() ?: return
+        val album = track.albums.firstOrNull()
+        val artist = track.artists.joinToString { it.name }
+        when (trackLikeSource(id)) {
+            TrackLikeSource.DEEZER -> DeezerLikesStore.toggleTrack(DeezerLikesStore.DzTrack(
+                id = DeezerClient.deezerIdOf(id) ?: return, title = track.title, artist = artist,
+                durationMs = track.durationMs, coverUrl = track.coverUri, albumTitle = album?.title,
+            ))
+            TrackLikeSource.YOUTUBE -> YtmLikesStore.toggleTrack(YtmLikesStore.YtTrack(
+                videoId = YtmCatalog.videoIdOf(id) ?: return, title = track.title, artist = artist,
+                durationMs = track.durationMs, coverUrl = track.coverUri, albumTitle = album?.title,
+            ))
+            TrackLikeSource.SOUNDCLOUD -> CloudLikes.toggle(track.copy(id = id))
+            TrackLikeSource.YANDEX -> playlistManager.toggleLike(id, album?.id)
+            null -> return
         }
-        playlistManager.toggleLike(targetId, albumId)
-        val currentId = playerTrackId ?: currentWaveTrack?.id
-        if (currentId != null && PlaybackQueueManager.isSameTrack(track, currentId)) {
-            playbackManager.systemMediaControls.updateLikedState(playlistManager.isTrackLiked(targetId))
+        val playing = playerTrackId ?: currentWaveTrack?.id
+        if (trackLikeSource(playing) == trackLikeSource(id) && PlaybackQueueManager.isSameTrack(track, playing)) {
+            playbackManager.systemMediaControls.updateLikedState(isTrackFavorite(id, playlistManager::isTrackLiked))
         }
     }
 
@@ -838,7 +784,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             return
         }
         val albumId = playerAlbumId ?: currentWaveTrack?.albums?.firstOrNull()?.id
-        if (SoundCloud.id(trackId) != null) {
+        if (trackLikeSource(trackId) != TrackLikeSource.YANDEX) {
             playNextTrack(source = TrackPlaySource.PLAY)
             return
         }
@@ -852,7 +798,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         if (isCurrentTrackLocal) return
         val trackId = playerTrackId ?: currentWaveTrack?.id ?: return
         val albumId = playerAlbumId ?: currentWaveTrack?.albums?.firstOrNull()?.id
-        if (SoundCloud.id(trackId) != null) {
+        if (trackLikeSource(trackId) != TrackLikeSource.YANDEX) {
             showMessage("Дизлайки доступны в Яндекс Музыке")
             return
         }
@@ -1659,15 +1605,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         }
         io.github.audiz.ui.CoverImageLoader.repository = repository
         waveManager.attachPlayback(playbackManager)
-        playbackManager.isTrackLiked = { id ->
-            when {
-                id == null -> false
-                SoundCloud.id(id) != null -> CloudLikes.liked(id)
-                DeezerClient.isDeezerTrackId(id) -> DeezerLikesStore.isTrackLiked(id)
-                io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(id) -> YtmLikesStore.isTrackLiked(id)
-                else -> playlistManager.isTrackLiked(id)
-            }
-        }
+        playbackManager.isTrackLiked = { id -> isTrackFavorite(id, playlistManager::isTrackLiked) }
         playbackManager.systemMediaControls.setCustomActions(
             onToggleLike = { toggleLikeCurrentTrack() },
             onDislike = { dislikeCurrentTrackAndSkip() }

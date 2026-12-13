@@ -312,7 +312,7 @@ fun App() {
                 onAddToPlaylist = {
                     searchViewModel.playerActionTrack()?.let { dialog = AppDialog.AddToPlaylist(it) }
                 },
-                onToggleFavorite = if (playerState.hasTrackCandidate && !playerState.isLocalTrack) {
+                onToggleFavorite = if (playerState.canToggleFavorite(handheld = isCarUi)) {
                     searchViewModel::toggleLikeCurrentTrack
                 } else null,
                 onManageTrackRemoval = {
