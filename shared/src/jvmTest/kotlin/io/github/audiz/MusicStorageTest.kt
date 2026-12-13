@@ -1,5 +1,6 @@
 package io.github.audiz
 
+import io.github.audiz.util.AudioHeaderParser
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
@@ -165,6 +166,42 @@ oD44KQAAAAAAAAAAAACrAQAAIInTTQB+KpvwIQAC/l2gPjgpAAAAAAAAAAAAAL0BAAAFf5dNAH4qm/Ah
 AAAAzgoAAEDl7hkAXirr5CEARhBaUBSAkwIAAAAAAAAAAABwzgGQc7lOZB3d8soDPolquVUAOTuecAMu9kQP6MeTgIkqAAAQY/Bp
 u32G222fr8cwmMJAwBCgr+ajvLadshwpfq3ZKWs7r/h1xX5bu/PWX2t2shyv+FY2wmPxdECHBzzgAUAD
 """)
+
+    @Test
+    fun opusDownloadsKeepDurationAndStoreCommentsAcrossOggPages() = kotlinx.coroutines.runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("opustags").toFile()
+        try {
+            for ((input, ext) in listOf(realWebMBytes to "webm", realOpusBytes to "opus")) {
+                val cover = ByteArray(85000) { it.toByte() }
+                val tagged = io.github.audiz.util.AudioMetadataTagger.prepareFile(
+                    input, ext, "Название", "Artist", "Album", "2026", cover,
+                )
+                assertEquals("opus", tagged.extension)
+                val text = tagged.bytes.decodeToString()
+                assertTrue(text.startsWith("OggS"))
+                for (field in listOf("OpusHead", "OpusTags", "TITLE=Название", "ARTIST=Artist", "ALBUM=Album", "DATE=2026", "METADATA_BLOCK_PICTURE=")) {
+                    assertTrue(field in text, field)
+                }
+                val info = saveVerifiedTrackFile(dir.absolutePath, "Artist", "Artist — $ext.opus", tagged.bytes)
+                assertTrue(info.isValid, info.error.orEmpty())
+                assertEquals("Opus/Ogg", info.format)
+                val savedFile = File(info.path)
+                val tags = AudioHeaderParser.extractAudioMetadata(savedFile)
+                assertEquals("Название", tags.title)
+                assertEquals("Artist", tags.artist)
+                assertEquals("Album", tags.album)
+                kotlin.test.assertContentEquals(cover, AudioHeaderParser.extractCoverArtBytes(savedFile))
+                assertEquals(1000L, info.durationMs)
+            }
+            val unsupported = io.github.audiz.util.AudioMetadataTagger.prepareFile(
+                realWebMBytes.copyOf(50), "webm", "Title", "Artist", null, null, null,
+            )
+            assertEquals("webm", unsupported.extension)
+            assertEquals(50, unsupported.bytes.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 
     @Test
     fun realWebMPassesTaggingStrictSaveAndLibraryScanWithoutByteChanges() {

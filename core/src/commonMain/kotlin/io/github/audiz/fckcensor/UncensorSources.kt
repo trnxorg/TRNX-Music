@@ -728,24 +728,14 @@ object UncensorSources {
             AudioStream(it.url, it.mimeType, it.bitrate, it.contentLength, it.userAgent)
         }
 
-    suspend fun streamAny(videoId: String, interactive: Boolean = false): AudioStream? {
-        if (YoutubeEngines.installed != null) {
+    suspend fun streamAny(videoId: String): AudioStream? {
+        YoutubeEngines.installed?.let { engine ->
             if (videoId.startsWith("ia:")) return withTimeoutOrNull(8_000) { streamArchive(videoId) }
-            // Exactly one engine per request. The alternative is a manual setting.
-            return try {
-                val engine = YoutubeEngines.audioEngine
-                when {
-                    engine == null -> withTimeoutOrNull(12_000) { builtInAudio(videoId) }
-                    interactive -> YoutubeRecovery.attempt("Воспроизведение", { engine.stream(videoId) }) {
-                        builtInAudio(videoId) ?: throw YoutubeFailure("fallback", "Аудио недоступно через InnerTube")
-                    }
-                    else -> engine.stream(videoId)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                YtmCatalog.lastError = e.message ?: "Не удалось получить аудио YouTube"
-                null
+            return fastYoutubeStream(
+                direct = { builtInAudio(videoId) },
+                fallback = { engine.audioStreams(videoId) },
+            ).also {
+                if (it == null) YtmCatalog.lastError = "Не удалось получить аудио YouTube"
             }
         }
         // Прямой клиент и внешние резервы стартуют одновременно. Любой внешний

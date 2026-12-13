@@ -87,8 +87,7 @@ fun AddToPlaylistDialog(
         val cleanArtist = track.artists.joinToString(", ") { it.name }.trim()
         val cleanTitle = track.title.trim()
         val raw = if (cleanArtist.isNotEmpty()) "$cleanArtist — $cleanTitle" else cleanTitle
-        val clean = sanitizeKeepSpaces(raw)
-        if (clean.endsWith(".mp3", ignoreCase = true)) clean else "$clean.mp3"
+        sanitizeKeepSpaces(raw)
     }
 
     var isActionInProgress by remember { mutableStateOf(false) }
@@ -734,7 +733,7 @@ fun AddToPlaylistDialog(
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
                                 Text(
-                                    text = "Имя файла по умолчанию:",
+                                    text = "Имя без расширения",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

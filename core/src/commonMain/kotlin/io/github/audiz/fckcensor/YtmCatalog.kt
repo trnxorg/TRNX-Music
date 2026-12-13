@@ -22,7 +22,9 @@ import io.ktor.http.encodeURLParameter
 import io.ktor.http.encodeURLQueryComponent
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -930,7 +932,8 @@ object YtmCatalog {
     internal fun preferredAudio(streams: List<YtmStream>, mp4Only: Boolean): List<YtmStream> =
         streams.filter { it.mimeType.startsWith("audio/", ignoreCase = true) }
             .filter { !mp4Only || it.mimeType.contains("mp4", true) || it.mimeType.contains("aac", true) }
-            .sortedByDescending { it.bitrate }
+            .sortedWith(compareByDescending<YtmStream> { it.bitrate }
+                .thenByDescending { it.mimeType.contains("opus", ignoreCase = true) })
 
     internal fun formatHasAudio(mimeType: String): Boolean {
         val mime = mimeType.lowercase()
@@ -946,61 +949,82 @@ object YtmCatalog {
         else -> "нет streamingData"
     }
 
-    suspend fun getStream(videoId: String): YtmStream? {
-        if (videoId.isBlank()) return null
-        val now = currentTimeMillis()
-        if (antiBotVideoId == videoId && antiBotUntilMs > now) {
+    suspend fun getStream(videoId: String): YtmStream? =
+        playerStreams(videoId, compareAll = false).firstOrNull()
+
+    internal suspend fun downloadStreams(videoId: String): List<YtmMatcher.AudioStream> =
+        playerStreams(videoId, compareAll = true).map {
+            YtmMatcher.AudioStream(it.url, it.mimeType, it.bitrate, it.contentLength, it.userAgent)
+        }
+
+    private suspend fun playerStreams(videoId: String, compareAll: Boolean): List<YtmStream> {
+        if (videoId.isBlank()) return emptyList()
+        if (antiBotVideoId == videoId && antiBotUntilMs > currentTimeMillis()) {
             lastError = antiBotError
-            CoreLogger.d("YtmCatalog", "player($videoId): anti-bot отказ закэширован на ${(antiBotUntilMs - now) / 1000} с")
-            return null
+            return emptyList()
         }
         lastError = null
         lastDecoderError = null
-        // Метаданные нужны только для усиления player-запроса; их отказ не
-        // отменяет прежние клиенты и внешние резервы.
-        val metadata = withTimeoutOrNull(2_200) { playerMetadata() }
-        val reasons = ArrayList<String>()
-        // Три клиента проверяются одновременно и каждый имеет собственный бюджет.
-        // Раньше один зависший VISIONOS/ANDROID_VR мог съесть все 14 секунд,
-        // поэтому остальные клиенты вообще не запускались.
+        val metadata = withTimeoutOrNull(if (compareAll) 2_200L else 1_000L) { playerMetadata() }
+        val reasons = mutableListOf<String>()
+        val streams = mutableListOf<YtmStream>()
+        // Playback takes the first verified response. Downloads also check later music clients.
         for (batch in PLAYER_CLIENTS.chunked(3)) {
-            val attempts = coroutineScope {
-                batch.map { ctx ->
+            coroutineScope {
+                val pending = batch.map { ctx ->
                     async {
-                        withTimeoutOrNull(PLAYER_ATTEMPT_TIMEOUT_MS) {
-                            requestPlayerStream(videoId, ctx, metadata)
-                        } ?: PlayerAttempt(ctx.name, null, "${ctx.name}: таймаут попытки")
+                        try {
+                            withTimeoutOrNull(if (compareAll) 4_500L else PLAYER_ATTEMPT_TIMEOUT_MS) {
+                                requestPlayerStream(videoId, ctx, metadata, compareAll)
+                            } ?: PlayerAttempt(ctx.name, null, "${ctx.name}: таймаут попытки")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            PlayerAttempt(ctx.name, null, "${ctx.name}: нет ответа")
+                        }
                     }
-                }.map { it.await() }
+                }.toMutableList()
+                while (pending.isNotEmpty()) {
+                    val (job, attempt) = select<Pair<Deferred<PlayerAttempt>, PlayerAttempt>> {
+                        for (job in pending) job.onAwait { result -> job to result }
+                    }
+                    pending.remove(job)
+                    val stream = attempt.stream
+                    if (stream == null) {
+                        reasons.add(attempt.reason)
+                        continue
+                    }
+                    streams.add(stream)
+                    CoreLogger.i("YtmCatalog", "player: ${stream.mimeType} ${stream.bitrate}bps (${attempt.clientName})")
+                    if (!compareAll) {
+                        pending.forEach { it.cancel() }
+                        break
+                    }
+                }
             }
-            for (attempt in attempts) {
-                val verified = attempt.stream ?: continue
-                lastError = null
-                antiBotVideoId = null
-                antiBotUntilMs = 0L
-                antiBotError = null
-                CoreLogger.d(
-                    "YtmCatalog",
-                    "player($videoId): ${verified.mimeType} ${verified.bitrate}bps (${attempt.clientName}), Range проверен",
-                )
-                return verified
+            if (!compareAll && streams.isNotEmpty()) break
+        }
+        if (streams.isNotEmpty()) {
+            lastError = null
+            antiBotVideoId = null
+            antiBotUntilMs = 0L
+            antiBotError = null
+        } else {
+            lastError = "YouTube Music не дал рабочий поток: ${reasons.joinToString("; ")}"
+            if (isAntiBotFailure(reasons)) {
+                antiBotVideoId = videoId
+                antiBotUntilMs = currentTimeMillis() + ANTI_BOT_NEGATIVE_TTL_MS
+                antiBotError = lastError
             }
-            reasons += attempts.map { it.reason }
         }
-        lastError = "YouTube Music не дал рабочий поток: ${reasons.joinToString("; ")}"
-        if (isAntiBotFailure(reasons)) {
-            antiBotVideoId = videoId
-            antiBotUntilMs = currentTimeMillis() + ANTI_BOT_NEGATIVE_TTL_MS
-            antiBotError = lastError
-        }
-        CoreLogger.d("YtmCatalog", "player($videoId): все клиенты мимо — $lastError")
-        return null
+        return streams
     }
 
     private suspend fun requestPlayerStream(
         videoId: String,
         ctx: ClientCtx,
         metadata: PlayerMetadata?,
+        forDownload: Boolean,
     ): PlayerAttempt {
         val body = buildJsonObject {
             put("context", buildJsonObject {
@@ -1050,7 +1074,8 @@ object YtmCatalog {
                 YtmStream(
                     url = directUrl.orEmpty(),
                     mimeType = mime,
-                    bitrate = o["bitrate"]?.jsonPrimitive?.intOrNull ?: 0,
+                    bitrate = o["averageBitrate"]?.jsonPrimitive?.intOrNull
+                        ?: o["bitrate"]?.jsonPrimitive?.intOrNull ?: 0,
                     contentLength = o["contentLength"]?.jsonPrimitive?.longOrNull,
                     userAgent = ctx.ua,
                 ),
@@ -1110,15 +1135,17 @@ object YtmCatalog {
                 } else "${ctx.name}: нет аудио-форматов",
             )
         }
-        // AAC/MP4 предпочтительнее для Android и обязателен для системного AVPlayer на iOS.
         val candidates = preferredAudio(audioStreams, platformRequiresMp4Audio)
+            .filter { !forDownload || (it.contentLength ?: 0L) <= YOUTUBE_MAX_BYTES }
         if (candidates.isEmpty()) {
             return PlayerAttempt(ctx.name, null, "${ctx.name}: нет совместимой отдельной аудиодорожки")
         }
         val probeErrors = ArrayList<String>()
         for (candidate in candidates.take(4)) {
             val (verified, probeError) = probeStream(candidate, ctx)
-            if (verified != null) return PlayerAttempt(ctx.name, verified, "")
+            if (verified != null && (!forDownload || (verified.contentLength ?: 0L) <= YOUTUBE_MAX_BYTES)) {
+                return PlayerAttempt(ctx.name, verified, "")
+            }
             probeErrors.add(probeError ?: "поток не читается")
         }
         return PlayerAttempt(

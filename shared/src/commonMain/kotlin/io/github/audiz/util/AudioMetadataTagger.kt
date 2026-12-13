@@ -1,5 +1,9 @@
 package io.github.audiz.util
 
+import kotlin.io.encoding.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 /**
  * 🏷️ Кроссплатформенный (JVM, Android, iOS) модуль тегирования аудиофайлов.
  * Встраивает обложки альбомов и метаданные (название, артист, альбом, год)
@@ -12,6 +16,34 @@ package io.github.audiz.util
  * возвращается без изменений, предотвращая повреждение файлов.
  */
 object AudioMetadataTagger {
+    internal class Prepared(val extension: String, val bytes: ByteArray)
+
+    // Library writes may change the container. Callers must use the resulting extension.
+    internal suspend fun prepareFile(
+        audioBytes: ByteArray,
+        extension: String,
+        title: String?,
+        artist: String?,
+        album: String?,
+        year: String?,
+        coverBytes: ByteArray?,
+    ): Prepared = withContext(Dispatchers.Default) {
+        if (extension == "webm" || extension == "opus") {
+            try {
+                val tags = "OpusTags".encodeToByteArray() +
+                    buildVorbisComment(title, artist, album, year, coverBytes)
+                val bytes = if (extension == "webm") WebmOpus(audioBytes).remux(tags)
+                            else OggOpus.retag(audioBytes, tags)
+                return@withContext Prepared("opus", bytes)
+            } catch (e: Exception) {
+                // In particular, never relabel an unsupported WebM file as Ogg Opus.
+                AppLogger.e("AudioMetadataTagger", "Сохранён исходный контейнер $extension", e)
+                return@withContext Prepared(extension, audioBytes)
+            }
+        }
+        Prepared(extension, embedMetadata(audioBytes, extension, title, artist, album, year, coverBytes))
+    }
+
 
     fun embedMetadata(
         audioBytes: ByteArray,
@@ -252,7 +284,7 @@ object AudioMetadataTagger {
         }
 
         // 2. Добавляем Vorbis Comments (тип 4)
-        val commentPayload = buildFlacVorbisComment(title, artist, album, year)
+        val commentPayload = buildVorbisComment(title, artist, album, year)
         newBlocks.add(FlacBlock(4, commentPayload))
 
         // 3. Добавляем Picture (тип 6)
@@ -280,14 +312,15 @@ object AudioMetadataTagger {
         return out.toByteArray()
     }
 
-    private fun buildFlacVorbisComment(
+    private fun buildVorbisComment(
         title: String?,
         artist: String?,
         album: String?,
-        year: String?
+        year: String?,
+        picture: ByteArray? = null,
     ): ByteArray {
         val out = ByteArrayBuilder()
-        val vendor = "Yam".encodeToByteArray()
+        val vendor = "TRNX Music".encodeToByteArray()
         // Длина строки vendor (Little-Endian 32 бит)
         writeInt32Le(vendor.size, out)
         out.write(vendor)
@@ -298,6 +331,10 @@ object AudioMetadataTagger {
         if (!album.isNullOrBlank()) comments.add("ALBUM=$album".encodeToByteArray())
         if (!year.isNullOrBlank()) comments.add("DATE=$year".encodeToByteArray())
 
+        if (picture != null && picture.isNotEmpty()) {
+            val encoded = Base64.Default.encode(buildFlacPicture(picture))
+            comments.add("METADATA_BLOCK_PICTURE=$encoded".encodeToByteArray())
+        }
         writeInt32Le(comments.size, out)
         for (c in comments) {
             writeInt32Le(c.size, out)
@@ -308,7 +345,11 @@ object AudioMetadataTagger {
 
     private fun buildFlacPicture(coverBytes: ByteArray): ByteArray {
         val isPng = isPngImage(coverBytes)
-        val mime = if (isPng) "image/png" else "image/jpeg"
+        val mime = when {
+            isPng -> "image/png"
+            coverBytes.size >= 12 && coverBytes.decodeToString(8, 12) == "WEBP" -> "image/webp"
+            else -> "image/jpeg"
+        }
         val mimeBytes = mime.encodeToByteArray()
 
         val out = ByteArrayBuilder(32 + mimeBytes.size + coverBytes.size)
@@ -607,7 +648,7 @@ object AudioMetadataTagger {
         return result
     }
 
-    private class ByteArrayBuilder(initialCapacity: Int = 1024) {
+    internal class ByteArrayBuilder(initialCapacity: Int = 1024) {
         private var buffer = ByteArray(initialCapacity)
         var size = 0
             private set

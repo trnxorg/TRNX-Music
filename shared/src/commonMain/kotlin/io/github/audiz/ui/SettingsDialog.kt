@@ -278,11 +278,8 @@ private enum class SettingsPage(
 
     fun summary(state: SettingsState): String = when (this) {
         Yandex -> if (state.currentAccessToken.isBlank()) "Вход для доступа к коллекции" else "Аккаунт подключён"
-        Youtube -> when {
-            io.github.audiz.fckcensor.YoutubeEngines.installed == null -> "Аккаунт YouTube Music"
-            io.github.audiz.fckcensor.YoutubeEngines.useBuiltinAudio -> "Аудио через клиент YouTube"
-            else -> "Аудио через yt-dlp"
-        }
+        Youtube -> if (io.github.audiz.fckcensor.YoutubeEngines.installed == null) "Аккаунт YouTube Music"
+                   else "Аккаунт YouTube Music и обновление yt-dlp"
         Deezer -> if (io.github.audiz.fckcensor.DeezerGateway.isLoggedIn) "Аккаунт подключён" else "Вход в Deezer"
         RuTracker -> "Вход и проверка сессии форума"
         FckCensor -> state.fckCensorControl.title

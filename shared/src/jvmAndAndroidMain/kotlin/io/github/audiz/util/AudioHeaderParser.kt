@@ -1,8 +1,10 @@
 package io.github.audiz.util
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.RandomAccessFile
+import java.util.Base64
 
 object AudioHeaderParser {
 
@@ -20,6 +22,10 @@ object AudioHeaderParser {
         val duration = extractAudioDuration(file)
 
         return when {
+            ext == "opus" || ext == "ogg" -> {
+                val fields = opusComments(file, includePicture = false)
+                AudioMetadata(fields["TITLE"], fields["ARTIST"], fields["ALBUM"], duration)
+            }
             ext == "mp3" || isMp3File(file) -> {
                 val id3 = readId3v2Metadata(file)
                 AudioMetadata(
@@ -48,9 +54,7 @@ object AudioHeaderParser {
                 if (raf.read(magic) != 4 || String(magic, Charsets.US_ASCII) != "fLaC") {
                     return AudioMetadata()
                 }
-                var title: String? = null
-                var artist: String? = null
-                var album: String? = null
+                val fields = mutableMapOf<String, String>()
                 var isLast = false
                 while (!isLast && raf.filePointer + 4L <= raf.length()) {
                     val header = ByteArray(4)
@@ -69,34 +73,76 @@ object AudioHeaderParser {
                     if (length > 1024 * 1024) break
                     val payload = ByteArray(length)
                     raf.readFully(payload)
-                    var pos = readInt32Le(payload, 0)
-                    if (pos < 0 || pos + 4 > payload.size) break
-                    pos += 4 // vendor string
-                    if (pos + 4 > payload.size) break
-                    val count = readInt32Le(payload, pos)
-                    pos += 4
-                    if (count < 0 || count > 4096) break
-                    repeat(count) {
-                        if (pos + 4 > payload.size) return@repeat
-                        val textLength = readInt32Le(payload, pos)
-                        pos += 4
-                        if (textLength < 0 || pos + textLength > payload.size) return@repeat
-                        val comment = String(payload, pos, textLength, Charsets.UTF_8)
-                        pos += textLength
-                        val key = comment.substringBefore('=').uppercase()
-                        val value = comment.substringAfter('=', "").trim()
-                        if (value.isNotEmpty()) when (key) {
-                            "TITLE" -> if (title == null) title = value
-                            "ARTIST" -> if (artist == null) artist = value
-                            "ALBUM" -> if (album == null) album = value
-                        }
-                    }
+                    readVorbisComments(payload, 0, fields, includePicture = false)
                 }
-                AudioMetadata(title = title, artist = artist, album = album)
+                AudioMetadata(fields["TITLE"], fields["ARTIST"], fields["ALBUM"])
             }
         } catch (_: Exception) {
             AudioMetadata()
         }
+    }
+
+    private fun readVorbisComments(
+        payload: ByteArray, offset: Int, fields: MutableMap<String, String>, includePicture: Boolean,
+    ) {
+        var pos = offset
+        fun nextSize(): Int? {
+            if (payload.size - pos < 4) return null
+            val n = readInt32Le(payload, pos)
+            pos += 4
+            return n.takeIf { it in 0..(payload.size - pos) }
+        }
+        val vendorSize = nextSize() ?: return
+        pos += vendorSize
+        if (payload.size - pos < 4) return
+        val count = readInt32Le(payload, pos)
+        pos += 4
+        if (count !in 0..4096) return
+        repeat(count) {
+            val size = nextSize() ?: return
+            val from = pos
+            pos += size
+            val delimiter = (from until minOf(from + 32, pos)).firstOrNull { payload[it] == '='.code.toByte() }
+                ?: return@repeat
+            val key = String(payload, from, delimiter - from, Charsets.US_ASCII).uppercase()
+            when (key) {
+                "TITLE", "ARTIST", "ALBUM" -> if (size > 65536) return@repeat
+                "METADATA_BLOCK_PICTURE" -> if (!includePicture) return@repeat
+                else -> return@repeat
+            }
+            val value = String(payload, delimiter + 1, pos - delimiter - 1, Charsets.UTF_8).trim()
+            if (value.isNotEmpty() && key !in fields) fields[key] = value
+        }
+    }
+
+    private fun opusComments(file: File, includePicture: Boolean): Map<String, String> {
+        val fields = mutableMapOf<String, String>()
+        try {
+            RandomAccessFile(file, "r").use { raf ->
+                if (readOggInfo(raf)?.opusPreSkip == null) return emptyMap()
+                val packet = ByteArrayOutputStream()
+                val header = ByteArray(27)
+                val page = ByteArray(65025)
+                // Our writer puts text first. Library scans can skip the remaining picture pages.
+                val limit = if (includePicture) 8 * 1024 * 1024 else page.size
+                do {
+                    raf.readFully(header)
+                    if (String(header, 0, 4, Charsets.US_ASCII) != "OggS") return emptyMap()
+                    val lacing = ByteArray(header[26].toInt() and 255)
+                    if (lacing.isEmpty()) return emptyMap()
+                    raf.readFully(lacing)
+                    val size = lacing.sumOf { it.toInt() and 255 }
+                    raf.readFully(page, 0, size)
+                    packet.write(page, 0, minOf(size, limit - packet.size()))
+                } while (lacing.last().toInt() == -1 && packet.size() < limit)
+                val data = packet.toByteArray()
+                if (data.size < 8 || String(data, 0, 8, Charsets.US_ASCII) != "OpusTags") return emptyMap()
+                readVorbisComments(data, 8, fields, includePicture)
+            }
+        } catch (_: java.io.IOException) {
+            return emptyMap()
+        }
+        return fields
     }
 
     private data class Mp4Header(
@@ -800,18 +846,20 @@ object AudioHeaderParser {
     }
 
     /** Opus всегда использует granule 48 кГц; у Vorbis частота находится в identification header. */
-    private fun readOggSampleRate(raf: RandomAccessFile): Long {
-        if (raf.length() < 28L) return 0L
+    private data class OggInfo(val rate: Long, val opusPreSkip: Int? = null)
+
+    private fun readOggInfo(raf: RandomAccessFile): OggInfo? {
+        if (raf.length() < 28L) return null
         raf.seek(0L)
         val pageHeader = ByteArray(27)
         raf.readFully(pageHeader)
-        if (String(pageHeader, 0, 4, Charsets.US_ASCII) != "OggS") return 0L
+        if (String(pageHeader, 0, 4, Charsets.US_ASCII) != "OggS") return null
         val segmentCount = pageHeader[26].toInt() and 0xFF
-        if (segmentCount == 0) return 0L
+        if (segmentCount == 0) return null
         val lacing = ByteArray(segmentCount)
         raf.readFully(lacing)
         val payloadSize = lacing.sumOf { it.toInt() and 0xFF }
-        if (payloadSize < 16 || payloadSize > 65_025) return 0L
+        if (payloadSize < 16 || payloadSize > 65_025) return null
         val payload = ByteArray(payloadSize)
         raf.readFully(payload)
 
@@ -821,9 +869,12 @@ object AudioHeaderParser {
             payload.size >= prefix.size && prefix.indices.all { payload[it] == prefix[it] }
 
         return when {
-            startsWith(opusMagic) -> 48_000L
-            startsWith(vorbisMagic) -> readInt32Le(payload, 12).toLong() and 0xFFFFFFFFL
-            else -> 0L
+            startsWith(opusMagic) -> {
+                val skip = (payload[10].toInt() and 255) or ((payload[11].toInt() and 255) shl 8)
+                OggInfo(48_000L, skip)
+            }
+            startsWith(vorbisMagic) -> OggInfo(readInt32Le(payload, 12).toLong() and 0xFFFFFFFFL)
+            else -> null
         }
     }
 
@@ -831,7 +882,8 @@ object AudioHeaderParser {
         if (!file.exists() || file.length() < 128) return 0L
         return try {
             RandomAccessFile(file, "r").use { raf ->
-                val sampleRate = readOggSampleRate(raf)
+                val info = readOggInfo(raf) ?: return 0L
+                val sampleRate = info.rate
                 if (sampleRate <= 0L) return 0L
                 val fileLen = raf.length()
                 val seekStart = maxOf(0L, fileLen - 65536)
@@ -856,7 +908,8 @@ object AudioHeaderParser {
                         granulePos = granulePos or ((buf[lastOggs + 6 + b].toLong() and 0xFF) shl (b * 8))
                     }
                     if (granulePos > 0L && granulePos <= Long.MAX_VALUE / 1000L) {
-                        return (granulePos * 1000L) / sampleRate
+                        val samples = granulePos - (info.opusPreSkip ?: 0)
+                        return samples.coerceAtLeast(0L) * 1000L / sampleRate
                     }
                 }
                 0L
@@ -960,6 +1013,11 @@ object AudioHeaderParser {
 
         val ext = file.extension.lowercase()
         val embeddedBytes = when {
+            ext == "opus" || ext == "ogg" -> {
+                opusComments(file, includePicture = true)["METADATA_BLOCK_PICTURE"]?.let {
+                    runCatching { parseFlacPictureBlock(Base64.getDecoder().decode(it)) }.getOrNull()
+                }
+            }
             ext == "mp3" || isMp3File(file) -> extractId3CoverBytes(file)
             ext == "flac" || isFlacFile(file) -> extractFlacCoverBytes(file)
             ext in listOf("m4a", "mp4", "aac") || isMp4Container(file) -> extractM4aCoverBytes(file)

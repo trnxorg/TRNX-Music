@@ -1,5 +1,10 @@
 package io.github.audiz.api
 
+import io.github.audiz.fckcensor.YoutubeEngines
+import io.github.audiz.fckcensor.YtmCatalog
+import io.github.audiz.fckcensor.YtmFallback
+import io.github.audiz.fckcensor.downloadYoutubeAudio
+import io.github.audiz.fckcensor.youtubeAudioId
 import io.github.audiz.models.*
 import kotlinx.coroutines.CancellationException
 
@@ -150,25 +155,23 @@ class MusicRepository(
     suspend fun downloadTrackAudio(
         trackId: String,
         quality: String = "1",
-        customTimestamp: String? = null
+        customTimestamp: String? = null,
+        forLibrary: Boolean = true,
     ): DownloadedTrackAudio {
         io.github.audiz.fckcensor.YtmFallback.pinnedYandexId(trackId)?.let {
             return mediaStreamClient.downloadTrackAudio(it, quality, customTimestamp)
         }
-        val videoId = io.github.audiz.fckcensor.YtmCatalog.videoIdOf(trackId)
-        if (videoId != null && io.github.audiz.fckcensor.YtmFallback.getOverride(trackId) == null) {
-            io.github.audiz.fckcensor.YoutubeEngines.audioEngine?.let { engine ->
-                return io.github.audiz.fckcensor.YoutubeRecovery.attempt("Загрузка", { engine.download(videoId) }) {
-                    val stream = io.github.audiz.fckcensor.UncensorSources.builtInAudio(videoId)
-                        ?: error("Аудио недоступно через InnerTube")
-                    val size = stream.contentLength ?: mediaStreamClient.fetchContentSize(stream.url) ?: 0L
-                    check(size in 1L..(48L * 1024 * 1024)) { "Неизвестный размер или файл больше 48 МБ" }
-                    val meta = io.github.audiz.fckcensor.YtmFallback.directStreamMeta(stream, size)
-                    val bytes = fetchDecodedAudio(meta)
-                    check(bytes.size.toLong() == size) { "Не удалось загрузить трек целиком" }
-                    DownloadedTrackAudio(result = bytes, type = meta.codec, bitrate = meta.bitrate)
-                }
-            }
+        val videoId = youtubeAudioId(trackId, YtmFallback.getOverride(trackId))
+        val engine = YoutubeEngines.installed
+        if (forLibrary && videoId != null && engine != null) {
+            return downloadYoutubeAudio(
+                direct = { YtmCatalog.downloadStreams(videoId) },
+                alternative = { engine.audioStreams(videoId) },
+                sizeOf = mediaStreamClient::fetchContentSize,
+                fetchRange = { stream, start, end ->
+                    mediaStreamClient.fetchEncryptedRange(stream.url, start, end, stream.userAgent)
+                },
+            )
         }
         // FckCensor: Deezer-треки (dz:), треки YouTube Music (ytm:) и треки с
         // выбранным источником качаем только из их источника — валидной

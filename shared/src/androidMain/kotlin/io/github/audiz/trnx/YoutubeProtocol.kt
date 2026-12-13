@@ -2,6 +2,7 @@
 package io.github.audiz.trnx
 
 import org.json.JSONArray
+import io.github.audiz.fckcensor.YtmMatcher.AudioStream
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
@@ -32,6 +33,40 @@ internal object YoutubeProtocol {
             else -> throw IllegalArgumentException("Поддерживаются только ссылки YouTube")
         }
     }
+    /** Direct audio only. Keep the selected language when a video offers alternate dubs. */
+    fun audioStreams(result: JSONObject, videoId: String): List<AudioStream> {
+        require(result.getString("id") == id(videoId) && !result.optBoolean("is_live"))
+        val selected = result.optString("language").takeUnless { result.isNull("language") || it.isBlank() }
+        val seconds = result.optDouble("duration", 0.0)
+        val formats = result.optJSONArray("formats")
+        return buildList {
+            fun addFormat(format: JSONObject) {
+                val url = format.optString("url")
+                if (!url.startsWith("https://") || format.optString("protocol") != "https" ||
+                    format.optString("vcodec") != "none" || format.optBoolean("has_drm")) return
+                if (selected != null && !format.isNull("language") && selected != format.optString("language")) return
+                val codec = format.optString("acodec")
+                val mime = when {
+                    format.optString("ext") == "webm" && codec.startsWith("opus") -> "audio/webm; codecs=opus"
+                    format.optString("ext") == "m4a" && (codec.startsWith("mp4a") || codec == "aac") -> "audio/mp4"
+                    else -> return
+                }
+                val bytes = format.optLong("filesize").takeIf { it > 0 }
+                val bps = when {
+                    bytes != null && seconds > 0 -> bytes * 8.0 / seconds
+                    else -> format.optDouble("abr", format.optDouble("tbr", 0.0)) * 1000
+                }
+                val ua = (format.optJSONObject("http_headers") ?: result.optJSONObject("http_headers"))
+                    ?.optString("User-Agent")?.takeIf { it.isNotBlank() }
+                add(AudioStream(url, mime, bps.toInt().coerceAtLeast(0), bytes, ua))
+            }
+            addFormat(result)
+            if (formats != null) {
+                for (i in 0 until formats.length()) formats.optJSONObject(i)?.let { addFormat(it) }
+            }
+        }.distinctBy { it.url }
+    }
+
     fun searchSpec(query: String, page: Int): Pair<String, IntRange> {
         require(query.isNotBlank() && query.length <= 512 && page in 0..4)
         if (query.startsWith("http://") || query.startsWith("https://")) {

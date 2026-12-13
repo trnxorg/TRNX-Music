@@ -8,7 +8,6 @@ import io.github.audiz.fckcensor.YoutubeEngine
 import io.github.audiz.fckcensor.YoutubeFailure
 import io.github.audiz.fckcensor.YtmCatalog
 import io.github.audiz.fckcensor.YtmMatcher
-import io.github.audiz.models.DownloadedTrackAudio
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -30,7 +29,6 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
 internal class YoutubeBackend(private val context: Context) : YoutubeEngine {
     // Limit native processes, especially when downloading an album.
     private val slots = Semaphore(2)
-    private val audioFormat = "bestaudio[ext=m4a][protocol=https][vcodec=none]"
 
     private val BUNDLED_VERSION = "2026.12.06"
     private val BUNDLED_SHA = "72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d"
@@ -117,47 +115,15 @@ internal class YoutubeBackend(private val context: Context) : YoutubeEngine {
         }
     }
 
-    private fun audio(video: String) = YoutubeDLRequest(YoutubeProtocol.url(video))
-        .addOption("-f", audioFormat).addOption("--match-filters", "!is_live")
-
-    override suspend fun stream(videoId: String) = slots.withPermit {
+    override suspend fun audioStreams(videoId: String) = slots.withPermit {
         withContext(Dispatchers.IO) {
             val job = currentCoroutineContext()
-            val request = audio(videoId).addOption("--skip-download").addOption("--dump-single-json")
-            val result = JSONObject(execute(context, request, "stream-${System.nanoTime()}", 40, { job.ensureActive() }))
-            val url = result.getString("url")
-            require(url.startsWith("https://") && !result.optBoolean("has_drm"))
-            YtmMatcher.AudioStream(url, "audio/mp4", (result.optDouble("abr", 0.0) * 1000).toInt(),
-                result.optLong("filesize").takeIf { it > 0 },
-                result.optJSONObject("http_headers")?.optString("User-Agent")?.takeIf { it.isNotBlank() })
-        }
-    }
-
-    override suspend fun download(videoId: String) = slots.withPermit {
-        withContext(Dispatchers.IO) {
-            val job = currentCoroutineContext()
-            val stage = Files.createTempDirectory(context.cacheDir.toPath(), "trnx-yt-").toFile()
-            val file = File(stage, "track.m4a")
-            try {
-                check(stage.usableSpace > 64_000_000L) { "Не хватает места для временного файла" }
-                // YamSync receives byte arrays. Reject long mixes before allocating that buffer.
-                val request = audio(videoId).addOption("--max-filesize", "48M")
-                    .addOption("--no-continue").addOption("--no-mtime").addOption("--no-progress")
-                    .addOption("-o", file.absolutePath)
-                execute(context, request, "download-${stage.name}", 300, {
-                    job.ensureActive()
-                    check(stage.listFiles().orEmpty().none { it.length() > 48L * 1024 * 1024 })
-                })
-                check(file.isFile && file.length() in 12L..(48L * 1024 * 1024)) {
-                    "Трек не получен или больше 48 МБ"
-                }
-                val bytes = file.readBytes()
-                check(String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp") { "Неверный контейнер M4A" }
-                DownloadedTrackAudio(result = bytes, type = "m4a")
-            } finally {
-                stage.listFiles().orEmpty().filter { it.isFile }.forEach { it.delete() }
-                stage.delete()
-            }
+            val request = YoutubeDLRequest(YoutubeProtocol.url(videoId))
+                .addOption("-f", "bestaudio[protocol=https]")
+                .addOption("--match-filters", "!is_live")
+                .addOption("--skip-download").addOption("--dump-single-json")
+            val result = JSONObject(execute(context, request, "audio-${System.nanoTime()}", 20, { job.ensureActive() }))
+            YoutubeProtocol.audioStreams(result, videoId)
         }
     }
 

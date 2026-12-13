@@ -36,7 +36,7 @@ internal class DownloadedAudioWriter(
         val extension = fileExtension(audio)
         val displayTitle = LocalTrackResolver.formatTrackTitle(title, findTrackInfo(trackId)?.version)
         val taggedBytes = tagAudio(trackId, displayTitle, artist, extension, audio.result, coverUri)
-        return savePrepared(quality, artist, displayTitle, extension, taggedBytes, downloadKey(trackId))
+        return savePrepared(quality, artist, displayTitle, taggedBytes.extension, taggedBytes.bytes, downloadKey(trackId))
     }
 
     fun savePrepared(
@@ -60,14 +60,14 @@ internal class DownloadedAudioWriter(
         extension: String,
         rawAudioBytes: ByteArray,
         coverUri: String?,
-    ): ByteArray {
+    ): AudioMetadataTagger.Prepared {
         val info = findTrackInfo(trackId)
         val effectiveCoverUri = coverUri ?: info?.coverUri
         val coverBytes = effectiveCoverUri?.let { uri ->
             val url = CoverImageLoader.formatCoverUrl(uri, 600)
             if (url != null) repository.fetchImageBytes(url) else null
         }
-        return AudioMetadataTagger.embedMetadata(
+        return AudioMetadataTagger.prepareFile(
             audioBytes = rawAudioBytes,
             extension = extension,
             title = title,

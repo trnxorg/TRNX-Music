@@ -543,7 +543,7 @@ class DownloadManager(
 
             if (key != downloadKey(trackId)) return TrackDownloadFailure("Версия изменилась. Повторите загрузку")
             val savedPath = withContext(DispatcherIO) {
-                writer.savePrepared(quality, cleanArtist, cleanTitle, extension, taggedBytes, key, duration)
+                writer.savePrepared(quality, cleanArtist, cleanTitle, taggedBytes.extension, taggedBytes.bytes, key, duration)
             }
             if (notifyDownloadChanged) downloadVersion++
             if (getPlayingTrackId() == trackId) onUpdatePlayingFilePath(savedPath)
@@ -599,22 +599,24 @@ class DownloadManager(
                     check(!track.isLocal) { "Исходный файл отсутствует" }
                     repository.downloadTrackAudio(track.id, quality = quality)
                 } else null
-                val ext = audio?.let { DownloadedAudioWriter.fileExtension(it) } ?: source!!.substringAfterLast('.', "mp3")
-                val bytes = audio?.let {
+                val prepared = audio?.let {
                     prepareAndTagAudio(
-                        track.id, title, artist, ext, it.result, track.albums.firstOrNull()?.title,
+                        track.id, title, artist, DownloadedAudioWriter.fileExtension(it), it.result, track.albums.firstOrNull()?.title,
                         track.albums.firstOrNull()?.year?.toString(), track.coverUri,
                     )
                 }
+                val ext = prepared?.extension ?: source!!.substringAfterLast('.', "mp3")
+                val bytes = prepared?.bytes
                 withContext(DispatcherIO) {
                     if (folder) {
                         val name = customName?.trim()?.takeIf(String::isNotEmpty)
                             ?: if (artist.isEmpty()) title else "$artist — $title"
-                        val file = sanitizeKeepSpaces(if (name.endsWith(".$ext", true)) name else "$name.$ext")
+                        val file = sanitizeKeepSpaces(withAudioExtension(name, ext))
                         if (source != null) copyFileToFolder(source, target, file)
                         else saveTrackToFolder(target, file, checkNotNull(bytes))
                     } else {
-                        val path = if ('.' in target.substringAfterLast('/').substringAfterLast('\\')) target else "$target.$ext"
+                        val path = withAudioExtension(target, ext)
+                        check(path == target || !localFileExists(path)) { "Файл уже существует — $path" }
                         if (source != null) copyFileToDirectPath(source, path)
                         else saveFileToDirectPath(path, checkNotNull(bytes))
                     }
@@ -640,7 +642,7 @@ class DownloadManager(
         coverUri: String? = null,
         coverBytesOverride: ByteArray? = null,
         skipCoverFetch: Boolean = false,
-    ): ByteArray {
+    ): AudioMetadataTagger.Prepared {
         val info = findTrackInfo?.invoke(trackId)
         var effectiveCoverUri = coverUri ?: info?.coverUri
         var effectiveAlbum = albumTitle ?: info?.albums?.firstOrNull()?.title
@@ -673,7 +675,7 @@ class DownloadManager(
             }
         }
 
-        return AudioMetadataTagger.embedMetadata(
+        return AudioMetadataTagger.prepareFile(
             audioBytes = rawAudioBytes,
             extension = extension,
             title = cleanTitle,
@@ -682,5 +684,16 @@ class DownloadManager(
             year = effectiveYear,
             coverBytes = coverBytes
         )
+    }
+}
+
+private val audioExtensions = setOf("mp3", "mp4", "m4a", "aac", "flac", "webm", "ogg", "opus", "wav")
+
+internal fun withAudioExtension(path: String, extension: String): String {
+    val current = path.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
+    return when {
+        current.equals(extension, ignoreCase = true) -> path
+        current.lowercase() in audioExtensions -> path.substringBeforeLast('.') + ".$extension"
+        else -> "$path.$extension"
     }
 }

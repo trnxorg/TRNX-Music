@@ -988,7 +988,7 @@ class PlaybackManager(
                     println("⚡ [Предзагрузка] Используем готовое аудио из памяти для: $cleanTitle")
                     preloaded.audioData
                 } else {
-                    repository.downloadTrackAudio(targetTrackId, quality = selectedQuality)
+                    repository.downloadTrackAudio(targetTrackId, quality = selectedQuality, forLibrary = isRecordToDisk())
                 }
                 preloader.clearAudio()
 
@@ -1157,7 +1157,7 @@ class PlaybackManager(
                 }
 
                 println("📥 Скачиваем LQ трек...")
-                val audioData = repository.downloadTrackAudio(targetTrackId, quality = "1")
+                val audioData = repository.downloadTrackAudio(targetTrackId, quality = "1", forLibrary = isRecordToDisk())
 
                 trackId = targetTrackId
                 trackTitle = cleanTitle
@@ -1384,7 +1384,7 @@ class PlaybackManager(
                     }
                 }
                 val selectedQuality = getSelectedQuality()
-                val audioData = repository.downloadTrackAudio(currentId, quality = selectedQuality)
+                val audioData = repository.downloadTrackAudio(currentId, quality = selectedQuality, forLibrary = isRecordToDisk())
 
                 if (trackId != currentId) {
                     println("PlaybackManager: Трек сменился во время фоллбэк-скачивания ($currentId -> $trackId), отменяем воспроизведение")

@@ -2,6 +2,7 @@ package io.github.audiz
 
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.download.DownloadManager
+import io.github.audiz.download.withAudioExtension
 import io.github.audiz.tracklist.buildDownloadedAlbums
 import io.github.audiz.util.AudioMetadataTagger
 import kotlinx.coroutines.CompletableDeferred
@@ -18,6 +19,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DownloadManagerTest {
+
+    @Test
+    fun savedAudioUsesRealExtensionAndKeepsDotsInNames() {
+        assertEquals("album/Artist feat. Artist.opus", withAudioExtension("album/Artist feat. Artist.mp3", "opus"))
+        assertEquals("track.v2.m4a", withAudioExtension("track.v2", "m4a"))
+        assertEquals("folder.m4a\\title.opus", withAudioExtension("folder.m4a\\title", "opus"))
+        assertEquals("song.OPUS", withAudioExtension("song.OPUS", "opus"))
+    }
 
     @Test
     fun deletingTheSelectedFileCanKeepPlaylistEntriesAndDoesNotFallBackToAnotherFile() = runBlocking {

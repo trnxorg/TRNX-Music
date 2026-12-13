@@ -98,6 +98,12 @@ kotlin {
             }
         }
 
+        val androidUnitTest by getting {
+            dependencies {
+                implementation("org.json:json:20240303")
+            }
+        }
+
         androidMain {
             dependencies {
                 implementation("androidx.activity:activity-compose:1.9.0")

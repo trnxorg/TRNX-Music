@@ -507,7 +507,7 @@ object YtmFallback {
             if (expiresAt > now && cached != null) return cached
         }
         val videoId = YtmCatalog.videoIdOf(trackId) ?: return null
-        val stream = UncensorSources.streamAny(videoId, interactive = true) ?: run {
+        val stream = UncensorSources.streamAny(videoId) ?: run {
             CoreLogger.d("YtmFallback", "Не удалось получить аудио YouTube для $videoId")
             return null
         }
