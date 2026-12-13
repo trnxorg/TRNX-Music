@@ -80,15 +80,45 @@ class SoundCloudProtocolTest {
         assertNull(api.extension("attachment; filename=\"file.apk\"", "text/html", "/n"))
     }
 
-    @Test fun catalogOmitsEmptyAlbumsButKeepsPartiallyDescribedCollections() {
-        val raw = JSONObject().put("title", "A").put("id", 12L).put("track_count", 1)
-        val entries = JSONArray().put(track(entry()).put("policy", "SNIP"))
-        raw.put("tracks", entries)
-        assertNull(api.album(raw))
-        raw.put("track_count", 2)
-        assertNotNull(api.album(raw))
-        entries.put(track(entry()))
-        assertEquals(1, api.album(raw)?.trackCount)
+    private fun album(id: Long, entries: List<JSONObject>) = JSONObject().put("title", "Album $id")
+        .put("id", id).put("track_count", entries.size).put("tracks", JSONArray(entries))
+
+    @Test fun catalogRequiresConfirmedFullTrackEvenWithPartialAlbums() = kotlinx.coroutines.runBlocking {
+        val preview = track(entry()).put("policy", "SNIP")
+        val protected = track(entry(protocol = "cbc-encrypted-hls"))
+        val stub = JSONObject().put("id", 72).put("policy", "MONETIZE")
+        val sets = listOf(album(1, listOf(preview, protected)), album(2, listOf(protected, stub)),
+            album(3, listOf(preview, track(entry()))))
+        assertEquals(listOf("Album 3"), api.searchableAlbums(sets) {
+            assertEquals(listOf(72L), it)
+            listOf(track(entry(protocol = "cbc-encrypted-hls")).put("id", 72))
+        }.map { it.title })
+        val found = api.searchableAlbums(sets) { listOf(track(entry()).put("id", 72)) }
+        assertEquals(listOf("Album 2", "Album 3"), found.map { it.title })
+        assertEquals(listOf(1, 1), found.map { it.trackCount })
+    }
+
+    @Test fun albumLookupIsBoundedAndSharesTheBatchAcrossAlbums() = kotlinx.coroutines.runBlocking {
+        val many = (1..100).map { JSONObject().put("id", it) }
+        val second = listOf(JSONObject().put("id", 11).put("policy", "SNIP"),
+            JSONObject().put("id", 700), JSONObject().put("id", 701).put("policy", "ALLOW"))
+        var requests = 0
+        val rows = api.searchableAlbums(listOf(album(1, many), album(2, second))) { ids ->
+            requests++
+            assertEquals(listOf(1L, 701L, 2L, 700L), ids.take(4))
+            assertEquals(40, ids.size)
+            listOf(track(entry()).put("id", 701))
+        }
+        assertEquals(1, requests)
+        assertEquals("Album 2", rows.single().title)
+        assertEquals(0, rows.single().trackCount)
+    }
+
+    @Test fun confirmedAlbumsAndKnownPreviewsNeedNoExtraRequest() = kotlinx.coroutines.runBlocking {
+        val good = album(1, listOf(track(entry()), JSONObject().put("id", 54)))
+        val unavailable = album(2, listOf(JSONObject().put("id", 42).put("policy", "SNIP")))
+        val rows = api.searchableAlbums(listOf(good, unavailable)) { error("Unexpected call") }
+        assertEquals("Album 1", rows.single().title)
     }
 
     @Test fun albumsHaveDistinctStableIds() {

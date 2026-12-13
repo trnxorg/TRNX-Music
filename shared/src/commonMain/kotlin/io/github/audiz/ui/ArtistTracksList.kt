@@ -261,6 +261,7 @@ fun ArtistTracksList(
                 }
                 val catalog = when {
                     title.startsWith("Deezer: ") && (dzArtistLike != null || albumLike != null) -> "Deezer"
+                    title.startsWith("SoundCloud: ") && tracks.firstOrNull()?.id?.startsWith("sc:") == true -> "SoundCloud"
                     title.startsWith("YouTube Music: ") && (ytmArtistLike != null || albumLike != null) -> "YouTube Music"
                     else -> null
                 }

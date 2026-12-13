@@ -95,15 +95,32 @@ internal object SoundCloudProtocol {
             counts = ArtistCounts(tracks = raw.optInt("track_count")), coverUri = artwork(raw))
     }
 
-    fun album(raw: JSONObject): AlbumInfo? {
+    // A search result usually includes five detailed tracks followed by ID-only rows.
+    // Probe uncertain albums in one shared batch, so a long compilation cannot crowd out others.
+    suspend fun searchableAlbums(
+        sets: List<JSONObject>, fetch: suspend (List<Long>) -> List<JSONObject>,
+    ): List<AlbumInfo> {
+        val entries = sets.map { it.optJSONArray("tracks").objects() }
+        val candidates = entries.map { rows ->
+            if (rows.any { track(it) != null }) emptyList() else rows.asSequence()
+                .filter { !it.has("media") && it.optString("policy") !in setOf("SNIP", "BLOCK") }
+                .sortedByDescending { it.optString("policy") == "ALLOW" }
+                .map { it.optLong("id") }.filter { it > 0 }.take(40).toList()
+        }
+        val ids = (0 until 40).asSequence().flatMap { i -> candidates.mapNotNull { it.getOrNull(i) } }
+            .distinct().take(40).toList()
+        val details = if (ids.isEmpty()) emptyMap() else fetch(ids).associateBy { it.optLong("id") }
+        return sets.mapIndexedNotNull { index, set ->
+            val rows = entries[index].map { if (it.has("media")) it else details[it.optLong("id")] ?: it }
+            val playable = rows.count { track(it) != null }
+            if (playable == 0) return@mapIndexedNotNull null
+            val known = rows.size == set.optInt("track_count") && rows.all { it.has("media") }
+            album(set, if (known) playable else 0)
+        }
+    }
+
+    fun album(raw: JSONObject, count: Int): AlbumInfo? {
         val id = raw.optLong("id").takeIf { it > 0 } ?: return null
-        val total = raw.optInt("track_count")
-        val entries = raw.optJSONArray("tracks").objects()
-        // The API may inline a complete album, just the first few songs, or only IDs.
-        // Never infer that unknown tracks are unplayable.
-        val known = entries.size == total && entries.all { it.has("media") }
-        val count = if (known) entries.count { choices(it).isNotEmpty() } else total
-        if (known && count == 0) return null
         return AlbumInfo(id = SoundCloud.albumMarker(id), title = raw.stringOrNull("title") ?: return null,
             trackCount = count, coverUri = artwork(raw),
             artistName = raw.optJSONObject("user")?.stringOrNull("username"),

@@ -148,16 +148,17 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
             items("search/users", q, 12).mapNotNull(SoundCloudProtocol::artist)
         } }
         val albums = async { if (songsOnly) emptyList() else group {
-            // Some albums contain just the first few entries and stubs for the rest.
-            // Lead with albums that have a confirmed full track, without resolving whole discographies.
-            items("search/albums", q, 16).sortedByDescending { set ->
-                set.optJSONArray("tracks").objects().any { SoundCloudProtocol.choices(it).isNotEmpty() }
-            }.mapNotNull(SoundCloudProtocol::album)
+            SoundCloudProtocol.searchableAlbums(items("search/albums", q, 16)) { ids ->
+                group { trackDetails(ids) }
+            }
         } }
         val tracks = items("search/tracks", q, if (songsOnly) 24 else 60)
             .mapNotNull(SoundCloudProtocol::track).distinctBy { it.track.id }
         CloudResults(tracks, users.await(), albums.await())
     }
+
+    private suspend fun trackDetails(ids: List<Long>) =
+        JSONArray(api("tracks", "ids" to ids.joinToString(","))).objects()
 
     override suspend fun collection(id: Long, album: Boolean): CloudResults = io {
         require(id > 0)
@@ -170,11 +171,9 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
         val set = JSONObject(api("playlists/$id"))
         val entries = set.optJSONArray("tracks").objects()
         val missing = entries.filterNot { it.has("media") }.map { it.optLong("id") }.filter { it > 0 }
-        val details = missing.distinct().chunked(40).flatMap { ids ->
-            JSONArray(api("tracks", "ids" to ids.joinToString(","))).objects()
-        }.associateBy { it.optLong("id") }
+        val details = missing.distinct().chunked(40).flatMap { trackDetails(it) }.associateBy { it.optLong("id") }
         val songs = entries.mapNotNull { SoundCloudProtocol.track(details[it.optLong("id")] ?: it) }
-        CloudResults(songs, albums = listOfNotNull(SoundCloudProtocol.album(set)), title = set.stringOrNull("title"))
+        CloudResults(songs, albums = listOfNotNull(SoundCloudProtocol.album(set, songs.size)), title = set.stringOrNull("title"))
     }
 
     private suspend fun details(id: Long): JSONObject {

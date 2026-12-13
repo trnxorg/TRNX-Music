@@ -2811,7 +2811,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                     type = if (album) LastPlaybackType.ALBUM else LastPlaybackType.ARTIST,
                     artistId = if (album) null else "sc:$id", artistName = if (album) null else title,
                     albumId = marker, title = title,
-                )) { it.loadCustomTracks(full, "SoundCloud · $title") }
+                )) { it.loadCustomTracks(full, "SoundCloud: $title") }
                 if (!showList) isTracksListVisible = false
             } catch (e: CancellationException) {
                 throw e
