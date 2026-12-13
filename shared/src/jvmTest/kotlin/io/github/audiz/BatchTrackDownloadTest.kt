@@ -6,6 +6,7 @@ import io.ktor.client.statement.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -29,6 +30,7 @@ class BatchTrackDownloadTest {
 
     private val jsonParser = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
+    @Ignore("Ручной сетевой диагностический тест: требует актуальной подписи и доступных прав Яндекс API")
     @Test
     fun testBatchWithTenTracks() = runBlocking {
         val context = ApiSessionContext()

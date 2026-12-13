@@ -62,6 +62,7 @@ enum class BackgroundPattern(
 
 internal val LocalBackgroundPattern = compositionLocalOf { BackgroundPattern.Plain }
 internal val LocalCustomWallpaper = compositionLocalOf<ImageBitmap?> { null }
+internal val LocalWallpaperDim = compositionLocalOf { 0 }
 
 @Composable
 internal fun wallpaperPanelColor(color: Color): Color =
@@ -78,7 +79,7 @@ internal fun Modifier.backgroundPattern(
 ): Modifier {
     if (pattern == BackgroundPattern.Plain) return this
     if (pattern == BackgroundPattern.CustomImage) {
-        return if (image == null) this else croppedWallpaper(image, if (preview) 1f else 0.25f)
+        return if (image == null) this else croppedWallpaper(image, opacity = 1f, dimPercent = LocalWallpaperDim.current)
     }
     if (pattern.artwork != null) return artworkWallpaper(pattern, preview)
     val ink = MaterialTheme.colorScheme.onBackground.copy(alpha = if (preview) 0.21f else 0.09f)

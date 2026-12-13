@@ -79,10 +79,10 @@ class TwentyFiveBandVisualizer(
         private const val MAX_BPM_PACE = 160f
     }
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var latencyCompensationMs: Long = 0L
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var trackPeakEma: Float = 0.5f
 
     private var currentPaceFactor: Float = 0.35f
@@ -109,11 +109,11 @@ class TwentyFiveBandVisualizer(
     private val hitSinceSec = FloatArray(SPECTRUM_BAND_COUNT) { 10f }
     private var hitHasPrev = false
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var lastSpectrumUpdateTimeMs: Long = 0L
         private set
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var lastUpdateTimeMs: Long = 0L
         private set
 

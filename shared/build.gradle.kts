@@ -9,7 +9,9 @@ plugins {
 kotlin {
     applyDefaultHierarchyTemplate()
     jvm()
-    androidTarget()
+    androidTarget {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
 
     listOf(
         iosArm64(),
@@ -100,16 +102,23 @@ kotlin {
             dependencies {
                 implementation("androidx.activity:activity-compose:1.9.0")
                 implementation("androidx.media3:media3-exoplayer:1.5.1")
+                implementation("com.frostwire:jlibtorrent-android:2.1.3.1")
+                implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+                implementation("org.jsoup:jsoup:1.24.1")
             }
         }
     }
 }
 
 android {
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
     namespace = "io.github.audiz.shared"
     compileSdk = 35
     defaultConfig {
-        minSdk = 24
+        minSdk = 26
     }
 
     sourceSets {
@@ -120,6 +129,7 @@ android {
 }
 
 tasks.withType<Test> {
+    systemProperty("user.home", "${layout.buildDirectory.get().asFile.absolutePath}/test-home")
     systemProperty("java.util.prefs.userRoot", "${layout.buildDirectory.get().asFile.absolutePath}/test-prefs")
     // Тесты не должны регистрировать MPRIS / SMTC в пользовательской сессии: каждая регистрация
     // оставляет «плеер» в звуковом апплете рабочего стола

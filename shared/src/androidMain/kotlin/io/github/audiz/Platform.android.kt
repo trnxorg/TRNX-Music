@@ -3,6 +3,7 @@ package io.github.audiz
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Environment
+import android.util.AtomicFile
 import io.github.audiz.util.AppLogger
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
@@ -17,6 +18,54 @@ object AppContextHolder {
 
     private val prefs: SharedPreferences
         get() = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    // SharedPreferences читает весь XML при первом обращении к любой настройке.
+    // Большие каталоги держим отдельно, чтобы они не блокировали холодный старт.
+    private val fileBackedConfigKeys = setOf(
+        AppConfigKeys.YTM_RESOLVE_CACHE,
+        AppConfigKeys.FCK_LIST_CACHE,
+        AppConfigKeys.YM_LIBERTY_LIST_CACHE,
+    )
+    private val fileConfigLock = Any()
+
+    private fun configFile(key: String): AtomicFile =
+        AtomicFile(File(File(appContext.filesDir, "large_config"), "$key.json"))
+
+    private fun readConfigFile(key: String): String? {
+        return try {
+            configFile(key).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeConfigFile(key: String, value: String): Boolean {
+        val target = configFile(key)
+        var output: java.io.FileOutputStream? = null
+        return try {
+            target.baseFile.parentFile?.mkdirs()
+            val stream = target.startWrite()
+            output = stream
+            stream.write(value.toByteArray(Charsets.UTF_8))
+            target.finishWrite(stream)
+            true
+        } catch (_: Exception) {
+            if (output != null) target.failWrite(output)
+            false
+        }
+    }
+
+    /** Одноразовая миграция в фоне; старое значение удаляется только после записи копии. */
+    fun migrateLargeConfigCaches() {
+        synchronized(fileConfigLock) {
+            for (key in fileBackedConfigKeys) {
+                val legacy = prefs.getString(key, null) ?: continue
+                if (writeConfigFile(key, legacy)) {
+                    prefs.edit().remove(key).apply()
+                }
+            }
+        }
+    }
 
     fun saveToken(token: String) {
         prefs.edit().putString(SESSION_KEY, token).apply()
@@ -35,10 +84,27 @@ object AppContextHolder {
     }
 
     fun saveConfig(key: String, value: String) {
-        prefs.edit().putString(key, value).apply()
+        if (key in fileBackedConfigKeys) {
+            synchronized(fileConfigLock) {
+                // При неудачной записи сохраняем прежний путь, данные не теряются.
+                if (writeConfigFile(key, value)) {
+                    prefs.edit().remove(key).apply()
+                } else {
+                    prefs.edit().putString(key, value).apply()
+                }
+            }
+        } else {
+            prefs.edit().putString(key, value).apply()
+        }
     }
 
     fun loadConfig(key: String): String? {
+        if (key in fileBackedConfigKeys) {
+            synchronized(fileConfigLock) {
+                // Fallback нужен на время первой миграции и при сбое файла.
+                readConfigFile(key)?.let { return it }
+            }
+        }
         return prefs.getString(key, null)
     }
 }

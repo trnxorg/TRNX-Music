@@ -19,10 +19,10 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application
 
-            android:allowBackup="true"
-            android:label="YamSync"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:allowBackup="false"
+            android:label="TRNX Music"
+            android:icon="@mipmap/trnx_music"
+            android:roundIcon="@mipmap/trnx_music"
             android:supportsRtl="true"
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:requestLegacyExternalStorage="true"
@@ -52,6 +52,21 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="music.yandex.ru" android:pathPrefix="/track" />
                 <data android:scheme="https" android:host="music.yandex.ru" android:pathPrefix="/album" />
+            </intent-filter>
+
+            <!-- 🧲 FckCensor: magnet-ссылки из браузера (торрент-плеер) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="magnet" />
+            </intent-filter>
+
+            <!-- 🧲 FckCensor: .torrent-файлы из файлового менеджера -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/x-bittorrent" />
             </intent-filter>
         </activity>
 

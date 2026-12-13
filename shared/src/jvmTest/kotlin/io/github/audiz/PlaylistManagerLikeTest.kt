@@ -3,14 +3,18 @@ package io.github.audiz
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.download.DownloadManager
 import io.github.audiz.playlist.PlaylistManager
+import io.github.audiz.models.ArtistAlbumBrief
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.isLocal
 import io.github.audiz.models.isLocalTrackId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class PlaylistManagerLikeTest {
@@ -174,6 +178,117 @@ class PlaylistManagerLikeTest {
         manager.toggleLike(yandexTrackId, 6177488L)
         assertFalse(manager.isTrackLiked(yandexTrackId))
         assertFalse(manager.isTrackLiked("4485064"))
+    }
+
+    @Test
+    fun yandexAlbumUnlikeRemovesImmediatelyAfterServerSuccess() = runBlocking {
+        val target = ArtistAlbumBrief(id = 101L, title = "Target")
+        val albums = mutableListOf(
+            ArtistAlbumBrief(id = 100L, title = "Before"),
+            target,
+            ArtistAlbumBrief(id = 102L, title = "After"),
+        )
+
+        val result = toggleYandexAlbumLike(
+            albums = albums,
+            album = target,
+            likeRemote = { error("Like must not be called for a liked album") },
+            unlikeRemote = {
+                assertFalse(albums.any { it.id == target.id }, "Card must disappear optimistically")
+                true
+            },
+        )
+
+        assertEquals(AlbumLikeToggleResult.UNLIKED, result)
+        assertEquals(listOf(100L, 102L), albums.map { it.id })
+    }
+
+    @Test
+    fun failedYandexAlbumUnlikeRestoresTheOriginalPosition() = runBlocking {
+        val target = ArtistAlbumBrief(id = 201L, title = "Target")
+        val albums = mutableListOf(
+            ArtistAlbumBrief(id = 200L, title = "Before"),
+            target,
+            ArtistAlbumBrief(id = 202L, title = "After"),
+        )
+
+        val result = toggleYandexAlbumLike(
+            albums = albums,
+            album = target,
+            likeRemote = { true },
+            unlikeRemote = { false },
+        )
+
+        assertEquals(AlbumLikeToggleResult.UNLIKE_FAILED, result)
+        assertEquals(listOf(200L, 201L, 202L), albums.map { it.id })
+        assertEquals(target, albums[1])
+    }
+
+    @Test
+    fun cancelledOrFailedYandexAlbumUnlikeDoesNotLoseTheCard() = runBlocking {
+        val target = ArtistAlbumBrief(id = 301L, title = "Target")
+        val albums = mutableListOf(target)
+
+        assertFailsWith<java.io.IOException> {
+            toggleYandexAlbumLike(
+                albums = albums,
+                album = target,
+                likeRemote = { true },
+                unlikeRemote = { throw java.io.IOException("connection closed") },
+            )
+        }
+        assertEquals(listOf(target), albums)
+    }
+
+    @Test
+    fun catalogAlbumAndTrackUnlikeUsesTheStoredRecord() {
+        val suffix = System.nanoTime()
+        val deezerId = (suffix and 0x7FFFFFFFL).coerceAtLeast(1L)
+        val dzAlbum = DeezerLikesStore.DzAlbum(
+            id = deezerId,
+            title = "Deezer album $suffix",
+            artistName = "Artist",
+            coverUrl = "cover",
+        )
+        assertTrue(DeezerLikesStore.toggleAlbum(dzAlbum))
+        assertFalse(DeezerLikesStore.toggleAlbum(dzAlbum))
+        assertFalse(DeezerLikesStore.isAlbumLiked(deezerId))
+
+        val dzTrack = DeezerLikesStore.DzTrack(
+            id = deezerId,
+            title = "Deezer track $suffix",
+            artist = "Artist",
+            durationMs = 180_000L,
+            coverUrl = "cover",
+        )
+        assertTrue(DeezerLikesStore.toggleTrack(dzTrack))
+        assertFalse(DeezerLikesStore.toggleTrack(dzTrack))
+        assertFalse(DeezerLikesStore.isTrackLiked("dz:$deezerId"))
+
+        val browseId = "album-$suffix"
+        val marker = YtmLikesStore.registerMarker(browseId)
+        val ytAlbum = YtmLikesStore.YtAlbum(
+            browseId = browseId,
+            title = "YTM album $suffix",
+            artistName = "Artist",
+            coverUrl = "cover",
+        )
+        assertTrue(YtmLikesStore.toggleAlbum(ytAlbum))
+        val storedAlbum = assertNotNull(YtmLikesStore.albumByMarker(marker))
+        assertFalse(YtmLikesStore.toggleAlbum(storedAlbum))
+        assertFalse(YtmLikesStore.isAlbumLiked(browseId))
+
+        val videoId = "track-$suffix"
+        val ytTrack = YtmLikesStore.YtTrack(
+            videoId = videoId,
+            title = "YTM track $suffix",
+            artist = "Artist",
+            durationMs = 180_000L,
+            coverUrl = "cover",
+        )
+        assertTrue(YtmLikesStore.toggleTrack(ytTrack))
+        assertFalse(YtmLikesStore.toggleTrack(ytTrack))
+        assertFalse(YtmLikesStore.isTrackLiked("ytm:$videoId"))
     }
 
     @Test

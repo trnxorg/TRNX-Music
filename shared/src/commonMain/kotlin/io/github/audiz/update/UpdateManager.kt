@@ -97,7 +97,7 @@ class UpdateManager(
         try {
             val response = client.get(LATEST_RELEASE_API) {
                 header("Accept", "application/vnd.github+json")
-                header("User-Agent", "YamSync")
+                header("User-Agent", "TRNX-Music")
                 timeout { requestTimeoutMillis = REQUEST_TIMEOUT_MS }
             }
             if (!response.status.isSuccess()) return@withContext null
@@ -115,8 +115,8 @@ class UpdateManager(
     }
 
     companion object {
-        const val RELEASES_PAGE = "https://github.com/yamsync/YamSync/releases/latest"
-        private const val LATEST_RELEASE_API = "https://api.github.com/repos/yamsync/YamSync/releases/latest"
+        const val RELEASES_PAGE = "https://github.com/trnxorg/TRNX-Music/releases/latest"
+        private const val LATEST_RELEASE_API = "https://api.github.com/repos/trnxorg/TRNX-Music/releases/latest"
         internal const val CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
         private const val RETRY_INTERVAL_MS = 60 * 60 * 1000L
         private const val REQUEST_TIMEOUT_MS = 8_000L

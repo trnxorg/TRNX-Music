@@ -2,6 +2,8 @@ package io.github.audiz
 
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.download.DownloadManager
+import io.github.audiz.tracklist.buildDownloadedAlbums
+import io.github.audiz.util.AudioMetadataTagger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +59,149 @@ class DownloadManagerTest {
         }
     }
 
+    @Test
+    fun albumSummarySeparatesNewDownloadsExistingFilesAndFailures() {
+        val existingOnly = io.github.audiz.download.buildAlbumDownloadSummary(
+            albumTitle = "Альбом",
+            newlyDownloaded = 0,
+            alreadyPresent = 9,
+            failedTitles = emptyList(),
+        )
+        assertTrue(existingOnly.contains("новые загрузки не выполнялись"))
+        assertTrue(existingOnly.contains("9 файлов уже были на диске"))
+
+        val mixed = io.github.audiz.download.buildAlbumDownloadSummary(
+            albumTitle = "Альбом",
+            newlyDownloaded = 2,
+            alreadyPresent = 6,
+            failedTitles = listOf("Трек: HTTP 403"),
+        )
+        assertTrue(mixed.contains("скачано сейчас и проверено: 2"))
+        assertTrue(mixed.contains("уже на диске и проверено: 6"))
+        assertTrue(mixed.contains("ошибок: 1"))
+        assertTrue(mixed.contains("HTTP 403"))
+    }
+
+    @Test
+    fun albumDurationCheckRejectsPreviewAndAcceptsContainerPadding() {
+        assertTrue(io.github.audiz.download.audioDurationMismatchError(180_000L, 30_000L) != null)
+        assertTrue(io.github.audiz.download.audioDurationMismatchError(180_000L, 161_000L) != null)
+        assertNull(io.github.audiz.download.audioDurationMismatchError(180_000L, 180_500L))
+        assertNull(io.github.audiz.download.audioDurationMismatchError(180_000L, 162_000L))
+        assertNull(io.github.audiz.download.audioDurationMismatchError(0L, 30_000L))
+    }
+
+    @Test
+    fun existingFileWithWrongDurationIsNotDeletedOrCounted() = runBlocking {
+        val directory = Files.createTempDirectory("album_duration_guard").toFile()
+        try {
+            val audio = File(directory, "preview.wav")
+            val samples = 8_000
+            fun Int.le(): ByteArray = byteArrayOf(toByte(), (this ushr 8).toByte(), (this ushr 16).toByte(), (this ushr 24).toByte())
+            fun Short.le(): ByteArray = byteArrayOf(toByte(), (this.toInt() ushr 8).toByte())
+            val header = java.io.ByteArrayOutputStream()
+            header.write("RIFF".toByteArray()); header.write((36 + samples).le()); header.write("WAVE".toByteArray())
+            header.write("fmt ".toByteArray()); header.write(16.le()); header.write(1.toShort().le())
+            header.write(1.toShort().le()); header.write(8_000.le()); header.write(8_000.le())
+            header.write(1.toShort().le()); header.write(8.toShort().le())
+            header.write("data".toByteArray()); header.write(samples.le())
+            audio.writeBytes(header.toByteArray() + ByteArray(samples))
+
+            val manager = createDownloadManager(directory.absolutePath)
+            val result = manager.ensureTrackFile(
+                trackId = "local:${audio.absolutePath}",
+                trackTitle = "Track",
+                artistName = "Artist",
+                expectedDurationMs = 180_000L,
+            )
+
+            assertTrue(result is io.github.audiz.download.TrackDownloadFailure)
+            assertTrue(audio.exists())
+            assertTrue(result.message.contains("Файл не удалён"))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun albumRetriesOnlyTransientFailures() {
+        assertTrue(io.github.audiz.download.isRetryableDownloadFailure("Обрыв скачивания на диапазоне 0-100"))
+        assertTrue(io.github.audiz.download.isRetryableDownloadFailure("HTTP 503"))
+        assertFalse(io.github.audiz.download.isRetryableDownloadFailure("HTTP 403: нет прав"))
+        assertFalse(io.github.audiz.download.isRetryableDownloadFailure("TRACK_TOKEN отсутствует"))
+        assertFalse(io.github.audiz.download.isRetryableDownloadFailure("Не распознан аудиоконтейнер"))
+        assertFalse(io.github.audiz.download.isRetryableDownloadFailure("Недостаточно памяти"))
+    }
+
+    @Test
+    fun savedTaggedAlbumTracksAreScannedAndGroupedIntoAnAlbum() {
+        val directory = Files.createTempDirectory("saved_deezer_album").toFile()
+        try {
+            val artist = "Тестовый артист"
+            val album = "Чёрная кассета"
+            val titles = listOf("Первый трек", "Второй трек")
+
+            titles.forEachIndexed { index, title ->
+                val expectedDurationMs = 180_000L + index * 1_000L
+                val tagged = AudioMetadataTagger.embedMetadata(
+                    audioBytes = minimalFlac(expectedDurationMs),
+                    extension = "flac",
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    year = "2024",
+                )
+                val inspection = saveVerifiedTrackFile(
+                    basePath = directory.absolutePath,
+                    artist = artist,
+                    fileName = "$artist — $title.flac",
+                    bytes = tagged,
+                )
+                assertTrue(inspection.isValid, inspection.error)
+                assertEquals(expectedDurationMs, inspection.durationMs)
+                assertNull(
+                    io.github.audiz.download.audioDurationMismatchError(
+                        expectedDurationMs,
+                        inspection.durationMs,
+                    )
+                )
+            }
+
+            val scanned = scanDownloadedTracks(directory.absolutePath)
+            assertEquals(titles.toSet(), scanned.map { it.title }.toSet())
+            assertTrue(scanned.all { it.artists.singleOrNull()?.name == artist })
+            assertTrue(scanned.all { it.albums.singleOrNull()?.title == album })
+            assertTrue(scanned.all { it.durationMs >= 180_000L })
+
+            val albums = buildDownloadedAlbums(scanned)
+            assertEquals(1, albums.size)
+            assertEquals(album, albums.single().title)
+            assertEquals(artist, albums.single().artistName)
+            assertEquals(2, albums.single().trackCount)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun minimalFlac(durationMs: Long): ByteArray {
+        val sampleRate = 44_100L
+        val totalSamples = durationMs * sampleRate / 1_000L
+        val streamInfo = ByteArray(34)
+        streamInfo[10] = (sampleRate ushr 12).toByte()
+        streamInfo[11] = (sampleRate ushr 4).toByte()
+        // 2 канала, 16 бит на sample; далее — 36-битное число samples.
+        streamInfo[12] = (((sampleRate and 0x0FL) shl 4) or 0x02L).toByte()
+        streamInfo[13] = (0xF0L or ((totalSamples ushr 32) and 0x0FL)).toByte()
+        streamInfo[14] = (totalSamples ushr 24).toByte()
+        streamInfo[15] = (totalSamples ushr 16).toByte()
+        streamInfo[16] = (totalSamples ushr 8).toByte()
+        streamInfo[17] = totalSamples.toByte()
+        return byteArrayOf(
+            'f'.code.toByte(), 'L'.code.toByte(), 'a'.code.toByte(), 'C'.code.toByte(),
+            0x80.toByte(), 0x00, 0x00, 0x22,
+        ) + streamInfo + byteArrayOf(0xFF.toByte(), 0xF8.toByte(), 0x00, 0x00)
+    }
+
     private fun createDownloadManager(storagePath: String = "/tmp"): DownloadManager {
         return DownloadManager(
             scope = CoroutineScope(Dispatchers.Unconfined),
@@ -68,6 +213,27 @@ class DownloadManagerTest {
             getPlayingArtistName = { "" },
             getPlayingFilePath = { null }
         )
+    }
+
+    @Test
+    fun incrementDownloadVersionInvalidatesNegativeLocalTrackCache() {
+        val directory = Files.createTempDirectory("single_download_cache_refresh").toFile()
+        try {
+            val manager = createDownloadManager(directory.absolutePath)
+            assertNull(manager.getDownloadedTrackPath("Artist", "Track"))
+
+            val target = File(directory, "LQ/Artist/Artist — Track.flac")
+            target.parentFile.mkdirs()
+            target.writeBytes(minimalFlac(180_000L))
+            assertNull(manager.getDownloadedTrackPath("Artist", "Track"), "The negative lookup should be cached before refresh")
+
+            manager.incrementDownloadVersion()
+
+            assertEquals(target, manager.getDownloadedTrackPath("Artist", "Track")?.let { File(it) })
+            assertEquals(1, manager.downloadVersion)
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test

@@ -13,7 +13,10 @@ import io.github.audiz.api.MusicRepository
 import io.github.audiz.api.generatePlayUuid
 import io.github.audiz.currentTimeMillis
 import io.github.audiz.download.DownloadManager
-import io.github.audiz.download.TrackDownloadOutcome
+import io.github.audiz.download.SavedTrack
+import io.github.audiz.download.TrackDownloadFailure
+import io.github.audiz.download.downloadFailure
+import io.github.audiz.player.downloadKey
 import io.github.audiz.exportPlaylistToM3u8
 import io.github.audiz.getTracksFromLocalPaths
 import io.github.audiz.loadEditorialShowcaseCache
@@ -563,15 +566,17 @@ class PlaylistManager(
         launchSafe {
             onStatusMessage("⏳ Добавление в '${playlist.title}': ${track.title}...")
             val artist = track.artists.firstOrNull()?.name ?: "Unknown Artist"
-            val path = downloadManager.ensureTrackFile(
+            val result = downloadManager.ensureTrackFile(
                 trackId = track.id,
                 trackTitle = track.title,
                 artistName = artist,
                 albumTitle = track.albums.firstOrNull()?.title,
                 year = track.albums.firstOrNull()?.year?.toString(),
                 coverUri = track.coverUri,
-                version = track.version
+                version = track.version,
+                expectedDurationMs = track.durationMs
             )
+            val path = (result as? SavedTrack)?.path
             if (path == null) {
                 onStatusMessage("❌ Не удалось сохранить трек на диск")
                 onComplete?.invoke(false)
@@ -630,7 +635,7 @@ class PlaylistManager(
         val cleanPath = (track.realId ?: track.id).removePrefix("local:")
         val rawId = track.id.removePrefix("local:")
         val artist = track.artists.firstOrNull()?.name ?: ""
-        val downloadedPath = downloadManager.getDownloadedTrackPath(artist, track.title)
+        val downloadedPath = downloadManager.getDownloadedTrackPath(artist, track.title, track.id, track.version)
         val updatedList = playlist.trackPaths.filterNot { path ->
             path == cleanPath ||
             path == rawId ||
@@ -912,7 +917,7 @@ class PlaylistManager(
 
         // 2. Только если по ID не совпало — проверяем совпадение со скачанным файлом
         val artist = track.artists.firstOrNull()?.name ?: ""
-        val downloadedPath = downloadManager.getDownloadedTrackPath(artist, track.title)
+        val downloadedPath = downloadManager.getDownloadedTrackPath(artist, track.title, track.id, track.version)
         return downloadedPath != null && playlist.trackPaths.contains(downloadedPath)
     }
 
@@ -933,7 +938,7 @@ class PlaylistManager(
         val cleanPath = (track.realId ?: track.id).removePrefix("local:")
         val rawId = track.id.removePrefix("local:")
         val artist = track.artists.firstOrNull()?.name ?: ""
-        val downloadedPath = downloadManager.getDownloadedTrackPath(artist, track.title)
+        val downloadedPath = downloadManager.getDownloadedTrackPath(artist, track.title, track.id, track.version)
 
         var count = 0
         for (playlist in localPlaylists) {
@@ -1128,7 +1133,7 @@ class PlaylistManager(
                                     break
                                 } catch (e: Throwable) {
                                     if (e is CancellationException) throw e
-                                    detailsFetchError = downloadManager.classifyDownloadError(e).first
+                                    detailsFetchError = downloadFailure(e).message
                                     AppLogger.e("PlaylistManager", "Ошибка getTracksDetails (попытка $attempt/2): ${e.message}")
                                     if (attempt < 2) delay(600L)
                                 }
@@ -1197,9 +1202,10 @@ class PlaylistManager(
                             val plainNameKey = "${artist.trim().lowercase()}::${plainTitle.lowercase()}"
 
                             val existingById = withContext(DispatcherIO) {
-                                downloadManager.localTrackResolver.getDownloadedTrackPathById(baseId)
+                                downloadManager.localTrackResolver.getDownloadedTrackPathById(track.id)
                             }
-                            val existingByName = if (existingById == null) {
+                            val pinned = downloadKey(track.id)?.contains('@') == true
+                            val existingByName = if (!pinned && existingById == null) {
                                 withContext(DispatcherIO) {
                                     downloadManager.getDownloadedTrackPath(artist, displayTitle)
                                 }
@@ -1207,7 +1213,7 @@ class PlaylistManager(
 
                             // Обратная совместимость: если трек с version ранее был скачан старым кодом без version в имени,
                             // переиспользуем его (если базовое имя не зарезервировано за треком без version и ещё не занято).
-                            val canUseLegacyPlainFile = hasDistinctVersionTitle && plainNameKey !in unversionedNameKeys
+                            val canUseLegacyPlainFile = !pinned && hasDistinctVersionTitle && plainNameKey !in unversionedNameKeys
                             val legacyPlainFile = if (canUseLegacyPlainFile) {
                                 withContext(DispatcherIO) {
                                     downloadManager.getDownloadedTrackPath(artist, plainTitle)
@@ -1268,7 +1274,7 @@ class PlaylistManager(
 
                                 val batchInfo = batchInfoMap[baseId] ?: batchInfoMap[rawId] ?: batchInfoMap[track.id]
                                 val outcome = withContext(DispatcherIO) {
-                                    downloadManager.ensureTrackFileDetailed(
+                                    downloadManager.ensureTrackFile(
                                         trackId = track.id,
                                         trackTitle = track.title,
                                         artistName = artist,
@@ -1277,30 +1283,31 @@ class PlaylistManager(
                                         year = track.albums.firstOrNull()?.year?.toString(),
                                         coverUri = track.coverUri,
                                         version = track.version,
-                                        appendTrackIdSuffix = needsIdSuffix
+                                        requireTrackId = needsIdSuffix,
+                                        expectedDurationMs = track.durationMs
                                     )
                                 }
 
                                 when (outcome) {
-                                    is TrackDownloadOutcome.Success -> {
+                                    is SavedTrack -> {
                                         claimedPathsInRun.add(outcome.path)
                                         supersededLegacyPaths.remove(outcome.path)
                                         resolvedChunkPaths[chunkIndex] = outcome.path
-                                        if (outcome.alreadyExisted) {
+                                        if (outcome.alreadyPresent) {
                                             alreadyOnDiskCount++
                                         } else {
                                             newlyDownloadedCount++
                                         }
                                     }
-                                    is TrackDownloadOutcome.Failed -> {
+                                    is TrackDownloadFailure -> {
                                         skippedCount++
                                         failedTracks.add(
                                             FailedDownloadTrack(
                                                 trackId = baseId,
                                                 artist = artist,
                                                 title = displayTitle,
-                                                reason = outcome.reason,
-                                                isPermanent = outcome.isPermanent
+                                                reason = outcome.message,
+                                                isPermanent = !outcome.retryable
                                             )
                                         )
                                     }

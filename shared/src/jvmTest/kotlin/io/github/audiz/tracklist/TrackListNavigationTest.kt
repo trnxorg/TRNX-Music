@@ -1,6 +1,9 @@
 package io.github.audiz.tracklist
 
+import io.github.audiz.shouldDisplayWaveQueue
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.models.FullAlbumInfo
+import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.player.PlaybackQueueManager
 import io.github.audiz.models.LastPlaybackSession
 import io.github.audiz.models.LastPlaybackType
@@ -88,6 +91,68 @@ class TrackListNavigationTest {
         navigation.browse(listOf(current, artistNext), artistSession("42"))
         navigation.selectTrack()
         assertEquals(artistNext.id, next()?.id)
+    }
+
+    @Test
+    fun downloadedAlbumsGroupRealTagsKeepCoverAndExcludeServiceFolders() {
+        fun track(id: String, album: String, cover: String? = null) = FullTrackInfo(
+            id = id,
+            title = id,
+            artists = listOf(FullArtistInfo(name = "Metox")),
+            albums = listOf(FullAlbumInfo(title = album)),
+            coverUri = cover,
+        )
+        val albums = buildDownloadedAlbums(listOf(
+            track("one", "Биография"),
+            track("two", "биография", "cover-album"),
+            track("single", "Одиночный альбом"),
+            track("hq-one", "Скачано (HQ)"),
+            track("hq-two", "Скачано (HQ)"),
+        ))
+        val album = albums.single()
+        assertEquals("Биография", album.title)
+        assertEquals(2, album.trackCount)
+        assertEquals("cover-album", album.coverUri)
+        assertEquals("Metox", album.artistName)
+    }
+
+    @Test
+    fun downloadedAlbumNeverDisplaysTheWaveQueue() {
+        assertFalse(shouldDisplayWaveQueue(
+            isWaveMode = true,
+            isPreviewingTrackList = false,
+            isDownloadedTracksScreen = true,
+        ))
+        assertFalse(shouldDisplayWaveQueue(
+            isWaveMode = true,
+            isPreviewingTrackList = true,
+            isDownloadedTracksScreen = false,
+        ))
+        assertTrue(shouldDisplayWaveQueue(
+            isWaveMode = true,
+            isPreviewingTrackList = false,
+            isDownloadedTracksScreen = false,
+        ))
+    }
+
+    @Test
+    fun downloadedAlbumContainsOnlyTracksWithItsAlbumTag() {
+        fun track(id: String, album: String) = FullTrackInfo(
+            id = id,
+            title = id,
+            albums = listOf(FullAlbumInfo(title = album)),
+        )
+        val all = listOf(
+            track("cruise-intro", "Крейсер «Аврора»"),
+            track("wave-one", "Москва-Владивосток"),
+            track("cruise-song", "крейсер «аврора»"),
+            track("wave-two", "Tragic City"),
+        )
+
+        assertEquals(
+            listOf("cruise-intro", "cruise-song"),
+            filterDownloadedAlbumTracks(all, "Крейсер «Аврора»").map { it.id },
+        )
     }
 
 }

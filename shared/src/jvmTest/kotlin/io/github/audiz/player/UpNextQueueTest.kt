@@ -108,6 +108,46 @@ class UpNextQueueTest {
     }
 
     @Test
+    fun restoredLegacyDuplicateZeroKeysAreReissuedWithoutChangingQueueOrder() {
+        val saved = UpNextState(
+            pending = listOf(
+                UpNextEntry(0L, x),
+                UpNextEntry(0L, y),
+                UpNextEntry(7L, c),
+                UpNextEntry(7L, a),
+                UpNextEntry(-3L, b),
+            ),
+            history = listOf(QueueVisit(c)),
+            forward = listOf(QueueVisit(a)),
+            current = QueueVisit(c),
+            started = true,
+            suspended = true,
+            resumeTrack = b,
+            resumePrepared = true,
+            anchorId = "anchor",
+            shuffleCycle = setOf("a", "b"),
+            nextKey = 0L,
+        )
+        val queue = UpNextQueue()
+        queue.restore(saved)
+
+        assertEquals(listOf(x, y, c, a, b), queue.state.pending.map { it.track })
+        assertEquals(5, queue.state.pending.map { it.key }.toSet().size)
+        assertTrue(queue.state.pending.all { it.key > 0L })
+        assertEquals(7L, queue.state.pending[2].key, "Уникальный положительный ключ сохраняется")
+        assertTrue(queue.state.nextKey > queue.state.pending.maxOf { it.key })
+        assertEquals(saved.history, queue.state.history)
+        assertEquals(saved.forward, queue.state.forward)
+        assertEquals(saved.current, queue.state.current)
+        assertEquals(saved.resumeTrack, queue.state.resumeTrack)
+        assertEquals(saved.anchorId, queue.state.anchorId)
+        assertEquals(saved.shuffleCycle, queue.state.shuffleCycle)
+
+        queue.add(x)
+        assertEquals(6, queue.state.pending.map { it.key }.toSet().size)
+    }
+
+    @Test
     fun failedTrackIsSkippedWithoutRepeatingOrEnteringHistory() {
         val queue = UpNextQueue()
         queue.add(x)

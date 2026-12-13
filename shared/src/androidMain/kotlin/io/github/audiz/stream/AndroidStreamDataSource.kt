@@ -7,7 +7,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import io.github.audiz.api.MusicRepository
-import io.github.audiz.api.decryptAesCtrChunk
+import io.github.audiz.api.MediaRangeException
 import io.github.audiz.models.TrackStreamMeta
 import io.github.audiz.util.AppLogger
 import kotlinx.coroutines.CancellationException
@@ -23,18 +23,32 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+interface AndroidStreamSession : AutoCloseable {
+    val totalSize: Long
+    val isTorrent: Boolean get() = false
+    fun readAt(position: Long, buffer: ByteArray, offset: Int, length: Int): Int
+}
+
+/** A renewed URL must still refer to the same audio file on a seek or a retry. */
+internal fun TrackStreamMeta.sameAudioLayout(other: TrackStreamMeta): Boolean =
+    sourceId == other.sourceId && codec == other.codec && bitrate == other.bitrate &&
+        totalSizeBytes == other.totalSizeBytes && encrypted == other.encrypted &&
+        dzBlowfish == other.dzBlowfish && aesKey.contentEquals(other.aesKey)
+
 /**
  * Потоковая сессия чтения аудиофайла чанками (256 КБ) с кэшированием и предзагрузкой.
  * Живёт на время воспроизведения трека и переживает повторные open/close при перемотке
  * и чтении заголовков контейнера в Media3 ExoPlayer.
  */
-class AndroidStreamSession(
+internal class HttpStreamSession(
     private val repository: MusicRepository,
     private val trackId: String,
     private val quality: String,
+    private val onClosed: (AndroidStreamSession) -> Unit,
     private val onStreamReadFailed: () -> Unit,
     private val onMetaLoaded: ((TrackStreamMeta) -> Unit)? = null
-) {
+) : AndroidStreamSession {
+    override val totalSize: Long get() = getOrFetchMeta().totalSizeBytes
     private val isClosed = AtomicBoolean(false)
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -46,7 +60,7 @@ class AndroidStreamSession(
     private val prefetchJobs = ConcurrentHashMap<Long, Job>()
     private val chunkFetchLock = Any()
 
-    fun getOrFetchMeta(): TrackStreamMeta {
+    private fun getOrFetchMeta(): TrackStreamMeta {
         meta?.let { return it }
         if (isClosed.get()) throw IOException("Stream session closed")
 
@@ -57,6 +71,8 @@ class AndroidStreamSession(
             return try {
                 runBlocking(Dispatchers.IO) {
                     val fetched = repository.getTrackStreamMeta(trackId, quality)
+                    if (isClosed.get()) throw IOException("Stream session closed")
+                    check(fetched.totalSizeBytes > 0) { "Неизвестен размер аудиопотока" }
                     meta = fetched
                     onMetaLoaded?.invoke(fetched)
                     fetched
@@ -70,7 +86,7 @@ class AndroidStreamSession(
         }
     }
 
-    fun readAt(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
         if (isClosed.get()) return C.RESULT_END_OF_INPUT
         if (length <= 0) return 0
 
@@ -86,6 +102,10 @@ class AndroidStreamSession(
 
         // Отменяем устаревшие prefetch-задачи при резкой перемотке далеко от текущего чанка
         cancelDistantPrefetches(chunkIndex)
+        // Keep at most a small seek window, including on long FLAC albums.
+        if (offsetInChunk == 0 || chunkCache.size > 12) {
+            chunkCache.keys.removeIf { it !in (chunkIndex - 8)..(chunkIndex + 2) }
+        }
 
         val chunkData = getOrFetchChunk(m, chunkIndex)
         if (chunkData == null || chunkData.size <= offsetInChunk) {
@@ -143,9 +163,16 @@ class AndroidStreamSession(
                 runBlocking(Dispatchers.IO) {
                     val startByte = chunkIndex * chunkSize
                     val endByte = minOf(startByte + chunkSize - 1L, m.totalSizeBytes - 1L)
-                    val rawChunk = repository.fetchEncryptedRange(m.directUrl, startByte, endByte)
-                    val prepared = decryptAesCtrChunk(rawChunk, m.aesKey, startByte)
-                    chunkCache[chunkIndex] = prepared
+                    val prepared = try {
+                        repository.readAudioRange(m, startByte, endByte)
+                    } catch (e: MediaRangeException) {
+                        if (isClosed.get() || e.status !in listOf(401, 403, 410)) throw e
+                        val fresh = repository.refreshTrackStreamMeta(trackId, quality)
+                        if (!m.sameAudioLayout(fresh) || isClosed.get()) throw IOException("Изменился источник аудио", e)
+                        meta = fresh
+                        repository.readAudioRange(fresh, startByte, endByte)
+                    }
+                    if (!isClosed.get()) chunkCache[chunkIndex] = prepared
                     prepared
                 }
             } catch (e: Exception) {
@@ -159,30 +186,30 @@ class AndroidStreamSession(
 
     private fun prefetchNextChunk(m: TrackStreamMeta, chunkIndex: Long) {
         if (isClosed.get()) return
-        val job = scope.launch {
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val startByte = chunkIndex * chunkSize
                 val endByte = minOf(startByte + chunkSize - 1L, m.totalSizeBytes - 1L)
-                val rawChunk = repository.fetchEncryptedRange(m.directUrl, startByte, endByte)
+                val prepared = repository.readAudioRange(m, startByte, endByte)
                 if (isActive && !isClosed.get()) {
-                    val prepared = decryptAesCtrChunk(rawChunk, m.aesKey, startByte)
                     chunkCache[chunkIndex] = prepared
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
             } finally {
-                prefetchJobs.remove(chunkIndex)
+                prefetchJobs.remove(chunkIndex, coroutineContext[Job]!!)
             }
         }
-        prefetchJobs[chunkIndex] = job
+        if (prefetchJobs.putIfAbsent(chunkIndex, job) == null) job.start() else job.cancel()
     }
 
-    fun close() {
+    override fun close() {
         if (isClosed.compareAndSet(false, true)) {
             scope.cancel()
             prefetchJobs.values.forEach { it.cancel() }
             prefetchJobs.clear()
             chunkCache.clear()
+            onClosed(this)
         }
     }
 }
@@ -204,8 +231,7 @@ class AndroidStreamDataSource(
         currentUri = dataSpec.uri
         transferInitializing(dataSpec)
 
-        val meta = session.getOrFetchMeta()
-        val totalSize = meta.totalSizeBytes
+        val totalSize = session.totalSize
         if (dataSpec.position > totalSize) {
             throw IOException("Requested position ${dataSpec.position} exceeds stream size $totalSize")
         }

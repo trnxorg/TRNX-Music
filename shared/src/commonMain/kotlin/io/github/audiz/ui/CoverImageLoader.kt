@@ -35,7 +35,7 @@ object CoverImageLoader {
     private const val MEMORY_CACHE_LIMIT = 64
 
     private val cacheLock = Any()
-    private val thumbnailSlots = Semaphore(3)
+    private val thumbnailSlots = Semaphore(6)
     private val memoryCache = LinkedHashMap<String, ImageBitmap>()
     private val inFlight = HashMap<String, Deferred<ImageBitmap?>>()
     private val requestedSizes = LinkedHashSet<Int>()
@@ -169,7 +169,23 @@ object CoverImageLoader {
 fun rememberCoverBitmap(coverUri: String?, size: Int = 400): ImageBitmap? {
     var bitmap by remember(coverUri, size) { mutableStateOf(CoverImageLoader.peek(coverUri, size)) }
     LaunchedEffect(coverUri, size) {
-        if (bitmap == null) bitmap = CoverImageLoader.loadCover(coverUri, size)
+        // 3 быстрые попытки против одиночных VPN-флаков, затем неспешные повторы,
+        // пока элемент на экране: если маршрут до CDN оживёт (переподключение VPN,
+        // смена узла), обложка догрузится сама, без переоткрытия экрана.
+        var attempt = 0
+        while (bitmap == null && coverUri != null && attempt < 8) {
+            if (attempt > 0) {
+                kotlinx.coroutines.delay(
+                    when (attempt) {
+                        1 -> 2_000L
+                        2 -> 5_000L
+                        else -> 12_000L
+                    }
+                )
+            }
+            bitmap = CoverImageLoader.loadCover(coverUri, size)
+            attempt++
+        }
     }
     return bitmap
 }

@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import io.github.audiz.player.audioLabel
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -167,10 +168,9 @@ fun DesktopPlayerBar(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        state.bitrate?.takeIf { it > 0 }?.let { bitrate ->
-                            val bitrateText = if (bitrate >= 1000) "${bitrate / 1000}M" else "${bitrate}k"
+                        state.audioLabel()?.let { bitrateText ->
                             Text(
-                                text = "${if (bitrate >= 256) "HQ" else "LQ"} · $bitrateText",
+                                text = bitrateText,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Normal

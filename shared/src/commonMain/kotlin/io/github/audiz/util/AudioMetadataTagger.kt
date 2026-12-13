@@ -42,8 +42,10 @@ object AudioMetadataTagger {
                     embedId3v2(audioBytes, title, artist, album, year, coverBytes)
                 }
                 else -> {
-                    // По умолчанию для неизвестных потоков пробуем ID3v2 (стандарт de facto)
-                    embedId3v2(audioBytes, title, artist, album, year, coverBytes)
+                    // Ogg/Opus, WebM и неизвестные контейнеры нельзя начинать с ID3:
+                    // сигнатура OggS/EBML должна оставаться первой. До появления
+                    // собственных записывателей тегов сохраняем аудио без изменений.
+                    audioBytes
                 }
             }
         } catch (e: Exception) {

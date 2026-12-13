@@ -18,6 +18,17 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import io.github.audiz.util.AppLogger
 
+internal data class StartupRecoveryPlan(
+    val skipPlaybackRestore: Boolean,
+    val clearTransientPlaybackState: Boolean,
+)
+
+internal fun startupRecoveryPlan(recoveryPending: Boolean, earlyCrashCount: Int): StartupRecoveryPlan =
+    StartupRecoveryPlan(
+        skipPlaybackRestore = recoveryPending,
+        clearTransientPlaybackState = recoveryPending && earlyCrashCount >= 2,
+    )
+
 class PlaybackSessionManager(
     scope: CoroutineScope? = null,
     private val readSession: () -> String? = { loadAppConfig(AppConfigKeys.LAST_PLAYBACK_SESSION) },

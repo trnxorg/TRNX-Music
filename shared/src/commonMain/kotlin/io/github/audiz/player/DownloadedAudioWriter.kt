@@ -3,7 +3,7 @@ package io.github.audiz.player
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.models.DownloadedTrackAudio
 import io.github.audiz.models.FullTrackInfo
-import io.github.audiz.saveTrackFile
+import io.github.audiz.saveVerifiedTrackFile
 import io.github.audiz.ui.CoverImageLoader
 import io.github.audiz.util.AudioMetadataTagger
 
@@ -22,7 +22,7 @@ internal class DownloadedAudioWriter(
         "${localTrackResolver.getMusicStoragePath()}/${qualityFolder(quality)}"
 
     /**
-     * Сохраняет аудио на диск и возвращает ожидаемый путь к файлу.
+     * Возвращает проверенный путь, включая резервную папку Android.
      * [coverUri] имеет приоритет над обложкой из метаданных трека.
      */
     suspend fun save(
@@ -34,11 +34,23 @@ internal class DownloadedAudioWriter(
         coverUri: String?,
     ): String {
         val extension = fileExtension(audio)
-        val fileName = fileName(artist, title, extension)
-        val basePath = qualityBasePath(quality)
-        val taggedBytes = tagAudio(trackId, title, artist, extension, audio.result, coverUri)
-        saveTrackFile(basePath, artist, fileName, taggedBytes)
-        return "$basePath/${LocalTrackResolver.sanitizeKeepSpaces(artist.ifBlank { "Unknown Artist" })}/$fileName"
+        val displayTitle = LocalTrackResolver.formatTrackTitle(title, findTrackInfo(trackId)?.version)
+        val taggedBytes = tagAudio(trackId, displayTitle, artist, extension, audio.result, coverUri)
+        return savePrepared(quality, artist, displayTitle, extension, taggedBytes, downloadKey(trackId))
+    }
+
+    fun savePrepared(
+        quality: String, artist: String, title: String, extension: String, bytes: ByteArray,
+        key: String?, expectedDurationMs: Long = 0L,
+    ): String {
+        val label = if (key == null) title else "$title [$key]"
+        val beforeWrite = LocalTrackResolver.globalCacheVersion
+        val info = saveVerifiedTrackFile(
+            qualityBasePath(quality), artist, fileName(artist, label, extension), bytes, expectedDurationMs,
+        )
+        check(info.isValid) { info.error ?: "Файл не прошёл проверку" }
+        localTrackResolver.rememberSaved(info.path, beforeWrite)
+        return info.path
     }
 
     private suspend fun tagAudio(
@@ -69,7 +81,6 @@ internal class DownloadedAudioWriter(
     companion object {
         fun qualityFolder(quality: String): String = if (quality == "2") "HQ" else "LQ"
 
-        fun defaultBitrate(quality: String): Int = if (quality == "2") 320 else 192
 
         fun fileExtension(audio: DownloadedTrackAudio): String {
             val raw = audio.type.substringBefore("-")
@@ -84,7 +95,7 @@ internal class DownloadedAudioWriter(
         /** Битрейт из ответа сервера, из строки кодека либо по размеру и длительности. */
         fun resolveBitrate(audio: DownloadedTrackAudio, durationMs: Long): Int? {
             val fromType = audio.type.substringAfter("-").substringBefore("-").toIntOrNull()
-            return audio.bitrate
+            return audio.bitrate?.takeIf { it > 0 }
                 ?: fromType?.takeIf { it in 32..1000 }
                 ?: bitrateFromSize(audio.result.size.toLong(), durationMs)
         }

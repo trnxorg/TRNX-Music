@@ -29,8 +29,192 @@ object AudioHeaderParser {
                     durationMs = if (id3.durationMs > 0L) id3.durationMs else duration
                 )
             }
+            ext == "flac" || isFlacFile(file) -> {
+                readFlacMetadata(file).copy(durationMs = duration)
+            }
+            ext in setOf("m4a", "mp4", "aac") || isMp4Container(file) -> {
+                readM4aMetadata(file).copy(durationMs = duration)
+            }
             else -> AudioMetadata(durationMs = duration)
         }
+    }
+
+    /** Читает TITLE/ARTIST/ALBUM из Vorbis Comment без загрузки аудио в память. */
+    fun readFlacMetadata(file: File): AudioMetadata {
+        if (!file.exists() || file.length() < 8L) return AudioMetadata()
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val magic = ByteArray(4)
+                if (raf.read(magic) != 4 || String(magic, Charsets.US_ASCII) != "fLaC") {
+                    return AudioMetadata()
+                }
+                var title: String? = null
+                var artist: String? = null
+                var album: String? = null
+                var isLast = false
+                while (!isLast && raf.filePointer + 4L <= raf.length()) {
+                    val header = ByteArray(4)
+                    if (raf.read(header) != 4) break
+                    isLast = header[0].toInt() and 0x80 != 0
+                    val type = header[0].toInt() and 0x7F
+                    val length = ((header[1].toInt() and 0xFF) shl 16) or
+                        ((header[2].toInt() and 0xFF) shl 8) or
+                        (header[3].toInt() and 0xFF)
+                    if (length < 0 || raf.filePointer + length > raf.length()) break
+                    if (type != 4) {
+                        raf.seek(raf.filePointer + length)
+                        continue
+                    }
+                    // Комментарии текстовые; не даём повреждённому блоку выделить весь файл.
+                    if (length > 1024 * 1024) break
+                    val payload = ByteArray(length)
+                    raf.readFully(payload)
+                    var pos = readInt32Le(payload, 0)
+                    if (pos < 0 || pos + 4 > payload.size) break
+                    pos += 4 // vendor string
+                    if (pos + 4 > payload.size) break
+                    val count = readInt32Le(payload, pos)
+                    pos += 4
+                    if (count < 0 || count > 4096) break
+                    repeat(count) {
+                        if (pos + 4 > payload.size) return@repeat
+                        val textLength = readInt32Le(payload, pos)
+                        pos += 4
+                        if (textLength < 0 || pos + textLength > payload.size) return@repeat
+                        val comment = String(payload, pos, textLength, Charsets.UTF_8)
+                        pos += textLength
+                        val key = comment.substringBefore('=').uppercase()
+                        val value = comment.substringAfter('=', "").trim()
+                        if (value.isNotEmpty()) when (key) {
+                            "TITLE" -> if (title == null) title = value
+                            "ARTIST" -> if (artist == null) artist = value
+                            "ALBUM" -> if (album == null) album = value
+                        }
+                    }
+                }
+                AudioMetadata(title = title, artist = artist, album = album)
+            }
+        } catch (_: Exception) {
+            AudioMetadata()
+        }
+    }
+
+    private data class Mp4Header(
+        val typeBytes: ByteArray,
+        val start: Long,
+        val size: Long,
+        val headerSize: Long,
+    ) {
+        val type: String get() = String(typeBytes, Charsets.US_ASCII)
+        val contentStart: Long get() = start + headerSize
+        val end: Long get() = start + size
+    }
+
+    private class M4aMetadataBuilder {
+        var title: String? = null
+        var artist: String? = null
+        var album: String? = null
+    }
+
+    private fun readMp4Header(raf: RandomAccessFile, start: Long, end: Long): Mp4Header? {
+        if (start < 0L || start + 8L > end || end > raf.length()) return null
+        raf.seek(start)
+        val sizeRaw = raf.readInt().toLong() and 0xFFFFFFFFL
+        val type = ByteArray(4)
+        raf.readFully(type)
+        val headerSize = if (sizeRaw == 1L) 16L else 8L
+        val size = when (sizeRaw) {
+            0L -> end - start
+            1L -> {
+                if (start + 16L > end) return null
+                raf.readLong()
+            }
+            else -> sizeRaw
+        }
+        if (size < headerSize || start + size > end) return null
+        return Mp4Header(type, start, size, headerSize)
+    }
+
+    /** Читает ©nam/©ART/©alb из moov.udta.meta.ilst. */
+    fun readM4aMetadata(file: File): AudioMetadata {
+        if (!file.exists() || file.length() < 16L) return AudioMetadata()
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val builder = M4aMetadataBuilder()
+                var pos = 0L
+                while (pos + 8L <= raf.length()) {
+                    val box = readMp4Header(raf, pos, raf.length()) ?: break
+                    if (box.type == "moov") scanM4aMetadata(raf, box.contentStart, box.end, builder)
+                    pos = box.end
+                }
+                AudioMetadata(title = builder.title, artist = builder.artist, album = builder.album)
+            }
+        } catch (_: Exception) {
+            AudioMetadata()
+        }
+    }
+
+    private fun scanM4aMetadata(
+        raf: RandomAccessFile,
+        start: Long,
+        end: Long,
+        builder: M4aMetadataBuilder,
+    ) {
+        var pos = start
+        while (pos + 8L <= end) {
+            val box = readMp4Header(raf, pos, end) ?: break
+            when {
+                box.type == "udta" -> scanM4aMetadata(raf, box.contentStart, box.end, builder)
+                box.type == "meta" && box.size >= box.headerSize + 4L ->
+                    scanM4aMetadata(raf, box.contentStart + 4L, box.end, builder)
+                box.type == "ilst" -> scanM4aMetadata(raf, box.contentStart, box.end, builder)
+                m4aTextKind(box.typeBytes) != null -> {
+                    val value = readM4aTextValue(raf, box)
+                    if (!value.isNullOrBlank()) when (m4aTextKind(box.typeBytes)) {
+                        "title" -> if (builder.title == null) builder.title = value
+                        "artist" -> if (builder.artist == null) builder.artist = value
+                        "album" -> if (builder.album == null) builder.album = value
+                    }
+                }
+            }
+            pos = box.end
+        }
+    }
+
+    private fun m4aTextKind(type: ByteArray): String? {
+        if (type.size != 4 || type[0] != 0xA9.toByte()) return null
+        return when {
+            type[1] == 'n'.code.toByte() && type[2] == 'a'.code.toByte() && type[3] == 'm'.code.toByte() -> "title"
+            type[1] == 'A'.code.toByte() && type[2] == 'R'.code.toByte() && type[3] == 'T'.code.toByte() -> "artist"
+            type[1] == 'a'.code.toByte() && type[2] == 'l'.code.toByte() && type[3] == 'b'.code.toByte() -> "album"
+            else -> null
+        }
+    }
+
+    private fun readM4aTextValue(raf: RandomAccessFile, item: Mp4Header): String? {
+        var pos = item.contentStart
+        while (pos + 8L <= item.end) {
+            val box = readMp4Header(raf, pos, item.end) ?: break
+            if (box.type == "data" && box.size >= box.headerSize + 8L) {
+                val length = box.size - box.headerSize - 8L
+                if (length in 1L..65536L) {
+                    raf.seek(box.contentStart + 8L)
+                    val bytes = ByteArray(length.toInt())
+                    raf.readFully(bytes)
+                    return String(bytes, Charsets.UTF_8).trim { it <= ' ' || it == '\u0000' }
+                }
+            }
+            pos = box.end
+        }
+        return null
+    }
+
+    private fun readInt32Le(bytes: ByteArray, offset: Int): Int {
+        if (offset < 0 || offset + 4 > bytes.size) return -1
+        return (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
     }
 
     fun extractAudioDuration(file: File): Long {
@@ -43,6 +227,7 @@ object AudioHeaderParser {
             "m4a", "aac", "mp4" -> getExactM4aDurationMs(file)
             "wav" -> getExactWavDurationMs(file)
             "ogg", "opus" -> getExactOggDurationMs(file)
+            "webm" -> getExactWebMDurationMs(file)
             else -> 0L
         }
         if (dur > 0L) return dur
@@ -53,6 +238,7 @@ object AudioHeaderParser {
             isMp4Container(file) -> getExactM4aDurationMs(file)
             isWavFile(file) -> getExactWavDurationMs(file)
             isOggFile(file) -> getExactOggDurationMs(file)
+            isWebMFile(file) -> getExactWebMDurationMs(file)
             else -> 0L
         }
     }
@@ -122,6 +308,20 @@ object AudioHeaderParser {
                 val buf = ByteArray(4)
                 val r = input.read(buf)
                 r >= 4 && buf[0] == 'O'.code.toByte() && buf[1] == 'g'.code.toByte() && buf[2] == 'g'.code.toByte() && buf[3] == 'S'.code.toByte()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isWebMFile(file: File): Boolean {
+        if (!file.exists() || file.length() < 4L) return false
+        return try {
+            FileInputStream(file).use { input ->
+                val magic = ByteArray(4)
+                input.read(magic) == 4 &&
+                    magic[0] == 0x1A.toByte() && magic[1] == 0x45.toByte() &&
+                    magic[2] == 0xDF.toByte() && magic[3] == 0xA3.toByte()
             }
         } catch (_: Exception) {
             false
@@ -458,17 +658,188 @@ object AudioHeaderParser {
         }
     }
 
+    private data class EbmlElement(
+        val id: Long,
+        val dataStart: Long,
+        val dataSize: Long,
+        val unknownSize: Boolean,
+    ) {
+        fun end(parentEnd: Long): Long = if (unknownSize) parentEnd else dataStart + dataSize
+    }
+
+    /** EBML variable-length integer; у ID сохраняется маркер длины, у размера — нет. */
+    private fun readEbmlVint(
+        raf: RandomAccessFile,
+        offset: Long,
+        limit: Long,
+        keepMarker: Boolean,
+    ): Pair<Long, Int>? {
+        if (offset < 0L || offset >= limit || limit > raf.length()) return null
+        raf.seek(offset)
+        val first = raf.readUnsignedByte()
+        val length = when {
+            first and 0x80 != 0 -> 1
+            first and 0x40 != 0 -> 2
+            first and 0x20 != 0 -> 3
+            first and 0x10 != 0 -> 4
+            first and 0x08 != 0 -> 5
+            first and 0x04 != 0 -> 6
+            first and 0x02 != 0 -> 7
+            first and 0x01 != 0 -> 8
+            else -> return null
+        }
+        if (length.toLong() > limit - offset) return null
+        var value = if (keepMarker) first.toLong() else (first and (0xFF ushr length)).toLong()
+        repeat(length - 1) {
+            value = (value shl 8) or raf.readUnsignedByte().toLong()
+        }
+        return value to length
+    }
+
+    private fun readEbmlElement(raf: RandomAccessFile, offset: Long, parentEnd: Long): EbmlElement? {
+        val (id, idLength) = readEbmlVint(raf, offset, parentEnd, keepMarker = true) ?: return null
+        val sizeOffset = offset + idLength
+        val (size, sizeLength) = readEbmlVint(raf, sizeOffset, parentEnd, keepMarker = false) ?: return null
+        val dataStart = sizeOffset + sizeLength
+        if (dataStart > parentEnd) return null
+        val unknownMask = (1L shl (sizeLength * 7)) - 1L
+        val unknownSize = size == unknownMask
+        if (!unknownSize && size > parentEnd - dataStart) return null
+        return EbmlElement(id, dataStart, size, unknownSize)
+    }
+
+    private fun readEbmlUnsigned(raf: RandomAccessFile, element: EbmlElement): Long? {
+        if (element.unknownSize || element.dataSize !in 1L..8L) return null
+        raf.seek(element.dataStart)
+        var value = 0L
+        repeat(element.dataSize.toInt()) {
+            value = (value shl 8) or raf.readUnsignedByte().toLong()
+        }
+        return value.takeIf { it >= 0L }
+    }
+
+    private fun readEbmlFloat(raf: RandomAccessFile, element: EbmlElement): Double? {
+        if (element.unknownSize) return null
+        raf.seek(element.dataStart)
+        return when (element.dataSize) {
+            4L -> java.lang.Float.intBitsToFloat(raf.readInt()).toDouble()
+            8L -> java.lang.Double.longBitsToDouble(raf.readLong())
+            else -> null
+        }
+    }
+
+    /** Читает Segment/Info/Duration через seek, не загружая аудиоданные WebM в память. */
+    fun getExactWebMDurationMs(file: File): Long {
+        if (!file.exists() || file.length() < 16L) return 0L
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val fileEnd = raf.length()
+                val ebml = readEbmlElement(raf, 0L, fileEnd) ?: return 0L
+                if (ebml.id != 0x1A45DFA3L) return 0L
+
+                var segment: EbmlElement? = null
+                var pos = ebml.end(fileEnd)
+                var scanned = 0
+                while (pos < fileEnd && scanned++ < 128) {
+                    val element = readEbmlElement(raf, pos, fileEnd) ?: break
+                    if (element.id == 0x18538067L) {
+                        segment = element
+                        break
+                    }
+                    val next = element.end(fileEnd)
+                    if (next <= pos) break
+                    pos = next
+                }
+                val actualSegment = segment ?: return 0L
+                val segmentEnd = actualSegment.end(fileEnd)
+
+                var info: EbmlElement? = null
+                pos = actualSegment.dataStart
+                scanned = 0
+                while (pos < segmentEnd && scanned++ < 4096) {
+                    val element = readEbmlElement(raf, pos, segmentEnd) ?: break
+                    if (element.id == 0x1549A966L) {
+                        info = element
+                        break
+                    }
+                    val next = element.end(segmentEnd)
+                    if (next <= pos) break
+                    pos = next
+                }
+                val actualInfo = info ?: return 0L
+                val infoEnd = actualInfo.end(segmentEnd)
+                var timecodeScale = 1_000_000L // Значение по умолчанию из спецификации Matroska.
+                var duration: Double? = null
+                pos = actualInfo.dataStart
+                scanned = 0
+                while (pos < infoEnd && scanned++ < 256) {
+                    val element = readEbmlElement(raf, pos, infoEnd) ?: break
+                    when (element.id) {
+                        0x2AD7B1L -> readEbmlUnsigned(raf, element)?.takeIf { it > 0L }?.let {
+                            timecodeScale = it
+                        }
+                        0x4489L -> duration = readEbmlFloat(raf, element)
+                    }
+                    val next = element.end(infoEnd)
+                    if (next <= pos) break
+                    pos = next
+                }
+
+                val value = duration ?: return 0L
+                if (!value.isFinite() || value <= 0.0) return 0L
+                val milliseconds = value * timecodeScale.toDouble() / 1_000_000.0
+                if (!milliseconds.isFinite() || milliseconds <= 0.0 || milliseconds >= Long.MAX_VALUE.toDouble()) {
+                    0L
+                } else {
+                    milliseconds.toLong()
+                }
+            }
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    /** Opus всегда использует granule 48 кГц; у Vorbis частота находится в identification header. */
+    private fun readOggSampleRate(raf: RandomAccessFile): Long {
+        if (raf.length() < 28L) return 0L
+        raf.seek(0L)
+        val pageHeader = ByteArray(27)
+        raf.readFully(pageHeader)
+        if (String(pageHeader, 0, 4, Charsets.US_ASCII) != "OggS") return 0L
+        val segmentCount = pageHeader[26].toInt() and 0xFF
+        if (segmentCount == 0) return 0L
+        val lacing = ByteArray(segmentCount)
+        raf.readFully(lacing)
+        val payloadSize = lacing.sumOf { it.toInt() and 0xFF }
+        if (payloadSize < 16 || payloadSize > 65_025) return 0L
+        val payload = ByteArray(payloadSize)
+        raf.readFully(payload)
+
+        val opusMagic = "OpusHead".toByteArray(Charsets.US_ASCII)
+        val vorbisMagic = byteArrayOf(1) + "vorbis".toByteArray(Charsets.US_ASCII)
+        fun startsWith(prefix: ByteArray): Boolean =
+            payload.size >= prefix.size && prefix.indices.all { payload[it] == prefix[it] }
+
+        return when {
+            startsWith(opusMagic) -> 48_000L
+            startsWith(vorbisMagic) -> readInt32Le(payload, 12).toLong() and 0xFFFFFFFFL
+            else -> 0L
+        }
+    }
+
     fun getExactOggDurationMs(file: File): Long {
         if (!file.exists() || file.length() < 128) return 0L
         return try {
             RandomAccessFile(file, "r").use { raf ->
+                val sampleRate = readOggSampleRate(raf)
+                if (sampleRate <= 0L) return 0L
                 val fileLen = raf.length()
                 val seekStart = maxOf(0L, fileLen - 65536)
                 raf.seek(seekStart)
                 val buf = ByteArray((fileLen - seekStart).toInt())
                 raf.readFully(buf)
 
-                // Ищем последний 'OggS' заголовок страницы
+                // Ищем последний 'OggS' заголовок страницы.
                 var lastOggs = -1
                 for (i in (buf.size - 14) downTo 0) {
                     if (buf[i] == 'O'.code.toByte() && buf[i + 1] == 'g'.code.toByte() &&
@@ -484,9 +855,7 @@ object AudioHeaderParser {
                     for (b in 0 until 8) {
                         granulePos = granulePos or ((buf[lastOggs + 6 + b].toLong() and 0xFF) shl (b * 8))
                     }
-                    if (granulePos > 0L) {
-                        val isOpus = file.name.endsWith(".opus", ignoreCase = true)
-                        val sampleRate = if (isOpus) 48000L else 44100L
+                    if (granulePos > 0L && granulePos <= Long.MAX_VALUE / 1000L) {
                         return (granulePos * 1000L) / sampleRate
                     }
                 }

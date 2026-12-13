@@ -11,9 +11,22 @@ object DeepLinkHandler {
     private val _pendingYamSyncUri = MutableStateFlow<String?>(null)
     val pendingYamSyncUri: StateFlow<String?> = _pendingYamSyncUri.asStateFlow()
 
+    /** Magnet-ссылка извне (из браузера/файлового менеджера) — App() откроет экран выбора. */
+    private val _pendingMagnet = MutableStateFlow<String?>(null)
+    val pendingMagnet: StateFlow<String?> = _pendingMagnet.asStateFlow()
+
+    fun consumeMagnet() {
+        _pendingMagnet.value = null
+    }
+
     fun handleUrl(url: String?) {
         if (url.isNullOrBlank()) return
         val clean = url.trim()
+        // FckCensor: magnet-ссылка открыта извне — передаём в поиск раздач
+        if (clean.startsWith("magnet:", ignoreCase = true)) {
+            _pendingMagnet.value = clean
+            return
+        }
         if (clean.startsWith("yamsync://pair", ignoreCase = true) ||
             (clean.contains("/pair") && (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)))) {
             _pendingYamSyncUri.value = clean

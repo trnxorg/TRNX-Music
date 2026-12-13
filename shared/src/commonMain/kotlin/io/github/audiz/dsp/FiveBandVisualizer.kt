@@ -31,10 +31,10 @@ class FiveBandVisualizer(
         const val RESTING_LEVEL = VisualizerConstants.RESTING_LEVEL
     }
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var latencyCompensationMs: Long = 0L
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var trackPeakEma: Float = 0.5f
 
     var onAudibleEnergyDetected: (() -> Unit)? = null
@@ -50,7 +50,7 @@ class FiveBandVisualizer(
 
     private val delayQueue5 = ArrayDeque<Bands5Snapshot>()
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var lastUpdateTimeMs: Long = 0L
         private set
 

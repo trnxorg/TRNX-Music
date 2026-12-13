@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -287,6 +288,16 @@ internal fun FullPlayerAuxiliaryControls(
             contentAlignment = Alignment.Center
         ) {
             PlayerSaveButton(state, actions.onSaveOrManageTrack, actionButtonSize, actionIconSize, controlModifier)
+        }
+
+        actions.onChooseVersion?.let { choose ->
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                GhostIconButton(
+                    icon = Icons.Filled.ManageSearch, contentDescription = "Другие версии",
+                    size = actionButtonSize, iconSize = actionIconSize, modifier = controlModifier,
+                    contentColor = defaultActionTint, onClick = choose,
+                )
+            }
         }
 
         Box(

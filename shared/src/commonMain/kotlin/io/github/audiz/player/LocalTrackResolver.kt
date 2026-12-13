@@ -1,45 +1,79 @@
 package io.github.audiz.player
 
+import io.github.audiz.sanitizeKeepSpaces
 import io.github.audiz.localFileExists
 import io.github.audiz.models.isLocalTrackId
 import io.github.audiz.resolveLocalPath
 import io.github.audiz.scanDownloadedTrackPaths
 import io.github.audiz.synchronized
+import io.github.audiz.fckcensor.YtmFallback
 
-/**
- * 🔍 Резолвер локальных аудиотреков на диске с мгновенным O(1) in-memory кэшированием.
- * Отвечает за:
- * - Разрешение прямых путей локальных файлов ("local:/path/to/audio").
- * - Мгновенную проверку наличия скачанных треков без обращения к файловой системе во время скролла.
- */
-class LocalTrackResolver(
-    val getMusicStoragePath: () -> String
-) {
+/** TRNX keeps the upstream [numericId] suffix and distinguishes other catalogs and manual choices. */
+internal fun downloadKey(trackId: String, override: String? = YtmFallback.getOverride(trackId)): String? {
+    val clean = trackId.trim()
+    val key = when {
+        clean.startsWith("ytm:") || clean.startsWith("dz:") ->
+            clean.replaceFirst(':', '_').takeIf { it.matches(catalogId) }
+        else -> clean.substringBefore(':').takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+    } ?: return null
+    if (override.isNullOrBlank()) return key
+    // Keep case-sensitive video IDs distinct even on case-insensitive cards.
+    val source = override.encodeToByteArray().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    return "$key@$source"
+}
+
+private val catalogId = Regex("""(?:ytm|dz)_[A-Za-z0-9_-]+""")
+private val savedSuffix = Regex("""\s+\[((?:\d+|(?:ytm|dz)_[A-Za-z0-9_-]+)(?:@[0-9a-f]+)?)]\s*$""")
+private val delimiters = listOf(" — ", " – ", " - ", "_—_", "_-_")
+private val ignoredFolders = setOf("hq", "lq", "yamsync", "trnx music", "music", "yandexdownloader", "download", "downloads")
+
+internal fun titleWithoutDownloadId(name: String) = name.replace(savedSuffix, "")
+
+private fun nameKey(artist: String, title: String): String =
+    sanitizeKeepSpaces(artist.trim().ifBlank { "Unknown Artist" } + " — " + title.trim()).lowercase()
+
+/** Tagged files are never indexed by name. An ambiguous legacy name is not a match. */
+internal class DownloadedIndex {
+    private val byKey = mutableMapOf<String, MutableList<String>>()
+
+    fun add(path: String) {
+        val raw = path.substringAfterLast('/').substringBeforeLast('.')
+        val id = if ("/Torrent/" in path) null else LocalTrackResolver.extractTrackIdSuffix(raw)
+        val key = if (id != null) "id:$id" else {
+            val delimiter = delimiters.firstOrNull { it in raw }
+            val parent = path.substringBeforeLast('/').substringAfterLast('/')
+            val artist = if (delimiter != null) raw.substringBefore(delimiter)
+                else parent.takeUnless { it.lowercase() in ignoredFolders }.orEmpty()
+            val title = if (delimiter == null) raw else raw.substringAfter(delimiter)
+            nameKey(artist, title)
+        }
+        val paths = byKey.getOrPut(key) { mutableListOf() }
+        if (path !in paths) paths.add(path)
+    }
+
+    fun lookup(id: String?, artist: String, title: String, quality: String): String? {
+        val exact = id?.let { byKey["id:$it"] }
+        if (exact == null && (id?.contains('@') == true || title.isBlank())) return null
+        val paths = exact ?: byKey[nameKey(artist, title)] ?: return null
+        if (paths.size == 1) return paths.first()
+        val folder = "/" + DownloadedAudioWriter.qualityFolder(quality) + "/"
+        return paths.singleOrNull { folder in it }
+    }
+}
+
+class LocalTrackResolver(val getMusicStoragePath: () -> String) {
     companion object {
-        private val TRACK_ID_SUFFIX_REGEX = Regex("""\[(\d+)]\s*$""")
-
         fun sanitizeKeepSpaces(input: String): String = io.github.audiz.sanitizeKeepSpaces(input)
 
-        /**
-         * Формирует полное отображаемое/файловое название трека с учётом версии (например, "Just Be (Radio Edit)").
-         * Если [version] пустой или уже присутствует в [title], возвращает [title] без изменений.
-         */
-        fun formatTrackTitle(title: String, version: String? = null): String {
-            val cleanTitle = title.trim()
-            val cleanVersion = version?.trim()?.takeIf { it.isNotBlank() } ?: return cleanTitle
-            if (cleanTitle.contains("($cleanVersion)", ignoreCase = true) ||
-                cleanTitle.endsWith(cleanVersion, ignoreCase = true)
-            ) {
-                return cleanTitle
-            }
-            return "$cleanTitle ($cleanVersion)"
-        }
+        fun extractTrackIdSuffix(title: String): String? =
+            savedSuffix.find(title)?.groupValues?.get(1)
 
-        /**
-         * Извлекает цифровой идентификатор трека из суффикса вида `... [123456]` в конце имени файла (без расширения).
-         */
-        fun extractTrackIdSuffix(rawName: String): String? {
-            return TRACK_ID_SUFFIX_REGEX.find(rawName.trim())?.groupValues?.getOrNull(1)
+        // File tags and library queries use the same title.
+        fun formatTrackTitle(title: String, version: String? = null): String {
+            val name = title.trim()
+            val suffix = version?.trim()?.takeIf(String::isNotBlank) ?: return name
+            if (name.contains("($suffix)", ignoreCase = true) || name.endsWith(" $suffix", ignoreCase = true)) return name
+            return "$name ($suffix)"
         }
 
         private val versionLock = Any()
@@ -55,171 +89,52 @@ class LocalTrackResolver(
         }
     }
 
-    private var localCacheVersion: Long = -1L
-    private val downloadedPathCache = mutableMapOf<String, String>()
-    private val downloadedIndex = mutableMapOf<String, String>()
-    private val downloadedByTrackId = mutableMapOf<String, String>()
     private val cacheLock = Any()
+    private var generation = -1L
+    private var indexedRoot = ""
+    private var index = DownloadedIndex()
 
-    fun invalidateCache() {
-        synchronized(cacheLock) {
-            downloadedPathCache.clear()
-            downloadedIndex.clear()
-            downloadedByTrackId.clear()
-            localCacheVersion = -1L
+    fun invalidateCache() = synchronized(cacheLock) { generation = -1L }
+
+    // Only the writer that observed exactly its own invalidation can update the index incrementally.
+    internal fun rememberSaved(path: String, beforeWrite: Long) = synchronized(cacheLock) {
+        if (generation == beforeWrite && globalCacheVersion == beforeWrite + 1) {
+            index.add(path.replace('\\', '/'))
+            generation = beforeWrite + 1
         }
     }
 
-    /**
-     * Быстрая загрузка карты всех локальных аудиофайлов в память (занимает ~1мс для сотен треков).
-     * Предотвращает системные вызовы stat/access во время анимации скролла списка.
-     */
-    private fun ensureIndexLoaded() {
+    private fun lookup(id: String?, artist: String, title: String, quality: String): String? =
         synchronized(cacheLock) {
-            if (localCacheVersion == globalCacheVersion) return
-            downloadedPathCache.clear()
-            downloadedIndex.clear()
-            downloadedByTrackId.clear()
-            localCacheVersion = globalCacheVersion
-
-            val storagePath = getMusicStoragePath().trim()
-            if (storagePath.isBlank()) return
-
-            try {
-                val paths = scanDownloadedTrackPaths(storagePath)
-                val delimiters = listOf(" — ", " – ", " - ", "_—_", "_-_")
-                for (p in paths) {
-                    val fileName = p.substringAfterLast('/')
-                    val rawName = fileName.substringBeforeLast('.')
-
-                    extractTrackIdSuffix(rawName)?.let { suffixTrackId ->
-                        downloadedByTrackId[suffixTrackId] = p
-                    }
-
-                    var artist = ""
-                    var title = rawName
-                    for (delim in delimiters) {
-                        if (rawName.contains(delim)) {
-                            val parts = rawName.split(delim, limit = 2)
-                            artist = parts[0].trim()
-                            title = parts[1].trim()
-                            break
-                        }
-                    }
-
-                    if (artist.isBlank()) {
-                        val parent = p.substringBeforeLast('/').substringAfterLast('/')
-                        val ignoreParents = setOf("hq", "lq", "yamsync", "music", "yandexdownloader", "download", "downloads")
-                        if (parent.lowercase() !in ignoreParents) {
-                            artist = parent
-                        }
-                    }
-
-                    val cleanTitle = title.trim().lowercase()
-                    val cleanArtist = artist.trim().lowercase()
-                    val cleanRaw = rawName.trim().lowercase()
-
-                    if (cleanTitle.isNotBlank()) {
-                        downloadedIndex["$cleanArtist::$cleanTitle"] = p
-                        downloadedIndex["file:$cleanRaw"] = p
-                    }
-                }
-            } catch (_: Throwable) {}
-        }
-    }
-
-    /**
-     * Быстрый O(1) поиск скачанного файла по суффиксу `[trackId]` в имени файла.
-     */
-    fun getDownloadedTrackPathById(trackId: String): String? {
-        val cleanId = trackId.trim().removePrefix("local:").substringBefore(":")
-        if (cleanId.isBlank() || !cleanId.all(Char::isDigit)) return null
-        synchronized(cacheLock) {
-            if (localCacheVersion != globalCacheVersion) {
-                ensureIndexLoaded()
+            val root = getMusicStoragePath().trim()
+            val current = globalCacheVersion
+            if (root != indexedRoot || generation != current) {
+                val fresh = DownloadedIndex()
+                if (root.isNotBlank()) scanDownloadedTrackPaths(root).forEach(fresh::add)
+                index = fresh
+                indexedRoot = root
+                generation = current
             }
-            val found = downloadedByTrackId[cleanId] ?: return null
-            return if (localFileExists(found)) found else null
+            index.lookup(id, artist, title, quality)
         }
-    }
 
-    /**
-     * Поиск существующего пути файла трека на диске.
-     * Проверяет явный путь `local:/...`, затем точное совпадение по `[trackId]`, затем по `(artist, title)`.
-     */
     fun findLocalTrackFile(
-        trackId: String,
-        artist: String,
-        title: String,
-        selectedQuality: String = "1",
-        version: String? = null
+        trackId: String, artist: String, title: String, selectedQuality: String = "1", version: String? = null,
     ): String? {
-        if (isLocalTrackId(trackId) || trackId.contains('/') || trackId.contains('\\')) {
-            val candidate = trackId.removePrefix("local:")
-            val resolved = resolveLocalPath(candidate)
-            if (localFileExists(resolved)) {
-                return resolved
-            }
+        if (isLocalTrackId(trackId) || '/' in trackId || '\\' in trackId) {
+            return resolveLocalPath(trackId.removePrefix("local:")).takeIf(::localFileExists)
         }
-
-        getDownloadedTrackPathById(trackId)?.let { return it }
-
-        val effectiveTitle = formatTrackTitle(title, version)
-        return getDownloadedTrackPath(artist, effectiveTitle)
+        return getDownloadedTrackPath(artist, title, version, trackId, selectedQuality)
     }
 
-    fun isTrackDownloaded(artist: String, title: String): Boolean {
-        return getDownloadedTrackPath(artist, title) != null
-    }
+    fun getDownloadedTrackPathById(trackId: String): String? =
+        lookup(downloadKey(trackId), "", "", "1")?.takeIf(::localFileExists)?.let(::resolveLocalPath)
+
+    fun isTrackDownloaded(artist: String, title: String, trackId: String? = null, version: String? = null): Boolean =
+        lookup(trackId?.let { downloadKey(it) }, artist, formatTrackTitle(title, version), "1") != null
 
     fun getDownloadedTrackPath(
-        artist: String,
-        title: String,
-        version: String?,
-        trackId: String? = null
-    ): String? {
-        if (!trackId.isNullOrBlank()) {
-            getDownloadedTrackPathById(trackId)?.let { return it }
-        }
-        return getDownloadedTrackPath(artist, formatTrackTitle(title, version))
-    }
-
-    fun getDownloadedTrackPath(artist: String, title: String): String? {
-        val cleanArtist = artist.trim()
-        val cleanTitle = title.trim()
-        if (cleanTitle.isBlank()) return null
-        val cacheKey = "$cleanArtist::$cleanTitle"
-
-        synchronized(cacheLock) {
-            if (localCacheVersion != globalCacheVersion) {
-                ensureIndexLoaded()
-            }
-            downloadedPathCache[cacheKey]?.let { cached ->
-                return if (cached.isEmpty()) null else cached
-            }
-
-            val lowerArtist = cleanArtist.lowercase()
-            val lowerTitle = cleanTitle.lowercase()
-
-            val fileArtist = sanitizeKeepSpaces(lowerArtist)
-            val fileTitle = sanitizeKeepSpaces(lowerTitle)
-            val found = downloadedIndex["$lowerArtist::$lowerTitle"]
-                ?: downloadedIndex["$fileArtist::$fileTitle"]
-                ?: if (lowerArtist.isBlank()) {
-                    downloadedIndex["unknown artist::$fileTitle"]
-                } else {
-                    downloadedIndex["file:$fileArtist — $fileTitle"]
-                        ?: downloadedIndex["file:$fileArtist - $fileTitle"]
-                }
-
-            val result = if (found != null && localFileExists(found)) {
-                found
-            } else {
-                null
-            }
-
-            downloadedPathCache[cacheKey] = result ?: ""
-            return result
-        }
-    }
+        artist: String, title: String, version: String? = null, trackId: String? = null, quality: String = "1",
+    ): String? = lookup(trackId?.let { downloadKey(it) }, artist, formatTrackTitle(title, version), quality)
+        ?.takeIf(::localFileExists)?.let(::resolveLocalPath)
 }

@@ -15,7 +15,10 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,6 +42,10 @@ import androidx.compose.ui.unit.dp
 import io.github.audiz.models.ChartPositionInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.isLocalTrackId
+import io.github.audiz.LocalAudioFileInfo
+import io.github.audiz.DispatcherIO
+import io.github.audiz.inspectLocalAudioFile
+import kotlinx.coroutines.withContext
 
 internal val LocalLikedTrackIds = compositionLocalOf<Set<String>> { emptySet() }
 internal val LocalPlaylistTrackKeys = compositionLocalOf<Set<String>> { emptySet() }
@@ -93,6 +100,8 @@ internal fun PlaylistTrackRow(
     isInPlaylist: Boolean = isTrackInPlaylistKeys(track, LocalPlaylistTrackKeys.current),
     onToggleLike: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onAlbumClick: ((albumId: Long, albumTitle: String) -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
 ) {
     val toggleLikeFromLocal = LocalToggleTrackLike.current
     val canLikeTrack = !isLocalTrackId(track.id) || (track.realId != null && !isLocalTrackId(track.realId))
@@ -111,6 +120,10 @@ internal fun PlaylistTrackRow(
     )
     val title = track.title.ifBlank { "Без названия" }
     val album = track.albums.firstOrNull()?.title.orEmpty()
+    val showVersions = LocalShowVersions.current
+    var showFileProperties by remember(track.id) { mutableStateOf(false) }
+    val localFilePath = track.realId?.takeIf(::isLocalTrackId) ?: track.id.takeIf(::isLocalTrackId)
+    val albumId = track.albums.firstOrNull()?.id?.takeIf { it > 0L }
 
     val playbackModifier = if (onActivate == null) Modifier else Modifier
         .clickable(
@@ -178,6 +191,11 @@ internal fun PlaylistTrackRow(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = if (albumId != null && onAlbumClick != null) {
+                            Modifier.clickable(role = Role.Button, onClickLabel = "Открыть альбом $album") {
+                                onAlbumClick.invoke(albumId, album)
+                            }
+                        } else Modifier,
                     ) {
                         if (narrow) {
                             Icon(
@@ -191,7 +209,7 @@ internal fun PlaylistTrackRow(
                         Text(
                             text = if (narrow) albumName else "Альбом: $albumName",
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
+                            color = if (albumId != null && onAlbumClick != null) colors.primary else colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -214,6 +232,11 @@ internal fun PlaylistTrackRow(
                             isLiked = isLiked,
                             onToggleLike = resolvedToggleLike,
                             extraMenuItems = extraMenuItems,
+                            onChooseSource = if (isLocalTrackId(track.id)) null else {
+                                { showVersions(track) }
+                            },
+                            onDownload = if (isLocalTrackId(track.id)) null else onDownload,
+                            onShowProperties = localFilePath?.let { { showFileProperties = true } },
                         )
                     }
                 },
@@ -251,6 +274,62 @@ internal fun PlaylistTrackRow(
             )
         }
     }
+
+    if (showFileProperties && localFilePath != null) {
+        LocalAudioPropertiesDialog(localFilePath, onDismiss = { showFileProperties = false })
+    }
+}
+
+private fun formatLocalAudioSize(bytes: Long): String = when {
+    bytes >= 1L shl 30 -> "${formatFixedDecimal(bytes / 1073741824.0, 2)} ГБ"
+    bytes >= 1L shl 20 -> "${formatFixedDecimal(bytes / 1048576.0, 2)} МБ"
+    bytes >= 1L shl 10 -> "${formatFixedDecimal(bytes / 1024.0, 1)} КБ"
+    else -> "$bytes Б"
+}
+
+private fun formatFixedDecimal(value: Double, decimals: Int): String {
+    val factor = if (decimals == 2) 100L else 10L
+    val scaled = kotlin.math.round(value * factor).toLong()
+    val whole = scaled / factor
+    val fraction = (scaled % factor).toString().padStart(decimals, '0')
+    return "$whole.$fraction"
+}
+
+@Composable
+private fun LocalAudioPropertiesDialog(path: String, onDismiss: () -> Unit) {
+    val info by produceState<LocalAudioFileInfo?>(initialValue = null, path) {
+        value = withContext(DispatcherIO) { inspectLocalAudioFile(path) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Свойства файла") },
+        text = {
+            val current = info
+            if (current == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text("Проверяю аудиофайл…")
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Формат: ${current.format.ifBlank { "не распознан" }}")
+                    Text("Размер: ${formatLocalAudioSize(current.sizeBytes)}")
+                    Text("Длительность: ${if (current.durationMs > 0L) formatTime(current.durationMs) else "не определена"}")
+                    Text("Битрейт: ${current.estimatedBitrateKbps?.let { "≈ $it кбит/с (оценка)" } ?: "не определён"}")
+                    current.error?.let { Text("Проверка: $it", color = MaterialTheme.colorScheme.error) }
+                    if (current.isValid) Text("Проверка: контейнер и длительность читаются")
+                    Text(
+                        "Оценка рассчитана по размеру всего файла и длительности, включая теги и обложку. " +
+                            "Это не гарантированный битрейт исходного аудиопотока.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+    )
 }
 
 @Composable
@@ -328,8 +407,12 @@ private fun PlaylistTrackMenu(
     isLiked: Boolean,
     onToggleLike: (() -> Unit)?,
     extraMenuItems: (@Composable (dismiss: () -> Unit) -> Unit)?,
+    onChooseSource: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    onShowProperties: (() -> Unit)? = null,
 ) {
-    if (onAddToPlaylist == null && onQueue == null && onRemove == null && onToggleLike == null && extraMenuItems == null) return
+    if (onAddToPlaylist == null && onQueue == null && onRemove == null &&
+        onToggleLike == null && extraMenuItems == null && onChooseSource == null && onDownload == null && onShowProperties == null) return
 
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -352,6 +435,30 @@ private fun PlaylistTrackMenu(
                         )
                     },
                     onClick = { expanded = false; onToggleLike() },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+            }
+            if (onDownload != null) {
+                DropdownMenuItem(
+                    text = { Text("Скачать", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                    onClick = { expanded = false; onDownload() },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+            }
+            if (onChooseSource != null) {
+                DropdownMenuItem(
+                    text = { Text("Другие версии…", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Filled.Album, contentDescription = null) },
+                    onClick = { expanded = false; onChooseSource() },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+            }
+            if (onShowProperties != null) {
+                DropdownMenuItem(
+                    text = { Text("Свойства файла", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
+                    onClick = { expanded = false; onShowProperties() },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 )
             }

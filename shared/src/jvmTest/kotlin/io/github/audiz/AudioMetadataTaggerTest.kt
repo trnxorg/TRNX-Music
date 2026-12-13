@@ -110,6 +110,43 @@ class AudioMetadataTaggerTest {
             assertNotNull(extractedCover, "Embedded cover art must be extracted from FLAC")
             assertEquals(fakeJpeg.size, extractedCover.size)
             assertTrue(fakeJpeg.contentEquals(extractedCover))
+            val metadata = AudioHeaderParser.extractAudioMetadata(tempFile)
+            assertEquals("FLAC Track", metadata.title)
+            assertEquals("FLAC Artist", metadata.artist)
+            assertEquals("FLAC Album", metadata.album)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun testM4aTextTagsAndCoverCanBeScannedBack() {
+        fun box(type: String, payload: ByteArray = byteArrayOf()): ByteArray {
+            return java.nio.ByteBuffer.allocate(8 + payload.size)
+                .putInt(8 + payload.size)
+                .put(type.toByteArray(Charsets.US_ASCII))
+                .put(payload)
+                .array()
+        }
+        val container = box("ftyp", "M4A ".toByteArray(Charsets.US_ASCII) + ByteArray(4)) +
+            box("moov") + box("mdat", byteArrayOf(1, 2, 3, 4))
+        val tagged = AudioMetadataTagger.embedMetadata(
+            audioBytes = container,
+            extension = "m4a",
+            title = "M4A Track",
+            artist = "M4A Artist",
+            album = "M4A Album",
+            year = "2025",
+            coverBytes = fakeJpeg,
+        )
+        val tempFile = File.createTempFile("tagged_m4a_", ".m4a")
+        try {
+            tempFile.writeBytes(tagged)
+            val metadata = AudioHeaderParser.extractAudioMetadata(tempFile)
+            assertEquals("M4A Track", metadata.title)
+            assertEquals("M4A Artist", metadata.artist)
+            assertEquals("M4A Album", metadata.album)
+            assertTrue(fakeJpeg.contentEquals(AudioHeaderParser.extractM4aCoverBytes(tempFile)))
         } finally {
             tempFile.delete()
         }

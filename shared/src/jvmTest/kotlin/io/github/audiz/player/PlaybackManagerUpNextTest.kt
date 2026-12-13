@@ -5,10 +5,12 @@ import io.github.audiz.loadAppConfig
 import io.github.audiz.saveAppConfig
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.models.DownloadedTrackAudio
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.*
 
@@ -23,7 +25,7 @@ class PlaybackManagerUpNextTest {
     private val c = FullTrackInfo(id = "c", title = "C")
     private val x = FullTrackInfo(id = "local:/queued.wav", title = "Queued", durationMs = 123456, coverUri = "cover")
 
-    private fun fixture(tracks: List<FullTrackInfo> = listOf(a, b, c), block: (PlaybackManager) -> Unit) {
+    private fun fixture(tracks: List<FullTrackInfo> = listOf(a, b, c), block: CoroutineScope.(PlaybackManager) -> Unit) {
         val previousShuffle = loadAppConfig(AppConfigKeys.PLAYER_SHUFFLE)
         val scope = CoroutineScope(SupervisorJob() + DeferredDispatcher())
         val manager = PlaybackManager(scope, MusicRepository(), getMusicStoragePath = { "" },
@@ -31,12 +33,24 @@ class PlaybackManagerUpNextTest {
         try {
             manager.queueManager.isShuffleEnabled = false
             manager.setInitialTrack(a)
-            block(manager)
+            scope.block(manager)
         } finally {
             manager.release()
             scope.cancel()
             saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, previousShuffle.orEmpty())
         }
+    }
+
+    @Test
+    fun slowInitialPreparationDoesNotFinishTrackOrAdvanceQueue() = fixture { manager ->
+        manager.onSlowPlaybackStartDetected()
+
+        assertEquals(a.id, manager.trackId)
+        assertEquals(b, manager.calculateNextTrackCandidate())
+        assertFalse(manager.upNextQueue.state.suspended)
+        assertFalse(manager.shouldRecoverUnconfirmedStart(48, fallbackDownloading = false))
+        assertFalse(manager.shouldRecoverUnconfirmedStart(240, fallbackDownloading = true))
+        assertTrue(manager.shouldRecoverUnconfirmedStart(240, fallbackDownloading = false))
     }
 
     @Test
@@ -97,6 +111,17 @@ class PlaybackManagerUpNextTest {
         manager.playNextTrack()
         manager.playTrack(c.id, c.title, "")
         assertEquals(UpNextState(), manager.upNextQueue.state)
+    }
+
+    @Test
+    fun downloadedRecoveryKeepsFailurePositionInsteadOfRestarting() = fixture { manager ->
+        manager.applyDownloadedAudioInfo(
+            audio = DownloadedTrackAudio(ByteArray(4096), "mp3", 128),
+            forTrackId = "dz:recovery",
+            quality = "1",
+            startPositionMs = 83_000L,
+        )
+        assertEquals(83_000L, manager.positionMs)
     }
 
     @Test
@@ -178,7 +203,12 @@ class PlaybackManagerUpNextTest {
         assertTrue(manager.isPrevLoading)
 
         manager.resetLoadingFlags()
+        // The fake dispatcher never runs the audio job. A pending play must block stale restores.
         manager.setInitialTrack(a)
+        assertEquals(b.id, manager.trackId)
+        coroutineContext.cancelChildren()
+        manager.setInitialTrack(a)
+        assertEquals(a.id, manager.trackId)
         val forward = assertNotNull(manager.planSwipe(previous = false))
         assertEquals(b, forward.track)
         assertTrue(manager.commitSwipe(forward))

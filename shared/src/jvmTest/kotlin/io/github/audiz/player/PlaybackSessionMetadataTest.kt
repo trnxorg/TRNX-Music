@@ -50,6 +50,14 @@ class PlaybackSessionMetadataTest {
     }
 
     @Test
+    fun startupRecoverySkipsRestoreOnceAndClearsOnlyAfterRepeatedEarlyCrash() {
+        assertEquals(StartupRecoveryPlan(false, false), startupRecoveryPlan(false, 0))
+        assertEquals(StartupRecoveryPlan(true, false), startupRecoveryPlan(true, 1))
+        assertEquals(StartupRecoveryPlan(true, true), startupRecoveryPlan(true, 2))
+        assertEquals(StartupRecoveryPlan(false, false), startupRecoveryPlan(false, 2))
+    }
+
+    @Test
     fun newTrackDoesNotInheritPreviousDuration() {
         val manager = PlaybackSessionManager(readSession = { null }, writeSession = {})
         manager.recordWave()

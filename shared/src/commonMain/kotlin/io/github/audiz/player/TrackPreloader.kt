@@ -4,6 +4,7 @@ import io.github.audiz.DispatcherIO
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.models.DownloadedTrackAudio
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.download.DownloadMemoryGuard
 import io.github.audiz.stream.LocalStreamProxy
 import io.github.audiz.ui.CoverImageLoader
 import kotlinx.coroutines.CancellationException
@@ -75,12 +76,17 @@ internal class TrackPreloader(
         return preloaded?.filePath != null || preloaded?.audioData != null ||
             next?.id?.startsWith("local:") == true ||
             (allowDiskLookup && next?.let {
-                localTrackResolver.findLocalTrackFile(it.id, it.artists.joinToString { artist -> artist.name }, it.title, getSelectedQuality())
+                localTrackResolver.findLocalTrackFile(it.id, it.artists.joinToString { artist -> artist.name }, it.title, getSelectedQuality(), it.version)
             } != null)
     }
 
     fun schedule(nextTrack: FullTrackInfo?) {
         preloadJob?.cancel()
+        if (DownloadMemoryGuard.isAlbumActive) {
+            // Во время альбомной загрузки не держим ещё один полный трек в ByteArray.
+            preloadedAudio = null
+            return
+        }
         nextTrack ?: return
         // Обложка следующего трека нужна сразу при переключении — загружаем её заранее
         CoverImageLoader.prefetch(nextTrack.coverUri)
@@ -103,7 +109,7 @@ internal class TrackPreloader(
 
             try {
                 val existingFilePath = withContext(DispatcherIO) {
-                    localTrackResolver.findLocalTrackFile(targetTrackId, cleanArtist, cleanTitle, selectedQuality)
+                    localTrackResolver.findLocalTrackFile(targetTrackId, cleanArtist, cleanTitle, selectedQuality, nextTrack.version)
                 }
 
                 if (existingFilePath != null) {
@@ -133,8 +139,10 @@ internal class TrackPreloader(
                 }
 
                 // 3. Скачиваем трек в фоне (fallback для сред без прокси)
+                if (DownloadMemoryGuard.isAlbumActive) return@launch
                 println("⚡ [Предзагрузка] Фоновое скачивание трека: $cleanTitle ($cleanArtist) [Качество: $selectedQuality]")
                 val audioData = repository.downloadTrackAudio(targetTrackId, quality = selectedQuality)
+                if (DownloadMemoryGuard.isAlbumActive) return@launch
 
                 if (plannedNextTrackId() != targetTrackId) {
                     return@launch
@@ -142,7 +150,6 @@ internal class TrackPreloader(
 
                 preloadedAudio = if (isRecordToDisk()) {
                     val filePath = audioWriter.save(targetTrackId, cleanTitle, cleanArtist, selectedQuality, audioData, coverUriForTags())
-                    localTrackResolver.invalidateCache()
                     onTrackSavedToDisk?.invoke()
                     println("⚡ [Предзагрузка] Трек '$cleanTitle' сохранен на диск: $filePath")
                     PreloadedAudio(targetTrackId, audioData = null, quality = selectedQuality, filePath = filePath)

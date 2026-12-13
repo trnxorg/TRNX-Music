@@ -153,11 +153,9 @@ fun loadWaveCatalogCache(basePath: String): WavePersonalCatalog? {
     return readJson(cacheFile(basePath, WAVE_CATALOG_FILE), WavePersonalCatalog.serializer(), "кеша каталога волны")
 }
 
-fun saveLocalPlaylists(basePath: String, playlists: List<LocalPlaylist>) {
-    if (basePath.isBlank()) return
-    if (writeJson(localPlaylistsFile(basePath), ListSerializer(LocalPlaylist.serializer()), playlists, "локальных плейлистов")) {
-        AppLogger.d(TAG, "Сохранено ${playlists.size} локальных плейлистов")
-    }
+fun saveLocalPlaylists(basePath: String, playlists: List<LocalPlaylist>): Boolean {
+    if (basePath.isBlank()) return false
+    return writeJson(localPlaylistsFile(basePath), ListSerializer(LocalPlaylist.serializer()), playlists, "локальных плейлистов")
 }
 
 /**

@@ -9,11 +9,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import io.github.audiz.AndroidFilePickerBridge
 import io.github.audiz.App
 import io.github.audiz.AppContextHolder
 import io.github.audiz.DeepLinkHandler
 import io.github.audiz.MediaPlaybackBridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -39,6 +42,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppContextHolder.appContext = applicationContext
+        io.github.audiz.trnx.installTrnxServices(applicationContext)
 
         MediaPlaybackBridge.closeAppHandler = {
             try {
@@ -72,14 +76,6 @@ class MainActivity : ComponentActivity() {
 
         val originalHandler = Thread.getDefaultUncaughtExceptionHandler()
         val crashFile = java.io.File(applicationContext.filesDir, "crash_log.txt")
-        if (crashFile.exists()) {
-            try {
-                val prevCrash = crashFile.readText()
-                if (prevCrash.isNotBlank()) {
-                    io.github.audiz.util.AppLogger.e("CrashHandler", "Предыдущее аварийное завершение:\n$prevCrash")
-                }
-            } catch (_: Throwable) {}
-        }
 
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
@@ -87,8 +83,27 @@ class MainActivity : ComponentActivity() {
                 System.err.println("CRITICAL UNCAUGHT EXCEPTION on thread ${thread.name}: $stackTrace")
                 io.github.audiz.util.AppLogger.e("CrashHandler", "Критическая ошибка на потоке ${thread.name}", throwable)
                 crashFile.writeText("Time: ${java.util.Date()}\nThread: ${thread.name}\n$stackTrace\n")
+                // Следующий запуск не восстановит автоматически потенциально сломанную сессию.
+                // Счётчик ранних сбоев сбрасывается только после стабильной работы приложения.
+                val crashes = (io.github.audiz.loadAppConfig(io.github.audiz.AppConfigKeys.STARTUP_RECOVERY_CRASHES)
+                    ?.toIntOrNull() ?: 0) + 1
+                io.github.audiz.saveAppConfig(io.github.audiz.AppConfigKeys.STARTUP_RECOVERY_CRASHES, crashes.toString())
+                io.github.audiz.saveAppConfig(io.github.audiz.AppConfigKeys.STARTUP_RECOVERY_PENDING, "true")
             } catch (_: Throwable) {}
             originalHandler?.uncaughtException(thread, throwable)
+        }
+
+        // Миграция и чтение старого журнала не должны задерживать первый кадр.
+        lifecycleScope.launch(Dispatchers.IO) {
+            AppContextHolder.migrateLargeConfigCaches()
+            if (crashFile.exists()) {
+                try {
+                    val prevCrash = crashFile.readText()
+                    if (prevCrash.isNotBlank()) {
+                        io.github.audiz.util.AppLogger.e("CrashHandler", "Предыдущее аварийное завершение:\n$prevCrash")
+                    }
+                } catch (_: Throwable) {}
+            }
         }
 
         // 🛡️ Безопасная обработка кнопки "Назад" на корневом экране (предотвращает падение Activity на некоторых Android)

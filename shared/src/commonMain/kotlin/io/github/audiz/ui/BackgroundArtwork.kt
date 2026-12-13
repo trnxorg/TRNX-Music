@@ -123,7 +123,9 @@ internal fun Modifier.artworkWallpaper(pattern: BackgroundPattern, preview: Bool
     }
 }
 
-internal fun Modifier.croppedWallpaper(image: ImageBitmap, opacity: Float, fadeColor: Color? = null): Modifier =
+internal fun Modifier.croppedWallpaper(
+    image: ImageBitmap, opacity: Float, fadeColor: Color? = null, dimPercent: Int = 0,
+): Modifier =
     drawWithCache {
         // Crop to the measured bounds so a wallpaper cannot resize the content it decorates.
         val painter = BitmapPainter(image)
@@ -143,6 +145,8 @@ internal fun Modifier.croppedWallpaper(image: ImageBitmap, opacity: Float, fadeC
                     with(painter) { draw(paintedSize, alpha = opacity) }
                 }
             }
+            // Dim the image itself. Reducing its opacity would let the theme tint it.
+            if (dimPercent > 0) drawRect(Color.Black, alpha = dimPercent.coerceAtMost(100) / 100f)
             if (fade != null) drawRect(fade)
         }
     }

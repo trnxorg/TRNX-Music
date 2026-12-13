@@ -67,7 +67,7 @@ object AndroidFilePickerBridge {
 }
 
 actual fun pickDirectory(): String? {
-    val musicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "YandexDownloader")
+    val musicDir = publicMusicDir()
     return if (musicDir.exists()) musicDir.absolutePath else getDefaultMusicDir()
 }
 

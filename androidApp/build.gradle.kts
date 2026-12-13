@@ -38,11 +38,14 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "io.github.audiz.yandexdownloader"
-        minSdk = 24
+        applicationId = "org.trnx.music"
+        minSdk = 26
+        if (providers.gradleProperty("hammerArm64").orNull == "true") {
+            ndk.abiFilters += "arm64-v8a"
+        }
         targetSdk = 34
         versionCode = appVersionCode
-        versionName = appVersion
+        versionName = "$appVersion-handheld"
     }
 
     signingConfigs {
@@ -79,7 +82,7 @@ android {
         val variant = this
         outputs.all {
             val output = this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            val baseName = "yamsync"
+            val baseName = "TRNX-Music"
             output?.outputFileName = if (variant.buildType.name == "release") {
                 "$baseName-$appVersion.apk"
             } else {
@@ -99,7 +102,8 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // yt-dlp launches the bundled Python executable from nativeLibraryDir.
+            useLegacyPackaging = true
         }
         resources {
             excludes += "META-INF/AL2.0"

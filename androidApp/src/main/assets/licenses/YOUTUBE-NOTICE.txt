@@ -1,0 +1,21 @@
+TRNX Music - YouTube integration adapted from Nari Poweramp (GPL-3.0-only)
+
+yt-dlp bundled release: 2026.12.06
+https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06
+Unix zipimport executable SHA-256:
+72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d
+Verified against the publisher's SHA2-256SUMS at build time.
+yt-dlp is primarily under the Unlicense and includes third-party components.
+The upstream distribution embeds its dependency license information.
+
+Android wrapper / packaged Python and QuickJS:
+io.github.junkfood02.youtubedl-android:library:0.18.1
+https://github.com/yausername/youtubedl-android
+Wrapper license: GPL-3.0; see TUNE-LICENSE.txt for the GPL v3 text.
+Python and QuickJS retain their upstream licenses and notices in the
+packaged runtime archives. Upstream build instructions and sources:
+https://github.com/yausername/youtubedl-android/blob/master/BUILD_PYTHON.md
+https://github.com/yausername/youtubedl-android/blob/master/BUILD_FFMPEG.md
+
+NewPipe and PipePipe were reviewed for UX/reference only; their player engines
+and extractor implementations are not included in this module.

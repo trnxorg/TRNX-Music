@@ -90,20 +90,20 @@ object EqualizerEngine {
 
     var onStateChanged: ((State) -> Unit)? = null
 
-    @Volatile var isEnabled: Boolean = false
+    @kotlin.concurrent.Volatile var isEnabled: Boolean = false
         private set
 
-    @Volatile var hpfHz: Float = 20f
+    @kotlin.concurrent.Volatile var hpfHz: Float = 20f
         private set
 
-    @Volatile var lpfHz: Float = 20000f
+    @kotlin.concurrent.Volatile var lpfHz: Float = 20000f
         private set
 
     private val filterLock = Any()
-    @Volatile private var sampleRate: Float = 44100f
+    @kotlin.concurrent.Volatile private var sampleRate: Float = 44100f
 
     // Общий предусилитель: опускает сигнал на запас по уровню, см. [headroomDb]
-    @Volatile private var preampLinear: Float = 1f
+    @kotlin.concurrent.Volatile private var preampLinear: Float = 1f
 
     private val hpfFilter = BiquadFilter()
     private val bandFilters = Array(10) { BiquadFilter() }

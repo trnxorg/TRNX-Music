@@ -1,5 +1,6 @@
 package io.github.audiz.player
 
+import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,8 +20,8 @@ class LocalTrackResolverTest {
             assertNull(resolver.findLocalTrackFile("52334482", "The Cranberries", "Lost"))
             assertFalse(resolver.isTrackDownloaded("The Cranberries", "Lost"))
             assertNull(resolver.getDownloadedTrackPath("", "Lost"))
-            assertEquals(file.absolutePath, resolver.getDownloadedTrackPath("Roger Sanchez", "Lost"))
-            assertEquals(file.absolutePath, resolver.findLocalTrackFile("local:${file.absolutePath}", "", ""))
+            assertEquals(file, resolver.getDownloadedTrackPath("Roger Sanchez", "Lost")?.let { File(it) })
+            assertEquals(file, resolver.findLocalTrackFile("local:${file.absolutePath}", "", "")?.let { File(it) })
         } finally {
             directory.deleteRecursively()
         }
@@ -35,7 +36,7 @@ class LocalTrackResolverTest {
             file.createNewFile()
             val resolver = LocalTrackResolver { directory.absolutePath }
 
-            assertEquals(file.absolutePath, resolver.getDownloadedTrackPath("Artist / Band, Guest", "Why?"))
+            assertEquals(file, resolver.getDownloadedTrackPath("Artist / Band, Guest", "Why?")?.let { File(it) })
         } finally {
             directory.deleteRecursively()
         }

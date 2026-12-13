@@ -1,11 +1,15 @@
 package io.github.audiz.ui
 
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -21,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,6 +36,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.audiz.models.FullTrackInfo
 
@@ -55,6 +61,39 @@ internal fun searchTypeColor(type: String): Color {
     }
 }
 
+/**
+ * Квадратная обложка компактной строки (исполнитель/альбом/плейлист/трек).
+ * Пока картинка грузится или если её нет — иконка типа на нейтральной подложке.
+ * Исполнителям — круглая рамка, остальным — скруглённый квадрат.
+ */
+@Composable
+internal fun RowCoverThumb(
+    coverUrl: String?,
+    type: ContentType,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val bitmap = rememberCoverBitmap(coverUrl, 200)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(if (type == ContentType.ARTIST) size / 2 else 8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(
+                painter = remember(bitmap) { BitmapPainter(bitmap, filterQuality = FilterQuality.Medium) },
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            ContentTypeIcon(type, modifier = Modifier.size(size / 2))
+        }
+    }
+}
+
 @Composable
 internal fun CompactEntityRow(
     title: String,
@@ -63,7 +102,10 @@ internal fun CompactEntityRow(
     meta: List<String>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    artistId: String? = null
+    artistId: String? = null,
+    coverUrl: String? = null,
+    coverType: ContentType = ContentType.ALBUM,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val shape = RoundedCornerShape(12.dp)
     Row(
@@ -77,6 +119,8 @@ internal fun CompactEntityRow(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        RowCoverThumb(coverUrl = coverUrl, type = coverType, size = 44.dp)
+        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -105,6 +149,10 @@ internal fun CompactEntityRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+        if (trailing != null) {
+            trailing()
+            Spacer(modifier = Modifier.width(4.dp))
         }
         Icon(
             imageVector = Icons.Filled.ChevronRight,

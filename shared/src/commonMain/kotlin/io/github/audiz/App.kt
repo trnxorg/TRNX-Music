@@ -1,5 +1,6 @@
 package io.github.audiz
 
+import io.github.audiz.player.audioLabel
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -67,6 +68,7 @@ import io.github.audiz.addons.AiFilterMode
 import io.github.audiz.ui.LocalAiBlacklist
 import io.github.audiz.ui.LocalBackgroundPattern
 import io.github.audiz.ui.LocalCustomWallpaper
+import io.github.audiz.ui.LocalWallpaperDim
 import io.github.audiz.ui.appWallpaper
 import androidx.compose.ui.graphics.Color
 import io.github.audiz.ui.PlayerBar
@@ -99,6 +101,8 @@ private val DEFAULT_HOME_HERO_BACKDROP_HEIGHT = 214.dp
 fun App() {
     val searchViewModel: SearchViewModel = viewModel { SearchViewModel() }
 
+    val trackers = searchViewModel.trackers
+    var versionTrack by remember { mutableStateOf<io.github.audiz.models.FullTrackInfo?>(null) }
     val messageHost = remember { SnackbarHostState() }
     LaunchedEffect(searchViewModel) {
         searchViewModel.messages.collectLatest { message ->
@@ -131,14 +135,17 @@ fun App() {
 
     // 🔄 Фоновая проверка новой версии (ошибки сети игнорируются)
     val updateManager = remember { io.github.audiz.update.UpdateManager() }
-    LaunchedEffect(updateManager.nextCheckAt) {
-        updateManager.nextCheckAt?.let { scheduledAt ->
-            delay((scheduledAt - currentTimeMillis()).coerceAtLeast(0L))
+    // Android now has a distinct package and must not offer upstream YamSync APKs as updates.
+    if (!getPlatform().name.startsWith("Android")) {
+        LaunchedEffect(updateManager.nextCheckAt) {
+            updateManager.nextCheckAt?.let { scheduledAt ->
+                delay((scheduledAt - currentTimeMillis()).coerceAtLeast(0L))
+            }
+            updateManager.checkForUpdates()
         }
-        updateManager.checkForUpdates()
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        supportScope.launch { updateManager.checkForUpdates() }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            supportScope.launch { updateManager.checkForUpdates() }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -146,6 +153,16 @@ fun App() {
             if (trackId != null) {
                 DeepLinkHandler.consumeTrackId()
                 searchViewModel.playTrackByExternalId(trackId)
+            }
+        }
+    }
+
+    // FckCensor: magnet-ссылка открывает поиск до подтверждения пользователем.
+    LaunchedEffect(Unit) {
+        DeepLinkHandler.pendingMagnet.collect { magnet ->
+            if (magnet != null) {
+                DeepLinkHandler.consumeMagnet()
+                trackers.open(magnet)
             }
         }
     }
@@ -161,10 +178,11 @@ fun App() {
         AppAccentColor.fromKey(searchViewModel.accentColor)
     }
 
+    val backgroundColor = searchViewModel.backgroundColor
     val accentShade = searchViewModel.accentShade
     val accentTone = searchViewModel.accentTone
-    val colors = remember(isDarkTheme, selectedAccent, accentShade, accentTone) {
-        buildAppColorScheme(isDarkTheme, selectedAccent, shade = accentShade, tone = accentTone)
+    val colors = remember(isDarkTheme, selectedAccent, accentShade, accentTone, backgroundColor) {
+        buildAppColorScheme(isDarkTheme, selectedAccent, background = backgroundColor, shade = accentShade, tone = accentTone)
     }
 
     val playlistTrackKeys by remember(searchViewModel) {
@@ -197,6 +215,8 @@ fun App() {
         io.github.audiz.ui.LocalLikedTrackIds provides searchViewModel.likedTrackIds,
         io.github.audiz.ui.LocalPlaylistTrackKeys provides playlistTrackKeys,
         io.github.audiz.ui.LocalToggleTrackLike provides searchViewModel::toggleLikeTrack,
+        LocalWallpaperDim provides searchViewModel.wallpaperDim,
+        io.github.audiz.ui.LocalShowVersions provides { track -> versionTrack = track },
     ) {
     MaterialTheme(colorScheme = colors) {
         Surface(
@@ -221,6 +241,8 @@ fun App() {
 
             var dialog by remember { mutableStateOf<AppDialog?>(null) }
             // Не входит в [dialog]: открывается и по входящей ссылке поверх любого открытого окна.
+            var youtubeSettings by remember { mutableStateOf(false) }
+            var trackerSettings by remember { mutableStateOf(false) }
             var showYamSyncDialog by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
@@ -279,6 +301,9 @@ fun App() {
                         dialog = AppDialog.PlayerTrackRemoval(track)
                     }
                 },
+                onChooseVersion = if (playerState.hasTrackCandidate && !playerState.isLocalTrack) {
+                    { versionTrack = searchViewModel.playerActionTrack() }
+                } else null,
                 onShareTrack = searchViewModel::shareCurrentTrack,
                 onOpenLyrics = { dialog = AppDialog.Lyrics },
                 onOpenTrackInfo = { dialog = AppDialog.TrackInfo },
@@ -402,6 +427,11 @@ fun App() {
                                 ) {
                                     Box(modifier = Modifier.weight(1f)) {
                                         SearchInputField(
+                                            target = searchViewModel.searchTarget,
+                                            onSourceChange = searchViewModel::selectSearchSource,
+                                            onTorrentClick = {
+                                                trackers.open(searchViewModel.searchQuery)
+                                            },
                                             query = searchViewModel.searchQuery,
                                             onQueryChange = {
                                                 searchViewModel.searchQuery = it
@@ -423,6 +453,15 @@ fun App() {
                                         syncManager = searchViewModel.yamSyncManager,
                                         isCompact = isMobileUi,
                                         onOpenSyncDialog = { showYamSyncDialog = true }
+                                    )
+                                }
+
+                                val target = searchViewModel.searchTarget
+                                if (target.showFilters(searchViewModel.searchQuery)) {
+                                    io.github.audiz.ui.SearchTabsBar(
+                                        filters = target.filters,
+                                        selected = target.filter,
+                                        onSelect = searchViewModel::selectSearchFilter,
                                     )
                                 }
 
@@ -572,11 +611,49 @@ fun App() {
                                 Spacer(modifier = Modifier.height(8.dp))
                             }
 
-                            searchViewModel.searchResult?.let { response ->
+                            // Информационная строка (без ошибки): статусы торрента и пр.
+                            searchViewModel.infoMessage?.let { info ->
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = info,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { searchViewModel.infoMessage = null },
+                                            modifier = Modifier.size(40.dp).pointerHoverIcon(PointerIcon.Hand)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Закрыть",
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+
+                            if (isSearchVisible) {
+                                val response = searchViewModel.searchResult
                                 SearchResultsList(
                                     result = response,
+                                    loading = searchViewModel.activeSearchQuery != null,
                                     onArtistClick = { artistId ->
-                                        val artistName = response.result?.results?.firstOrNull { it.artist?.id == artistId }?.artist?.name
+                                        val artistName = response?.result?.results?.firstOrNull { it.artist?.id == artistId }?.artist?.name
                                         searchViewModel.loadArtistTracks(artistId, artistName)
                                     },
                                     onPlaylistClick = { playlist ->
@@ -587,9 +664,7 @@ fun App() {
                                     },
                                     isTrackDownloading = searchViewModel.isTrackDownloading,
                                     downloadingTrackId = searchViewModel.downloadingTrackId,
-                                    onDownloadTrack = { trackId, trackTitle, artistName ->
-                                        searchViewModel.downloadTrack(trackId, trackTitle, artistName)
-                                    },
+                                    onDownloadTrack = searchViewModel::downloadTrack,
                                     onPlayTrack = { trackId, trackTitle, artistName ->
                                         searchViewModel.playTrack(trackId, trackTitle, artistName)
                                     },
@@ -604,12 +679,25 @@ fun App() {
                                     onTogglePlayPause = { searchViewModel.togglePlayPause() },
                                     onStopPlayback = { searchViewModel.stopPlayback() },
                                     onSeek = { searchViewModel.seekPlayer(it) },
-                                    isTrackDownloaded = { artist, title -> searchViewModel.isTrackDownloaded(artist, title) },
+                                    isTrackDownloaded = searchViewModel::isTrackDownloaded,
                                     isTrackInPlaylist = { searchViewModel.isTrackInAnyPlaylist(it) },
                                     onDeleteTrack = { trackId, trackTitle, artistName ->
                                         dialog = AppDialog.DeleteTrack(trackId, trackTitle, artistName)
                                     },
-                                    onAddToPlaylist = { track -> dialog = AppDialog.AddToPlaylist(track) }
+                                    onAddToPlaylist = { track -> dialog = AppDialog.AddToPlaylist(track) },
+                                    isArtistLiked = { id -> searchViewModel.isArtistLiked(id) },
+                                    onToggleArtistLike = { id, name -> searchViewModel.toggleArtistLike(id, name) },
+                                    isAlbumLiked = { id -> searchViewModel.isAlbumLiked(id) },
+                                    onToggleAlbumLike = { album ->
+                                        searchViewModel.toggleAlbumLike(
+                                            io.github.audiz.models.ArtistAlbumBrief(
+                                                id = album.id,
+                                                title = album.title,
+                                                year = album.year,
+                                                trackCount = album.trackCount,
+                                            )
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -620,7 +708,11 @@ fun App() {
                         val isBackGoingToMediaLibrary = searchViewModel.tracksListOrigin == TracksListOrigin.MEDIA_LIBRARY
 
                         val goBackFromTracks: () -> Unit = {
-                            when {
+                            // FckCensor: возврат в список, из которого открыли альбом под треком
+                            val backTarget = searchViewModel.consumeTracksBackTarget()
+                            if (backTarget != null) {
+                                searchViewModel.restoreTracksBackTarget(backTarget)
+                            } else when {
                                 isBackGoingToFolderBrowser -> {
                                     val targetSource = searchViewModel.activeBrowsedFolderSource
                                     val targetPath = searchViewModel.activeBrowsedFolderPath
@@ -650,12 +742,19 @@ fun App() {
                             contentPadding = PaddingValues(bottom = if (isCarUi) 0.dp else 16.dp),
                             onQueuePlaylistTrack = { track -> searchViewModel.addToUpNext(track) },
                             onManagePlaylistTrackRemoval = { track -> dialog = AppDialog.PlayerTrackRemoval(track) },
+                            onDownloadTrack = searchViewModel::downloadTrack,
                             isPlaybackQueue = !searchViewModel.isPreviewingTrackList,
                             chartPositions = searchViewModel.chartTrackPositions,
                             scrollToTrackRequest = searchViewModel.queueScrollRequest,
                             onScrollToTrackHandled = searchViewModel::consumeQueueScrollRequest,
                             highlightedTrackId = searchViewModel.highlightedTrackId,
-                            tracks = displayedTracks,
+                            // Позиция скролла восстанавливается при возврате из альбома
+                            listIdentity = searchViewModel.currentScreenTitle + "#" + searchViewModel.likesTab,
+                            tracks = if (searchViewModel.currentScreenTitle == "Мне нравится" && searchViewModel.likesTab == 0) {
+                                // Лайки каталогов (Deezer + YouTube Music) идут первыми
+                                // в общей вкладке «Треки» (в Яндекс не отправляются)
+                                searchViewModel.catalogLikedFullTracks + displayedTracks
+                            } else displayedTracks,
                             canLoadMore = !isWaveQueue && searchViewModel.canLoadMore,
                             onLoadMore = { searchViewModel.loadNextPage() },
                             onBackClick = goBackFromTracks,
@@ -671,6 +770,59 @@ fun App() {
                             isLoadingAllPages = !isWaveQueue && searchViewModel.isLoadingAllPages,
                             onLoadAllClick = { searchViewModel.loadAllRemainingPages() },
                             title = searchViewModel.currentScreenTitle,
+                            // FckCensor: альбомы исполнителя + источник для всего исполнителя
+                            artistAlbums = if (searchViewModel.isDownloadedTracksScreen &&
+                                searchViewModel.currentScreenTitle == "Загруженная музыка"
+                            ) searchViewModel.downloadedAlbums else searchViewModel.artistAlbums,
+                            artistAlbumsLoading = searchViewModel.artistAlbumsLoading,
+                            onArtistAlbumClick = { albumId, albumTitle ->
+                                if (searchViewModel.isDownloadedTracksScreen &&
+                                    searchViewModel.currentScreenTitle == "Загруженная музыка"
+                                ) searchViewModel.openDownloadedAlbum(albumTitle)
+                                else searchViewModel.loadAlbumTracks(albumId, albumTitle)
+                            },
+                            // FckCensor: сердечко лайка открытого альбома
+                            albumLike = searchViewModel.openedAlbum,
+                            isAlbumLiked = { id -> searchViewModel.isAlbumLiked(id) },
+                            onToggleAlbumLike = searchViewModel.openedAlbum?.let { album ->
+                                { searchViewModel.toggleAlbumLike(album) }
+                            },
+                            onDownloadAlbum = if ((searchViewModel.openedAlbum?.id ?: 0L) < 0L) {
+                                { searchViewModel.downloadOpenedDeezerAlbum() }
+                            } else null,
+                            albumDownloadInProgress = searchViewModel.isAlbumDownloading,
+                            // Клик по названию альбома под треком → открыть альбом
+                            onAlbumClick = { albumId, albumTitle ->
+                                searchViewModel.loadAlbumTracks(albumId, albumTitle)
+                            },
+                            // Вкладки экрана «Мне нравится»: Треки / Исполнители / Альбомы
+                            likesTabsEnabled = searchViewModel.currentScreenTitle == "Мне нравится",
+                            likesTab = searchViewModel.likesTab,
+                            onLikesTabChange = { searchViewModel.onLikesTabChange(it) },
+                            // Deezer-лайки слиты в общие вкладки (id<0 — маркер Deezer)
+                            favoriteArtists = searchViewModel.combinedFavoriteArtists,
+                            favoriteAlbums = searchViewModel.combinedFavoriteAlbums,
+                            favoritesLoading = searchViewModel.favoritesLoading,
+                            onOpenFavoriteArtist = { artist ->
+                                searchViewModel.openFavoriteArtistMixed(artist)
+                            },
+                            onOpenFavoriteAlbum = { album ->
+                                searchViewModel.loadAlbumTracks(album.id, album.title)
+                            },
+                            onUnlikeArtist = { artist -> searchViewModel.toggleArtistLikeMixed(artist) },
+                            onUnlikeAlbum = { album -> searchViewModel.toggleAlbumLike(album) },
+                            // Каталог Deezer: сердечко лайка открытого исполнителя
+                            dzArtistLike = searchViewModel.openedDeezerArtist,
+                            isDzArtistLiked = { id -> searchViewModel.isDeezerArtistLiked(id) },
+                            onToggleDzArtistLike = if (searchViewModel.openedDeezerArtist != null) {
+                                { searchViewModel.toggleDeezerArtistLike() }
+                            } else null,
+                            // Каталог YouTube Music: сердечко лайка открытого исполнителя
+                            ytmArtistLike = searchViewModel.openedYtmArtist,
+                            isYtmArtistLiked = { bid -> searchViewModel.isYtmArtistLiked(bid) },
+                            onToggleYtmArtistLike = if (searchViewModel.openedYtmArtist != null) {
+                                { searchViewModel.toggleYtmArtistLike() }
+                            } else null,
                             onRefresh = if (!isWaveQueue && searchViewModel.isDownloadedTracksScreen) {
                                 {
                                     val currentLocal = searchViewModel.localPlaylists.firstOrNull { it.title == searchViewModel.currentScreenTitle }
@@ -698,6 +850,18 @@ fun App() {
                             onStartArtistWave = { artistId, artistName ->
                                 searchViewModel.startArtistWave(artistId, artistName)
                             },
+                            // FckCensor: торрент — кнопка «С торрента» в шапке экрана,
+                            torrentQuery = searchViewModel.torrentQueryForCurrentScreen(),
+                            torrentMenuItems = { track, dismiss ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Найти на трекерах") },
+                                    onClick = {
+                                        dismiss()
+                                        trackers.searchForTrack(track)
+                                    },
+                                )
+                            },
+                            onOpenTorrentSearch = { q -> trackers.open(q) },
                             onDownloadAllTracks = if (!isWaveQueue && !searchViewModel.isDownloadedTracksScreen) {
                                 { searchViewModel.downloadCurrentTrackListToLocal() }
                             } else null,
@@ -888,7 +1052,9 @@ fun App() {
                 onUnavailable = searchViewModel::showWallpaperPickerUnavailable,
             )
             SettingsDialog(
-                visible = nav.settingsExpanded,
+                visible = nav.settingsExpanded || trackerSettings || youtubeSettings,
+                fromYoutubeError = youtubeSettings,
+                fromRuTrackerSearch = trackerSettings,
                 state = SettingsState(
                     isRecordToDiskActive = searchViewModel.isRecordToDiskActive,
                     selectedQuality = searchViewModel.selectedQuality,
@@ -897,6 +1063,8 @@ fun App() {
                     accentShade = searchViewModel.accentShade,
                     accentTone = searchViewModel.accentTone,
                     backgroundPattern = searchViewModel.backgroundPattern,
+                    backgroundColor = backgroundColor,
+                    wallpaperDim = searchViewModel.wallpaperDim,
                     customWallpaper = searchViewModel.customWallpaper,
                     isWallpaperImporting = searchViewModel.isWallpaperImporting,
                     wallpaperImportError = searchViewModel.wallpaperImportError,
@@ -914,6 +1082,10 @@ fun App() {
                     hasPlusSubscription = searchViewModel.hasPlusSubscription,
                     aiFilterMode = searchViewModel.aiFilterMode,
                     aiBlacklistVersion = searchViewModel.aiBlacklist?.version,
+                    fckCensorControl = searchViewModel.fckCensorControl,
+                    fckSourcesStatus = searchViewModel.fckSourcesStatus,
+                    fckProbeInProgress = searchViewModel.fckProbeInProgress,
+                    fckRecentReplacements = searchViewModel.fckRecentReplacements,
                     waveLoopProtectionEnabled = searchViewModel.waveLoopProtectionEnabled,
                     waveLoopHistoryLimit = searchViewModel.waveLoopHistoryLimit,
                     isSpectrumVisualizerEnabled = searchViewModel.isSpectrumVisualizerEnabled,
@@ -929,7 +1101,17 @@ fun App() {
                     homeFreshSources = searchViewModel.homeFreshSources(),
                 ),
                 actions = SettingsActions(
-                    onClose = { nav.settingsExpanded = false },
+                    onClose = {
+                        trackerSettings = false
+                        youtubeSettings = false
+                        nav.settingsExpanded = false
+                    },
+                    onRuTrackerReady = {
+                        if (trackerSettings) {
+                            trackerSettings = false
+                            trackers.retryAfterLogin()
+                        }
+                    },
                     onToggleRecordToDisk = { searchViewModel.toggleRecordToDisk(it) },
                     onSaveQuality = { searchViewModel.saveQuality(it) },
                     onSaveTheme = { searchViewModel.saveTheme(it) },
@@ -937,6 +1119,8 @@ fun App() {
                     onChangeAccentShade = { shade, persist -> searchViewModel.updateAccentShade(shade, persist) },
                     onChangeAccentTone = { tone, persist -> searchViewModel.updateAccentTone(tone, persist) },
                     onSaveBackgroundPattern = searchViewModel::saveBackgroundPattern,
+                    onSaveBackgroundColor = searchViewModel::saveBackgroundColor,
+                    onSaveWallpaperDim = searchViewModel::saveWallpaperDim,
                     onChooseWallpaper = chooseWallpaper,
                     onSaveMusicPath = { searchViewModel.saveMusicPath(it) },
                     onSaveToken = { token, onComplete -> searchViewModel.saveNewToken(token, onComplete) },
@@ -958,6 +1142,9 @@ fun App() {
                     onRefreshPlusSubscription = { searchViewModel.refreshPlusSubscription() },
                     onProjectOpened = { supportScope.launch { starPromptManager.complete() } },
                     onSaveAiFilterMode = searchViewModel::saveAiFilterMode,
+                    onSaveFckCensorControl = searchViewModel::saveFckCensorControl,
+                    onProbeFckSources = searchViewModel::probeFckSources,
+                    onResetFckMatchCache = searchViewModel::resetFckMatchCache,
                     onToggleWaveLoopProtection = searchViewModel::setWaveLoopProtection,
                     onSaveWaveLoopHistoryLimit = searchViewModel::saveWaveLoopHistoryLimit,
                     onToggleSpectrumVisualizer = searchViewModel::toggleSpectrumVisualizer,
@@ -1116,6 +1303,38 @@ fun App() {
                 PlaylistDownloadReportDialog(
                     report = downloadReport,
                     onDismiss = { searchViewModel.dismissPlaylistDownloadReport() }
+                )
+            }
+
+            versionTrack?.let { track ->
+                val current = playerState.takeIf { searchViewModel.playerTrackId == track.id }
+                io.github.audiz.ui.TrackSourcePickerDialog(
+                    track, searchViewModel.versionSearch, current?.audioLabel(), current?.bitrate,
+                    picker = trackers.picker,
+                ) { versionTrack = null }
+            }
+            io.github.audiz.ui.YoutubeRetryDialog { youtubeSettings = true }
+            if (trackers.isOpen && !trackerSettings && !youtubeSettings) {
+                BackHandler(enabled = trackers.picker.state == null, onBack = trackers::close)
+                io.github.audiz.ui.TorrentPickerDialog(trackers.picker)
+                io.github.audiz.ui.TorrentSearchScreen(
+                    query = trackers.query,
+                    onQueryChange = trackers::edit,
+                    results = trackers.results,
+                    searching = trackers.searching,
+                    direct = trackers.directRuTracker,
+                    quality = trackers.qualityFilter,
+                    onTracker = trackers::selectTracker,
+                    loginRequired = trackers.loginRequired,
+                    onAccount = { trackerSettings = true },
+                    error = trackers.error,
+                    engineReport = trackers.engineReport,
+                    fallbackQuery = trackers.fallbackQuery,
+                    onSearch = trackers::search,
+                    onDownload = { trackers.chooseFiles(it) },
+                    onDelete = { trackers.deleteCache(it) },
+                    onDownloadMagnet = { trackers.downloadMagnet(it) },
+                    onClose = { trackers.close() },
                 )
             }
             }

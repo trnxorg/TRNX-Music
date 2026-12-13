@@ -2,7 +2,6 @@ package io.github.audiz.stream
 
 import io.github.audiz.api.MusicRepository
 
-import io.github.audiz.api.decryptAesCtrChunk
 import io.github.audiz.models.TrackStreamMeta
 import io.github.audiz.sanitizeKeepSpaces
 import io.github.audiz.saveTrackFile
@@ -90,14 +89,13 @@ actual object LocalStreamProxy {
             val endByte = minOf(startByte + chunkSize - 1L, totalSize - 1L)
 
             return try {
-                val encrypted = runBlocking(Dispatchers.IO) {
-                    repository.fetchEncryptedRange(meta.directUrl, startByte, endByte)
+                val decrypted = runBlocking(Dispatchers.IO) {
+                    repository.readAudioRange(meta, startByte, endByte)
                 }
-                if (encrypted.isEmpty() || isClosed) {
+                if (decrypted.isEmpty() || isClosed) {
                     deferred.complete(null)
                     null
                 } else {
-                    val decrypted = decryptAesCtrChunk(encrypted, meta.aesKey, startByte)
                     chunkCache[chunkIndex] = decrypted
                     deferred.complete(decrypted)
 
@@ -134,10 +132,9 @@ actual object LocalStreamProxy {
                     }
                     val startByte = nextChunkIndex * chunkSize
                     val endByte = minOf(startByte + chunkSize - 1L, totalSize - 1L)
-                    val encrypted = repository.fetchEncryptedRange(meta.directUrl, startByte, endByte)
-                    if (!isClosed && encrypted.isNotEmpty()) {
-                        val decrypted = decryptAesCtrChunk(encrypted, meta.aesKey, startByte)
-                        chunkCache[nextChunkIndex] = decrypted
+                    val decrypted = repository.readAudioRange(meta, startByte, endByte)
+                    if (!isClosed && decrypted.isNotEmpty()) {
+                            chunkCache[nextChunkIndex] = decrypted
                         deferred.complete(decrypted)
                     } else {
                         deferred.complete(null)

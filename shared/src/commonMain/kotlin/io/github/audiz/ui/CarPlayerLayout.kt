@@ -1,6 +1,6 @@
 package io.github.audiz.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -58,6 +58,7 @@ internal fun CarPlayerLayout(
         when {
             !isPanelOpen -> Row(Modifier.fillMaxSize()) {
                 CompactFullPlayer(state, actions, Modifier.weight(1f).fillMaxHeight())
+                VerticalDivider()
                 CarPanelHandle(openPanel, Modifier.fillMaxHeight())
             }
             canSplitHorizontally -> SplitPlayerLayout(state, actions) {
@@ -99,7 +100,6 @@ private fun CarPanelHandle(onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val dragDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) -1 else 1
     Column(
         modifier = modifier.width(56.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
             .pointerInput(dragDirection) {
                 val openThreshold = 24.dp.toPx()
                 var distance = 0f
@@ -221,6 +221,16 @@ private fun CompactFullPlayer(
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     FullPlayerContextLabel(state)
+                }
+                if (!mobileControls) {
+                    actions.onChooseVersion?.let { choose ->
+                        IconButton(
+                            onClick = choose,
+                            modifier = Modifier.size(headerButtonSize).pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Icon(Icons.Filled.ManageSearch, contentDescription = "Другие версии")
+                        }
+                    }
                 }
                 IconButton(
                     onClick = { actions.onConfigClick?.invoke() },

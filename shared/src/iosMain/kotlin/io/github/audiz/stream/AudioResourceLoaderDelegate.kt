@@ -1,7 +1,6 @@
 package io.github.audiz.stream
 
 import io.github.audiz.api.MusicRepository
-import io.github.audiz.api.decryptAesCtrChunk
 import io.github.audiz.core.CoreLogger
 import io.github.audiz.models.TrackStreamMeta
 import kotlinx.cinterop.BetaInteropApi
@@ -106,8 +105,8 @@ class AudioResourceLoaderDelegate(
 
                     while (pos <= targetEnd && isActive) {
                         val chunkEnd = minOf(pos + chunkSize - 1L, targetEnd)
-                        val enc = try {
-                            repository.fetchEncryptedRange(meta.directUrl, pos, chunkEnd).also {
+                        val dec = try {
+                            repository.readAudioRange(meta, pos, chunkEnd).also {
                                 check(it.isNotEmpty()) { "Пустой ответ при загрузке аудио" }
                             }
                         } catch (e: CancellationException) {
@@ -116,7 +115,6 @@ class AudioResourceLoaderDelegate(
                             if (isActive) onStreamReadFailed()
                             throw e
                         }
-                        val dec = decryptAesCtrChunk(enc, meta.aesKey, pos)
 
                         dec.usePinned { pinned ->
                             val nsData = NSData.create(bytes = pinned.addressOf(0), length = dec.size.toULong())

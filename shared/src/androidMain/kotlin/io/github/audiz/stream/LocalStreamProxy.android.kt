@@ -1,11 +1,14 @@
 package io.github.audiz.stream
 
+import io.github.audiz.player.downloadKey
+import io.github.audiz.fckcensor.TorrentRegistry
+import io.github.audiz.torrent.TorrentStreamSession
+import io.github.audiz.player.DownloadedAudioWriter
+import io.github.audiz.sanitizeDirName
+import io.github.audiz.saveVerifiedTrackFile
 import io.github.audiz.api.MusicRepository
-import io.github.audiz.api.decryptAesCtrChunk
 import io.github.audiz.localFileExists
 import io.github.audiz.models.TrackStreamMeta
-import io.github.audiz.sanitizeKeepSpaces
-import io.github.audiz.saveTrackFile
 import kotlinx.coroutines.*
 import java.io.File
 import java.io.FileOutputStream
@@ -70,7 +73,7 @@ actual object LocalStreamProxy {
     }
 
     actual fun onTrackCompleted(trackId: String, quality: String) {
-        // Android использует потоковый MediaDataSource
+        // Android использует Media3 DataSource
     }
 
     actual fun getStreamUrl(trackId: String, quality: String, title: String, artist: String): String {
@@ -88,14 +91,22 @@ actual object LocalStreamProxy {
         artist: String
     ): AndroidStreamSession? {
         val repo = repository ?: return null
-        val session = AndroidStreamSession(
+        val key = downloadKey(trackId)
+        val remove: (AndroidStreamSession) -> Unit = { activeSessions.remove(trackId, it) }
+        val session = if (TorrentRegistry.has(trackId) || TorrentRegistry.isTorrentTrackId(trackId)) {
+            TorrentStreamSession(trackId, remove)
+        } else HttpStreamSession(
+            onClosed = remove,
             repository = repo,
             trackId = trackId,
             quality = quality,
             onStreamReadFailed = { onStreamReadFailedCallback?.invoke(trackId) },
             onMetaLoaded = { meta ->
-                if (isRecordToDiskFunc?.invoke() == true) {
-                    triggerBackgroundSave(meta, trackId, quality, title, artist)
+                if (key == downloadKey(trackId)) {
+                    repo.onPlaybackStreamMeta?.invoke(trackId, meta)
+                }
+                if (isRecordToDiskFunc?.invoke() == true && key == downloadKey(trackId)) {
+                    triggerBackgroundSave(meta, trackId, quality, title, artist, key)
                 }
             }
         )
@@ -103,18 +114,15 @@ actual object LocalStreamProxy {
         return session
     }
 
-    fun releaseStreamSession(trackId: String) {
-        activeSessions.remove(trackId)?.close()
-    }
-
     private fun triggerBackgroundSave(
         meta: TrackStreamMeta,
         trackId: String,
         quality: String,
         title: String,
-        artist: String
+        artist: String,
+        key: String?,
     ) {
-        val saveKey = "save:$trackId:$quality"
+        val saveKey = "save:$trackId:$quality:$key"
         if (activeDownloadJobs.containsKey(saveKey)) return
 
         // Отменяем фоновые сохранения предыдущих треков для экономии сети
@@ -128,19 +136,13 @@ actual object LocalStreamProxy {
         val job = proxyScope.launch {
             try {
                 val storagePath = getMusicStoragePathFunc?.invoke() ?: return@launch
-                val qualityFolder = if (quality == "2") "HQ" else "LQ"
-                val basePath = "$storagePath/$qualityFolder"
+                val basePath = "$storagePath/${DownloadedAudioWriter.qualityFolder(quality)}"
                 val rawExt = meta.codec.substringBefore("-")
                 val ext = if (rawExt.equals("aac", ignoreCase = true)) "m4a" else rawExt
                 val cleanArtist = artist.trim()
-                val cleanTitle = title.trim()
-                val fullFileName = sanitizeKeepSpaces(if (cleanArtist.isNotEmpty()) {
-                    "$cleanArtist — $cleanTitle.$ext"
-                } else {
-                    "$cleanTitle.$ext"
-                })
-
-                val finalPath = "$basePath/${sanitizeKeepSpaces(cleanArtist)}/$fullFileName"
+                val label = if (key == null) title.trim() else "${title.trim()} [$key]"
+                val fullFileName = DownloadedAudioWriter.fileName(cleanArtist, label, ext)
+                val finalPath = "$basePath/${sanitizeDirName(cleanArtist.ifBlank { "Unknown Artist" })}/$fullFileName"
                 if (localFileExists(finalPath)) {
                     AppLogger.d("LocalStreamProxy", "⚡ [StreamProxy Android] Трек уже сохранен на диске: $finalPath")
                     onTrackSavedCallback?.invoke(trackId, finalPath)
@@ -156,28 +158,29 @@ actual object LocalStreamProxy {
                     setReadable(true, true)
                     setWritable(true, true)
                 }
-                tempFile.deleteOnExit()
+                try {
 
-                val chunkSize = 512 * 1024L
-                var pos = 0L
+                    val chunkSize = 512 * 1024L
+                    var pos = 0L
 
-                FileOutputStream(tempFile).use { fos ->
-                    while (pos < totalSize && isActive) {
-                        val end = minOf(pos + chunkSize - 1L, totalSize - 1L)
-                        val enc = repo.fetchEncryptedRange(meta.directUrl, pos, end)
-                        val dec = decryptAesCtrChunk(enc, meta.aesKey, pos)
-                        fos.write(dec)
-                        pos = end + 1L
+                    FileOutputStream(tempFile).use { fos ->
+                        while (pos < totalSize && isActive) {
+                            val end = minOf(pos + chunkSize - 1L, totalSize - 1L)
+                            fos.write(repo.readAudioRange(meta, pos, end))
+                            pos = end + 1L
+                        }
                     }
-                }
 
-                if (isActive && tempFile.length() == totalSize) {
-                    val bytes = tempFile.readBytes()
-                    saveTrackFile(basePath, cleanArtist, fullFileName, bytes)
-                    AppLogger.i("LocalStreamProxy", "⚡ [StreamProxy Android] Трек успешно сохранен на диск в фоне: $finalPath")
-                    onTrackSavedCallback?.invoke(trackId, finalPath)
+                    if (isActive && tempFile.length() == totalSize) {
+                        val bytes = tempFile.readBytes()
+                        val saved = saveVerifiedTrackFile(basePath, cleanArtist, fullFileName, bytes)
+                        if (saved.isValid && key == downloadKey(trackId)) {
+                            onTrackSavedCallback?.invoke(trackId, saved.path)
+                        }
+                    }
+                } finally {
+                    tempFile.delete()
                 }
-                tempFile.delete()
             } catch (_: CancellationException) {
             } catch (e: Exception) {
                 AppLogger.e("LocalStreamProxy", "⚡ [StreamProxy Android] Ошибка фонового сохранения трека: ${e.message}", e)

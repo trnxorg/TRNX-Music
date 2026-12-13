@@ -21,6 +21,39 @@ import io.github.audiz.scanDownloadedTracks
 import io.github.audiz.util.AppLogger
 import kotlinx.coroutines.*
 
+internal fun filterDownloadedAlbumTracks(
+    tracks: List<FullTrackInfo>,
+    albumTitle: String,
+): List<FullTrackInfo> = tracks.filter { track ->
+    track.albums.any { album -> album.title.equals(albumTitle, ignoreCase = true) }
+}
+
+internal fun buildDownloadedAlbums(tracks: List<FullTrackInfo>): List<ArtistAlbumBrief> = tracks
+    .mapNotNull { track ->
+        val album = track.albums.firstOrNull()?.title?.trim().orEmpty()
+        val generic = album.isBlank() || album.startsWith("Скачано") ||
+            album.startsWith("На диске") || album.startsWith("YamSync")
+        if (generic) null else Triple(
+            track.artists.firstOrNull()?.name.orEmpty(),
+            album,
+            track,
+        )
+    }
+    .groupBy { (artist, album, _) -> artist.lowercase() to album.lowercase() }
+    .values
+    .mapNotNull { entries ->
+        if (entries.size < 2) return@mapNotNull null
+        val first = entries.first()
+        ArtistAlbumBrief(
+            id = 0L,
+            title = first.second,
+            trackCount = entries.size,
+            coverUri = entries.firstNotNullOfOrNull { it.third.coverUri },
+            artistName = first.first.ifBlank { null },
+        )
+    }
+    .sortedBy { it.title.lowercase() }
+
 class TrackListCoordinator(
     private val scope: CoroutineScope,
     private val repository: MusicRepository,
@@ -100,6 +133,8 @@ class TrackListCoordinator(
 
     var isDownloadedTracksScreen by mutableStateOf(false)
 
+    val downloadedAlbums = mutableStateListOf<ArtistAlbumBrief>()
+
     var isBrowsingPreview = false
     var viewedUserPlaylist by mutableStateOf<PlaylistInfo?>(null)
         private set
@@ -109,6 +144,14 @@ class TrackListCoordinator(
     private fun recordSession(session: LastPlaybackSession) {
         if (!isBrowsingPreview) playbackSessionManager.recordSession(session)
     }
+
+    /**
+     * Восстановление сессий каталога Deezer (исполнитель "dz:…" / альбом с id<0).
+     * Возвращает true, если сессия обработана и стандартный restore не нужен.
+     * wasTracksListVisible — был ли список видим при выходе: если нет,
+     * восстановление идёт «в фоне», экран не открывается.
+     */
+    var deezerRestoreHandler: ((session: LastPlaybackSession, wasTracksListVisible: Boolean) -> Boolean)? = null
 
     var currentScreenTitle by mutableStateOf("Загружено треков")
 
@@ -175,6 +218,38 @@ class TrackListCoordinator(
         } else {
             loadedTracks.map { it.id }
         }
+    }
+
+    /**
+     * Экран произвольного списка треков (каталог Deezer): готовый набор
+     * без пагинации, кэша и обращений к Яндексу.
+     */
+    fun loadCustomTracks(tracks: List<FullTrackInfo>, title: String) {
+        resetPagination()
+        isDownloadedTracksScreen = false
+        viewedUserPlaylist = null
+        currentScreenTitle = title
+        loadedTracks.clear()
+        loadedTracks.addAll(tracks)
+        allTrackIds = tracks.map { it.id }
+        canLoadMore = false
+        onSetTracksListVisible(true)
+    }
+
+    /**
+     * Дописать треки в КОНЕЦ произвольного списка (фоновая догрузка полной
+     * дискографии Deezer). Только append: порядок и состав уже показанных
+     * треков не меняется, поэтому активная очередь воспроизведения (живой
+     * вид на loadedTracks) продолжает работать без переинициализации —
+     * resolveNext просто видит более длинный список.
+     */
+    fun appendCustomTracks(tracks: List<FullTrackInfo>) {
+        if (tracks.isEmpty()) return
+        val existing = loadedTracks.mapTo(HashSet()) { it.id }
+        val fresh = tracks.filter { it.id !in existing }
+        if (fresh.isEmpty()) return
+        loadedTracks.addAll(fresh)
+        allTrackIds = loadedTracks.map { it.id }
     }
 
     private fun launchSafe(block: suspend CoroutineScope.() -> Unit): Job {
@@ -442,6 +517,8 @@ class TrackListCoordinator(
                 val tracks = withContext(DispatcherIO) {
                     scanDownloadedTracks(getMusicStoragePath())
                 }
+                downloadedAlbums.clear()
+                downloadedAlbums.addAll(buildDownloadedAlbums(tracks))
                 if (tracks.isNotEmpty()) {
                     replaceTracks(tracks)
                     allTrackIds = tracks.map { it.id }
@@ -464,6 +541,56 @@ class TrackListCoordinator(
             } finally {
                 setLoading(false)
             }
+        }
+    }
+
+    /** Открытие скачанного альбома строго по локальным файлам, без сети. */
+    fun openDownloadedAlbum(albumTitle: String) {
+        launchSafe {
+            setLoading(true)
+            try {
+                val all = withContext(DispatcherIO) { scanDownloadedTracks(getMusicStoragePath()) }
+                val tracks = filterDownloadedAlbumTracks(all, albumTitle)
+                resetPagination()
+                downloadedAlbums.clear()
+                isDownloadedTracksScreen = true
+                currentScreenTitle = "Альбом: $albumTitle"
+                loadedTracks.addAll(tracks)
+                allTrackIds = tracks.map { it.id }
+                onSetTracksListVisible(true)
+                if (tracks.isEmpty()) onError("Скачанные треки альбома не найдены")
+            } finally {
+                setLoading(false)
+            }
+        }
+    }
+
+    /** Обновляет уже открытое скачанное после записи/удаления без сети и смены экрана. */
+    fun refreshDownloadedTracksIfOpen() {
+        if (isCoordinatorLoading) return
+        val albumTitle = when {
+            currentScreenTitle == "Загруженная музыка" -> null
+            currentScreenTitle.startsWith("Альбом: ") &&
+                activeQueueFolderName == "Загруженная музыка" ->
+                currentScreenTitle.removePrefix("Альбом: ")
+            else -> return
+        }
+        launchSafe {
+            val all = withContext(DispatcherIO) { scanDownloadedTracks(getMusicStoragePath()) }
+            // Пользователь мог уйти на другой экран, пока шло чтение диска.
+            if (currentScreenTitle == "Загруженная музыка" && albumTitle != null) return@launchSafe
+            if (currentScreenTitle != "Альбом: ${albumTitle.orEmpty()}" && albumTitle != null) return@launchSafe
+            if (currentScreenTitle != "Загруженная музыка" && albumTitle == null) return@launchSafe
+            val visible = if (albumTitle == null) all else filterDownloadedAlbumTracks(all, albumTitle)
+            resetPagination()
+            if (albumTitle == null) {
+                downloadedAlbums.clear()
+                downloadedAlbums.addAll(buildDownloadedAlbums(all))
+            }
+            loadedTracks.addAll(visible)
+            allTrackIds = visible.map { it.id }
+            canLoadMore = false
+            onError(null)
         }
     }
 
@@ -1140,6 +1267,7 @@ class TrackListCoordinator(
     }
 
     fun restorePlaylistSession(session: LastPlaybackSession, wasTracksListVisible: Boolean = true) {
+        if (deezerRestoreHandler?.invoke(session, wasTracksListVisible) == true) return
         when (session.type) {
             LastPlaybackType.DOWNLOADED -> {
                 loadDownloadedTracksPlaylist(restoreTrackId = session.lastTrackId)

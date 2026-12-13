@@ -11,6 +11,7 @@ import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.ui.HomeLayout
 import io.github.audiz.ui.TrackTitleMarqueeMode
 import io.github.audiz.ui.defaultAppTheme
+import io.github.audiz.ui.AppBackgroundColor
 import io.github.audiz.getDefaultMusicDir
 import io.github.audiz.getPlatform
 import io.github.audiz.loadAppConfig
@@ -22,6 +23,10 @@ import io.github.audiz.saveMusicStoragePath
 import io.github.audiz.saveSessionToken
 
 private val interfaceModes = setOf("mobile", "desktop", "car")
+
+// Keep the stored "car" value so existing user preferences remain valid.
+internal fun initialInterfaceMode(saved: String?, android: Boolean): String =
+    saved?.takeIf { it in interfaceModes } ?: if (android) "car" else "mobile"
 
 class SettingsManager(
     private val repository: MusicRepository,
@@ -73,8 +78,23 @@ class SettingsManager(
     var accentTone by mutableFloatStateOf(loadAccentAdjustment(AppConfigKeys.ACCENT_TONE))
         private set
 
+    var backgroundColor by mutableStateOf(AppBackgroundColor.fromKey(loadAppConfig(AppConfigKeys.BACKGROUND_COLOR)))
+        private set
+    var wallpaperDim by mutableStateOf(loadAppConfig(AppConfigKeys.WALLPAPER_DIM)?.toIntOrNull()?.coerceIn(0, 100) ?: 0)
+        private set
+
+    fun saveBackgroundColor(color: AppBackgroundColor) {
+        backgroundColor = color
+        saveAppConfig(AppConfigKeys.BACKGROUND_COLOR, color.key)
+    }
+
+    fun saveWallpaperDim(percent: Int) {
+        wallpaperDim = percent.coerceIn(0, 100)
+        saveAppConfig(AppConfigKeys.WALLPAPER_DIM, wallpaperDim.toString())
+    }
+
     var uiMode by mutableStateOf(
-        loadAppConfig(AppConfigKeys.UI_MODE)?.takeIf { it in interfaceModes } ?: "mobile"
+        initialInterfaceMode(loadAppConfig(AppConfigKeys.UI_MODE), getPlatform().name.startsWith("Android"))
     )
         private set
 

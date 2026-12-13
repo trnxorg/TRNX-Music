@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Palette
@@ -32,6 +34,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import io.github.audiz.addons.AiFilterMode
+import io.github.audiz.fckcensor.FckCensorControl
 import io.github.audiz.player.RecentPlaybackHistory
 import androidx.compose.ui.unit.dp
 
@@ -56,9 +59,15 @@ data class SettingsState(
     val hasPlusSubscription: Boolean? = null,
     val aiFilterMode: AiFilterMode = AiFilterMode.LABELS,
     val aiBlacklistVersion: Int? = null,
+    val fckCensorControl: FckCensorControl = FckCensorControl.BOTH,
+    val fckSourcesStatus: String? = null,
+    val fckProbeInProgress: Boolean = false,
+    val fckRecentReplacements: List<String> = emptyList(),
     val waveLoopProtectionEnabled: Boolean = false,
     val waveLoopHistoryLimit: Int = RecentPlaybackHistory.MAX_TRACKS,
     val backgroundPattern: BackgroundPattern = BackgroundPattern.Plain,
+    val backgroundColor: AppBackgroundColor = AppBackgroundColor.MONO,
+    val wallpaperDim: Int = 0,
     val customWallpaper: ImageBitmap? = null,
     val isWallpaperImporting: Boolean = false,
     val wallpaperImportError: String? = null,
@@ -97,9 +106,15 @@ data class SettingsActions(
     val onRefreshPlusSubscription: () -> Unit = {},
     val onProjectOpened: () -> Unit = {},
     val onSaveAiFilterMode: (AiFilterMode) -> Unit = {},
+    val onSaveFckCensorControl: (FckCensorControl) -> Unit = {},
+    val onProbeFckSources: () -> Unit = {},
+    val onResetFckMatchCache: () -> Unit = {},
     val onToggleWaveLoopProtection: (Boolean) -> Unit = {},
     val onSaveWaveLoopHistoryLimit: (Int) -> Unit = {},
     val onSaveBackgroundPattern: (BackgroundPattern) -> Unit = {},
+    val onSaveBackgroundColor: (AppBackgroundColor) -> Unit = {},
+    val onSaveWallpaperDim: (Int) -> Unit = {},
+    val onRuTrackerReady: () -> Unit = {},
     val onChooseWallpaper: () -> Unit = {},
     val onToggleSpectrumVisualizer: (Boolean) -> Unit = {},
     val onToggleLyricsTranslation: (Boolean) -> Unit = {},
@@ -118,13 +133,23 @@ fun SettingsDialog(
     state: SettingsState,
     actions: SettingsActions,
     modifier: Modifier = Modifier,
+    fromRuTrackerSearch: Boolean = false,
+    fromYoutubeError: Boolean = false,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var selectedSection by remember { mutableStateOf<SettingsSection?>(null) }
+    var selectedSection by remember(fromRuTrackerSearch, fromYoutubeError) {
+        mutableStateOf(if (fromRuTrackerSearch || fromYoutubeError) SettingsSection.Account else null)
+    }
     val currentSection = selectedSection
-    var selectedAddon by remember { mutableStateOf<SettingsAddon?>(null) }
-    val currentAddon = selectedAddon.takeIf { currentSection == SettingsSection.Addons }
+    var selectedPage by remember(fromRuTrackerSearch, fromYoutubeError) {
+        mutableStateOf(when {
+            fromRuTrackerSearch -> SettingsPage.RuTracker
+            fromYoutubeError -> SettingsPage.Youtube
+            else -> null
+        })
+    }
+    val currentPage = selectedPage?.takeIf { it.section == currentSection }
 
     fun clearFocus() {
         focusManager.clearFocus()
@@ -134,7 +159,8 @@ fun SettingsDialog(
     fun goBack() {
         clearFocus()
         when {
-            currentAddon != null -> selectedAddon = null
+            fromRuTrackerSearch || fromYoutubeError -> actions.onClose()
+            currentPage != null -> selectedPage = null
             currentSection != null -> selectedSection = null
             else -> actions.onClose()
         }
@@ -145,7 +171,7 @@ fun SettingsDialog(
             clearFocus()
         } else {
             selectedSection = null
-            selectedAddon = null
+            selectedPage = null
         }
     }
     BackHandler(enabled = visible, onBack = ::goBack)
@@ -156,7 +182,7 @@ fun SettingsDialog(
         exit = fadeOut(),
         modifier = modifier.fillMaxSize()
     ) {
-        val settingsScrollState = key(currentSection, currentAddon) { rememberScrollState() }
+        val settingsScrollState = key(currentSection, currentPage) { rememberScrollState() }
 
         Surface(modifier = Modifier.fillMaxSize()) {
             BoxWithConstraints(
@@ -174,13 +200,13 @@ fun SettingsDialog(
                         if (currentSection != null) {
                             TopBarIconButton(
                                 icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = if (currentAddon != null) "К дополнениям" else "К разделам настроек",
+                                contentDescription = if (fromRuTrackerSearch || fromYoutubeError) "Назад" else currentPage?.section?.title ?: "К разделам настроек",
                                 size = 40.dp,
                                 onClick = ::goBack,
                             )
                         }
                         Text(
-                            text = currentAddon?.title ?: currentSection?.title ?: "Настройки",
+                            text = currentPage?.title ?: currentSection?.title ?: "Настройки",
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -209,14 +235,15 @@ fun SettingsDialog(
                         ) {
                             if (currentSection == null) {
                                 SettingsSectionMenu(state, onOpen = { selectedSection = it })
-                            } else if (currentSection == SettingsSection.Addons && currentAddon == null) {
-                                SettingsAddon.entries.forEach { addon ->
-                                    SettingsMenuRow(addon.title, addon.icon, addon.summary(state)) {
-                                        selectedAddon = addon
+                            } else if (currentSection.blocks.isEmpty() && currentPage == null) {
+                                SettingsPage.entries.filter { it.section == currentSection }.forEach { page ->
+                                    if (page == SettingsPage.RuTracker && io.github.audiz.torrent.Trackers.direct == null) return@forEach
+                                    SettingsMenuRow(page.title, page.icon, page.summary(state)) {
+                                        selectedPage = page
                                     }
                                 }
                             } else {
-                                val blocks = currentAddon?.let { listOf(it.block) } ?: currentSection.blocks
+                                val blocks = currentPage?.let { listOf(it.block) } ?: currentSection.blocks
                                 blocks.forEachIndexed { index, block ->
                                     if (index > 0) {
                                         Spacer(Modifier.height(12.dp))
@@ -239,10 +266,26 @@ fun SettingsDialog(
     }
 }
 
-private enum class SettingsAddon(val title: String, val icon: ImageVector, val block: SettingsBlock) {
-    AiFilter("Фильтр ИИ-музыки", Icons.Filled.GraphicEq, SettingsBlock.AiFilter);
+private enum class SettingsPage(
+    val section: SettingsSection, val title: String, val icon: ImageVector, val block: SettingsBlock,
+) {
+    Yandex(SettingsSection.Account, "Яндекс Музыка", Icons.Filled.PersonOutline, SettingsBlock.YandexAccount),
+    Youtube(SettingsSection.Account, "YouTube", Icons.Filled.Login, SettingsBlock.Youtube),
+    Deezer(SettingsSection.Account, "Deezer", Icons.Filled.Login, SettingsBlock.Deezer),
+    RuTracker(SettingsSection.Account, "RuTracker", Icons.Filled.Download, SettingsBlock.RuTracker),
+    FckCensor(SettingsSection.Addons, "Версии треков", Icons.Filled.Lock, SettingsBlock.FckCensor),
+    AiFilter(SettingsSection.Addons, "Фильтр ИИ-музыки", Icons.Filled.GraphicEq, SettingsBlock.AiFilter);
 
     fun summary(state: SettingsState): String = when (this) {
+        Yandex -> if (state.currentAccessToken.isBlank()) "Вход для доступа к коллекции" else "Аккаунт подключён"
+        Youtube -> when {
+            io.github.audiz.fckcensor.YoutubeEngines.installed == null -> "Аккаунт YouTube Music"
+            io.github.audiz.fckcensor.YoutubeEngines.useBuiltinAudio -> "Аудио через клиент YouTube"
+            else -> "Аудио через yt-dlp"
+        }
+        Deezer -> if (io.github.audiz.fckcensor.DeezerGateway.isLoggedIn) "Аккаунт подключён" else "Вход в Deezer"
+        RuTracker -> "Вход и проверка сессии форума"
+        FckCensor -> state.fckCensorControl.title
         AiFilter -> state.aiFilterMode.title
     }
 }
@@ -252,6 +295,7 @@ private enum class SettingsSection(
     val icon: ImageVector,
     val blocks: List<SettingsBlock>
 ) {
+    Account("Аккаунты и источники", Icons.Filled.PersonOutline, emptyList()),
     Sound("Звук", Icons.Filled.GraphicEq, listOf(SettingsBlock.Crossfade, SettingsBlock.Equalizer)),
     Downloads(
         "Загрузки", Icons.Filled.Download,
@@ -273,7 +317,6 @@ private enum class SettingsSection(
         "Главная", Icons.Filled.Home,
         listOf(SettingsBlock.HomeBackgrounds, SettingsBlock.HomeSections, SettingsBlock.HomeFreshSource)
     ),
-    Account("Аккаунт Яндекса", Icons.Filled.PersonOutline, listOf(SettingsBlock.YandexAccount)),
     MyWave("Моя волна", Icons.Filled.Waves, listOf(SettingsBlock.WaveLoopProtection)),
     Addons("Дополнения", Icons.Filled.Extension, emptyList()),
     Diagnostics("Диагностика", Icons.Filled.MonitorHeart, listOf(SettingsBlock.Logs, SettingsBlock.WaveConnection)),
@@ -292,8 +335,9 @@ private enum class SettingsSection(
         }
         Home -> "${state.homeLayout.visibleSections.size} из ${HomeSection.entries.size} блоков на главной"
         MyWave -> if (state.waveLoopProtectionEnabled) "Защита от зацикливания включена" else null
-        Addons -> "Фильтр ИИ-музыки · ${state.aiFilterMode.title}"
-        Account, Diagnostics, Support -> null
+        Addons -> "Версии треков · ${state.fckCensorControl.title}"
+        Account -> SettingsPage.entries.filter { it.section == Account && (it != SettingsPage.RuTracker || io.github.audiz.torrent.Trackers.direct != null) }.joinToString(" · ") { it.title }
+        Diagnostics, Support -> null
     }
 }
 

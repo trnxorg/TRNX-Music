@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import io.github.audiz.player.audioLabel
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -265,8 +266,7 @@ internal fun FullPlayerTimeline(
                 modifier = Modifier.align(Alignment.CenterStart)
             )
 
-            if (state.bitrate != null && state.bitrate > 0) {
-                val bitrateText = if (state.bitrate >= 1000) "${state.bitrate / 1000}M" else "${state.bitrate}k"
+            state.audioLabel()?.let { bitrateText ->
                 Text(
                     text = bitrateText,
                     style = MaterialTheme.typography.labelSmall.copy(

@@ -54,6 +54,12 @@ import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.roundToInt
 
+internal fun playbackPrepareTimeoutMs(trackId: String, isTorrent: Boolean): Long = when {
+    isTorrent -> 150_000L
+    trackId.startsWith("ytm:") -> 40_000L
+    else -> 45_000L
+}
+
 @OptIn(UnstableApi::class)
 actual class AudioPlayer actual constructor() {
 
@@ -618,7 +624,7 @@ actual class AudioPlayer actual constructor() {
                     streamSession = streamSession,
                     crossfadeMs = crossfadeMs,
                     sourceLabel = "stream",
-                    timeoutMs = 12000L
+                    timeoutMs = playbackPrepareTimeoutMs(trackId, streamSession.isTorrent)
                 )
             } else {
                 val context = AppContextHolder.appContext

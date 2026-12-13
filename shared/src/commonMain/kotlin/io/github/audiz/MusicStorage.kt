@@ -7,7 +7,32 @@ package io.github.audiz
 
 expect fun getDefaultMusicDir(): String
 
+/** Старые/резервные папки приложения, которые нужно сохранить в локальной библиотеке. */
+internal expect fun additionalMusicStorageDirs(): List<String>
+
 expect fun saveTrackFile(basePath: String, artist: String, fileName: String, bytes: ByteArray)
+
+/** Проверенные свойства локального аудио. Битрейт здесь — оценка по размеру и длительности, а не паспорт исходного кодека. */
+data class LocalAudioFileInfo(
+    val path: String,
+    val format: String = "",
+    val sizeBytes: Long = 0L,
+    val durationMs: Long = 0L,
+    val estimatedBitrateKbps: Int? = null,
+    val error: String? = null,
+) {
+    val isValid: Boolean get() = error == null
+}
+
+/** Прочитать сигнатуру, размер и длительность без загрузки всего файла в память. */
+expect fun inspectLocalAudioFile(path: String): LocalAudioFileInfo
+
+/** Записать через .part и опубликовать конечный файл только после проверки аудиоконтейнера и длительности. */
+expect fun saveVerifiedTrackFile(
+    basePath: String, artist: String, fileName: String, bytes: ByteArray, expectedDurationMs: Long = 0L,
+): LocalAudioFileInfo
+
+expect fun canWriteMusicFolder(path: String): Boolean
 
 /** Файл трека, открытый для последовательной записи кусками (без загрузки целиком в память). */
 interface TrackFileWriter {

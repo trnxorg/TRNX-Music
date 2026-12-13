@@ -12,6 +12,8 @@ actual fun getDefaultMusicDir(): String {
     return File(userHome, "Music${File.separator}YandexDownloader").absolutePath
 }
 
+internal actual fun additionalMusicStorageDirs(): List<String> = emptyList()
+
 actual fun saveMusicStoragePath(path: String) {
     prefs.put(STORAGE_PATH_KEY, path)
     try {

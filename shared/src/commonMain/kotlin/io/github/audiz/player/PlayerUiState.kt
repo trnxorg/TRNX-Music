@@ -10,6 +10,8 @@ data class PlayerUiState(
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bitrate: Int? = null,
+    val bitrateEstimated: Boolean = false,
+    val playbackSource: String? = null,
     val volume: Float = 1f,
     val isShuffle: Boolean = false,
     val isNextLoading: Boolean = false,
@@ -78,6 +80,7 @@ data class PlayerActions(
     val onShareTrack: (() -> Unit)? = null,
     val onOpenLyrics: (() -> Unit)? = null,
     val onOpenTrackInfo: (() -> Unit)? = null,
+    val onChooseVersion: (() -> Unit)? = null,
     val onAddToPlaylist: (() -> Unit)? = null,
     val onToggleFavorite: (() -> Unit)? = null,
     val onManageTrackRemoval: (() -> Unit)? = null,
@@ -91,3 +94,8 @@ data class PlayerActions(
     val onMobilePlayerDragEnd: (Boolean) -> Unit = {},
     val onOpenPlayingPlaylist: (() -> Unit)? = null,
 )
+
+internal fun PlayerUiState.audioLabel(): String? {
+    val rate = bitrate?.takeIf { it > 0 }?.let { (if (bitrateEstimated) "≈" else "") + "$it кбит/с" }
+    return listOfNotNull(playbackSource, rate).joinToString(" · ").ifEmpty { null }
+}

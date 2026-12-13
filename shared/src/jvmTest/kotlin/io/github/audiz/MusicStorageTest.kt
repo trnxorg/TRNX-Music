@@ -2,26 +2,397 @@ package io.github.audiz
 
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 import kotlin.test.assertEquals
 import java.io.File
 
 class MusicStorageTest {
 
+    private fun validWavBytes(sampleCount: Int = 8_000): ByteArray {
+        fun Int.le(): ByteArray = byteArrayOf(toByte(), (this ushr 8).toByte(), (this ushr 16).toByte(), (this ushr 24).toByte())
+        fun Short.le(): ByteArray = byteArrayOf(toByte(), (this.toInt() ushr 8).toByte())
+        val header = java.io.ByteArrayOutputStream()
+        header.write("RIFF".toByteArray()); header.write((36 + sampleCount).le()); header.write("WAVE".toByteArray())
+        header.write("fmt ".toByteArray()); header.write(16.le()); header.write(1.toShort().le())
+        header.write(1.toShort().le()); header.write(8_000.le()); header.write(8_000.le())
+        header.write(1.toShort().le()); header.write(8.toShort().le())
+        header.write("data".toByteArray()); header.write(sampleCount.le())
+        return header.toByteArray() + ByteArray(sampleCount) { (it % 200).toByte() }
+    }
+
+    private fun decodeFixture(value: String): ByteArray =
+        java.util.Base64.getDecoder().decode(value.trimIndent().replace("\n", ""))
+
+    // Односекундные файлы, фактически закодированные FFmpeg (Opus 48 кГц и Vorbis 32 кГц).
+    private val realWebMBytes = decodeFixture("""
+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
+""")
+
+    private val realOpusBytes = decodeFixture("""
+T2dnUwACAAAAAAAAAACcCo2YAAAAAHIzRYkBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAJwKjZgBAAAAKt99hwE+
+T3B1c1RhZ3MNAAAATGF2ZjU5LjI3LjEwMAEAAAAdAAAAZW5jb2Rlcj1MYXZjNTkuMzcuMTAwIGxpYm9wdXNPZ2dTAACAuwAAAAAA
+AJwKjZgCAAAA1pJVYzIoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKHiCArA17RGuAOVS
+zOarECFE/0Kruxyn7W7Di2kXZeYLIwubPZwtAD14qn6fV+MpvJkPhGiT4IpIcBUHeZeY1qhonKQ0BUY5RAlPduGTXEOleJ/5uWVe
+3pOkqs09hSCryKzwATnqoRJdzQchkTVc2gkePC4Ub9LAHXioy/ZZJf85AFd99pbSamLlhgTU1VdLsrL3vvAAzV2G0G2R2WkML/J4
+o0YxAEtcqoqBon9vXZ0yEl5105aWcYCkHFb1KT04wI/qrrMBwv1FeKD2djtwr9PoqZ84AWwqoi8ND1yAxoAiUTU8dLUOaVSps8xl
+iOQQQnicTzUW1BRkg2KYDFAKGY+wD1BqXpMlpdt5/M2hg4Ctn7cW5eQzv4V4nrFZaT60kmDANdsMfns0piqxjuNEPXRvyGvpB6Cx
+pXapxX/k62nVeKwxdlkl/zkAV33qqQv04fZKwmbYGsUCt71+3OjEPKFIyhexdxkmO0tBAaXQ4ef/g17yjwmeIgLbw+Edb9wkzDRr
+EEJGLKkRttht3OWayABLQQuh96kM389R3okg/nU+AT8rdrrXnF6E7fg/UAAAAAAAAAAAAAAASJ0E9ra46AWVpjPJkSk2QiszWdrO
+vJ3EEYK4yIjDdokfDv8cQ2D9wEtBBJzcmaDMq7WeQ/zvOGUUd2c9rQQtIYaoeeDFYXrBzCNp9AAAAABLQQKb9rKwk7qLTQkoEImh
+gBFDZtkHDIeFcc7fA2dC+lUS+JkeJAAASJsrH3WYSoMJHnXNtFnua8CR+tMtj5cajHb4HqY0SXslXMZrkH8igEsBnRqZ21bKi8xH
+Bh0Zb7Rx0VP8oIH+PtExgbuiSAxK3k5NpgY8GTBLQQKcQQyal7+qKspq8NzfqWhv72TqhxiigPAJtVjRVWbfGtbQVAAASJ0+Npqk
+aT4g0x142/CN/6AFfblytioUQI5gt+m1NxP+xO/6r0nqYEick5G0HL+omynxtR+BUU5EXsEzK1bv8+pwrL2me20w//6cM1GsXoBI
+mysfcy3SMTOzIXMUwLcbq9G73KcVFNN8F9xhbNwTMpqTLFj+/4i4mPUsP4CvfWXtvN6nVT+9RYR7Rt5ObQoACPgAKQ6AINYNLeGL
++rsJ7Zi0Zp54MqLKW6fmUvLV8jcvB2touKTtnV9ta1Rgu/I9GEYSO0q+F66YsaHoSEq4OUjKc/kKElTLGBeH3W2Tp0jR4ZWvcDEI
+4aXOhxwATkmumKyntaw1feMDdB8y1H6LO4qkpvHVryYsGfh8s80ZCDOYbZ6FOHV1rpiv6nRPkVLsJkgRVpdcewW+LuvkGGrAXtON
+nIlXrxiY+mAH7CLHO66YrWkHh7z7TvpCQk55/hztnVYXfpAgtbiGthuI5zoyvyyes0fD7GGumKyqEmL8cATFdwG3zrZoz4YxLQp7
+3ZPfv0WW5BgxgxdBx6v3vZohrpiwTc8qCX7ZTR6BsOdgAuaY1bJ5voOnosnhm69wMQjhpc6HHEb2ea6YrW3Bo5kP7AVp20GLNLbF
+bI3tPqdXl3Wdr1lnmjIQZyg5noeIdUWumK/qdE+a3gekO3MlvvvBlui7fGKlJrQL2nGzkRkTGJj6YAfsnsc7rpitaQc2xoMvg9Vy
+7Ort6Shkw6ZHY/Fh5q1sPRHOdGV+TZizRMSsYa6YrKoSY0fLpUhGVxuEnpGPaQqEfK1v2e/fostyDBjBi6DjDNR7NEOumLBm8Q5q
+q3NhlZjwjYBbvtapF9duS6dI0eGbr3AxCOGlzoccRvZJrpisp7WdUFeXKeIzWBiNKNI0mX6fU6r6iwbcfLPNGQgzmG2eh4h1da6Y
+r+p0T5GUc4nxhc0LzPeSWQHM4qUmtARMcbORGRMYmPpgB+wixzuumK1pBzaDh2rdxahuKGTgWAiHhEVn4sPNWth6I5zoyvybMT+L
+0nYxrpisqhJjR8ulSEZXG4SeM9hBy8Skvc0R78zxy3IMGMGLoOMM1Hs0Qa6YsGbxDl8masKVk/j01TBSmLGHW6zrzosnhm69wMQj
+hqIzBMazeyWumKyntZ2CCJ4KbvGqpEGScAsiHT4rw4EWDPw5Z5oyEGcoOZ6EiHV1rpiv6nRPmpsNqF7WaaQydZvLDXgUlGmgb3ON
+nIlXrxiY+mAH7K7HO66YrWkHNsaDL4PVcuzp5UtGZNHkaxPxYeatbDcRznRlfk2Ys0SkrGGumKyqEBi+74lxxrBp6Jbixd0KtJWo
+lKnvzPPLcgwYwYug4wzXe0RDrpiwZvEOaqtzYZWY8I2AWclaB7fQR7unCPnhm69wMQjhpc6HHEb2Sa6YrKe1nVBXlyniM1gYjRyk
+x31+n4PBwLrI3AyzzRkIM5htnoeIdXWumK/qdE+a3gekO3MlvvvBlwRVx2KlDXyb2nGzkRkTGJj6YAfsnsc7rpitaQc2xoMvg9Vy
+7Ort6Shk0eRrE/Fh5q1sPRHOdGV+TZizRKSsYa6YrKoSY0fLpUhGVxuEntAL9qK0lbU4ee/SeUtyDBjBi6DjDNR7NEGumLBm8Q5q
+q3NhlZjwjYBawrBgg0nPvZ0+SeGbr3AxCOGlzocdRvZJrpisp7WeM/uMD/17pzUMxNDNyx3j08O8iwTuQrPNGQgzmG2eh+h1da6Y
+r+p0T5reB6Q7cyb1RLGVqFeBlwLqfJRMcbORFRMYmPpgB+wOxzuuT2dnUwAEuLwAAAAAAACcCo2YAwAAAKRVOmgBKNi1N5rk1dbs
+ZCP20ns1Zl0e7W+0leZ8krJ3kaDfbI+iYJm6tUieQKw=
+""")
+
+    private val realVorbisBytes = decodeFixture("""
+T2dnUwACAAAAAAAAAADa7szQAAAAAAQgCdsBHgF2b3JiaXMAAAAAAQB9AAAAAAAAEKQAAAAAAAC4AU9nZ1MAAAAAAAAAAAAA2u7M
+0AEAAAANIPVYD0D/////////////////MgN2b3JiaXMNAAAATGF2ZjU5LjI3LjEwMAEAAAAfAAAAZW5jb2Rlcj1MYXZjNTkuMzcu
+MTAwIGxpYnZvcmJpcwEFdm9yYmlzH0JDVgEAAAEAGGNUKUaZUtJKiRlzlDFGmWKSSomlhBZCSJ1zFFOpOdeca6y5tSCEEBpTUCkF
+mVKOUmkZY5ApBZlSEEtJJXQSOiedYxBbScHWmGuLQbYchA2aUkwpxJRSikIIGVOMKcWUUkpCByV0DjrmHFOOSihBuJxzq7WWlmOL
+qXSSSuckZExCSCmFkkoHpVNOQkg1ltZSKR1zUlJqQegghBBCtiCEDYLQkFUAAAEAwEAQGrIKAFAAABCKoRiKAoSGrAIAMgAABKAo
+juIojiM5kmNJFhAasgoAAAIAEAAAwHAUSZEUybEkS9IsS9NEUVV91TZVVfZ1Xdd1Xdd1IDRkFQAAAQBASKeZpRogwgxkGAgNWQUA
+IAAAAEYowhADQkNWAQAAAQAAYig5iCa05nxzjoNmOWgqxeZ0cCLV5kluKubmnHPOOSebc8Y455xzinJmMWgmtOaccxKDZiloJrTm
+nHOexOZBa6q05pxzxjmng3FGGOecc5q05kFqNtbmnHMWtKY5ai7F5pxzIuXmSW0u1eacc84555xzzjnnnHOqF6dzcE4455xzovbm
+Wm5CF+eccz4Zp3tzQjjnnHPOOeecc84555xzgtCQVQAAEAAAQRg2hnGnIEifo4EYRYhpyKQH3aPDJGgMcgqpR6OjkVLqIJRUxkkp
+nSA0ZBUAAAgAACGEFFJIIYUUUkghhRRSiCGGGGLIKaecggoqqaSiijLKLLPMMssss8wy67CzzjrsMMQQQwyttBJLTbXVWGOtueec
+aw7SWmmttdZKKaWUUkopCA1ZBQCAAAAQCBlkkEFGIYUUUoghppxyyimooAJCQ1YBAIAAAAIAAAA8yXNER3RER3RER3RER3REx3M8
+R5RESZRESbRMy9RMTxVV1ZVdW9Zl3fZtYRd23fd13/d149eFYVmWZVmWZVmWZVmWZVmWZVmC0JBVAAAIAACAEEIIIYUUUkghpRhj
+zDHnoJNQQiA0ZBUAAAgAIAAAAMBRHMVxJEdyJMmSLEmTNEuzPM3TPE30RFEUTdNURVd0Rd20RdmUTdd0Tdl0VVm1XVm2bdnWbV+W
+bd/3fd/3fd/3fd/3fd/3dR0IDVkFAEgAAOhIjqRIiqRIjuM4kiQBoSGrAAAZAAABACiKoziO40iSJEmWpEme5VmiZmqmZ3qqqAKh
+IasAAEAAAAEAAAAAACia4imm4imi4jmiI0qiZVqipmquKJuy67qu67qu67qu67qu67qu67qu67qu67qu67qu67qu67qu67ouEBqy
+CgCQAADQkRzJkRxJkRRJkRzJAUJDVgEAMgAAAgBwDMeQFMmxLEvTPM3TPE30RE/0TE8VXdEFQkNWAQCAAAACAAAAAAAwJMNSLEdz
+NEmUVEu1VE21VEsVVU9VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU1TdM0TSA0ZCUAAAQAwGKNweUgISUl5d4QwhCT
+njEmIbVeIQSRkt4xBhWDnjKiDHLeQuMQgx4IDVkRAEQBAADGIMcQc8g5R6mTEjnnqHSUGuccpY5SZynFmGLNKJXYUqyNc45SR62j
+lGIsLXaUUo2pxgIAAAIcAAACLIRCQ1YEAFEAAIQxSCmkFGKMOaecQ4wp55hzhjHmHHOOOeegdFIq55x0TkrEGHOOOaecc1I6J5Vz
+TkonoQAAgAAHAIAAC6HQkBUBQJwAgEGSPE/yNFGUNE8URVN0XVE0XdfyPNX0TFNVPdFUVVNVbdlUVVmWPM80PdNUVc80VdVUVVk2
+VVWWRVXVbdN1ddt0Vd2Wbdv3XVsWdlFVbd1UXds3Vdf2Xdn2fVnWdWPyPFX1TNN1PdN0ZdV1bVt1XV33TFOWTdeVZdN1bduVZV13
+Zdn3NdN0XdNVZdl0Xdl2ZVe3XVn2fdN1hd+VZV9XZVkYdl33hVvXleV0Xd1XZVc3Vln2fVvXheHWdWGZPE9VPdN0Xc80XVd1XV9X
+XdfWNdOUZdN1bdlUXVl2Zdn3XVfWdc80Zdl0Xds2XVeWXVn2fVeWdd10XV9XZVn4VVf2dVnXleHWbeE3Xdf3VVn2hVeWdeHWdWG5
+dV0YPlX1fVN2heF0Zd/Xhd9Zbl04ltF1fWGVbeFYZVk5fuFYlt33lWV0XV9YbdkYVlkWhl/4neX2feN4dV0Zbt3nzLrvDMfvpPvK
+09VtY5l93VlmX3eO4Rg6v/Djqaqvm64rDKcsC7/t68az+76yjK7r+6osC78q28Kx677z/L6wLKPs+sJqy8Kw2rYx3L5uLL9wHMtr
+68ox675RtnV8X3gKw/N0dV15Zl3H9nV040c4fsoAAIABBwCAABPKQKEhKwKAOAEAjySJomRZoihZliiKpui6omi6rqRppqlpnmla
+mmeapmmqsimarixpmmlanmaamqeZpmiarmuapqyKpinLpmrKsmmasuy6sm27rmzbomnKsmmasmyapiy7sqvbruzquqRZpql5nmlq
+nmeapmrKsmmarqt5nmp6nmiqniiqqmqqqq2qqixbnmeamuippieKqmqqpq2aqirLpqrasmmqtmyqqm27quz6sm3rummqsm2qpi2b
+qmrbruzqsizbui9pmmlqnmeamueZpmmasmyaqitbnqeaniiqquaJpmqqqiybpqrKlueZqieKquqJnmuaqirLpmraqmmatmyqqi2b
+pirLrm37vuvKsm6qqmybqmrrpmrKsmzLvu/Kqu6KpinLpqrasmmqsi3bsu/Lsqz7omnKsmmqsm2qqi7Lsm0bs2z7umiasm2qpi2b
+qirbsi37uizbuu/Krm+rqqzrsi37uu76rnDrujC8smz7qqz6uivbum/rMtv2fUTTlGVTNW3bVFVZdmXZ9mXb9n3RNG1bVVVbNk3V
+tmVZ9n1Ztm1hNE3ZNlVV1k3VtG1Zlm1htmXhdmXZt2Vb9nXXlXVf133j12Xd5rqy7cuyrfuqq/q27vvCcOuu8AoAABhwAAAIMKEM
+FBqyEgCIAgAAjGGMMQiNUs45B6FRyjnnIGTOQQghlcw5CCGUkjkHoZSUMucglJJSCKGUlFoLIZSUUmsFAAAUOAAABNigKbE4QKEh
+KwGAVAAAg+NYlueZomrasmNJnieKqqmqtu1IlueJommqqm1bnieKpqmqruvrmueJommqquvqumiapqmqruu6ui6aoqmqquu6sq6b
+pqqqriu7suzrpqqqquvKriz7wqq6rivLsm3rwrCqruvKsmzbtm/cuq7rvu/7wpGt67ou/MIxDEcBAOAJDgBABTasjnBSNBZYaMhK
+ACADAIAwBiGDEEIGIYSQUkohpZQSAAAw4AAAEGBCGSg0ZEUAECcAABhDKaSUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJIKaWU
+UkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKqaSUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWU
+UkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWU
+UkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWU
+UkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKZVSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRS
+SimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUkoppZRSSimllFJKKaWUUgoAkIpwAJB6MKEMFBqyEgBIBQAA
+jFFKKcacgxAx5hhj0EkoKWLMOcYclJJS5RyEEFJpLbfKOQghpNRSbZlzUlqLMeYYM+ekpBRbzTmHUlKLseaaa+6ktFZrrjXnWlqr
+Ndecc825tBZrrjnXnHPLMdecc8455xhzzjnnnHPOBQDgNDgAgB7YsDrCSdFYYKEhKwGAVAAAAhmlGHPOOegQUow55xyEECKFGHPO
+OQghVIw55xx0EEKoGHPMOQghhJA55xyEEEIIIXMOOugghBBCBx2EEEIIoZTOQQghhBBKKCGEEEIIIYQQOgghhBBCCCGEEEIIIYRS
+SgghhBBCCaGUUAAAYIEDAECADasjnBSNBRYashIAAAIAgByWoFLOhEGOQY8NQcpRMw1CTDnRmWJOajMVU5A5EJ10EhlqQdleMgsA
+AIAgACDABBAYICj4QgiIMQAAQYjMEAmFVbDAoAwaHOYBwANEhEQAkJigSLu4gC4DXNDFXQdCCEIQglgcQAEJODjhhife8IQbnKBT
+VOogAAAAAAAOAOABAOCgACIimquwuMDI0Njg6PAIAAAAAAAaAPgAADg+gIiI5iosLjAyNDY4OjwCAAAAAAAAAACAgIAAAAAAAEAA
+AACAgE9nZ1MABAB9AAAAAAAA2u7M0AIAAAC9rW8/IRYtICAgICEgICAgICAgICAgICAgISAgICAhICAgICAkV1QxeU1rAAQAAPCX
+AboPIT0fXbxWFA86KuvcKQA6+FkBAAkXAAAAAAAAAACA+XwOdwdJ6/G/++/49PSagYfzG+ovIAF+KpvwIQAC/j1AfXBSAAAAAAAA
+AAAAAO4KAADA4u6LBH4qm/AhAAL+XaA+OCkAAAAAAAAAAAAAqwEAACCJ000Afiqb8CEAAv5doD44KQAAAAAAAAAAAAC9AQAABX+X
+TQB+KpvwIQAC/j1AfXBSAAAAAAAAAAAAAM4KAABA5e4ZAH4qm+ghAErw9wLnY3BSAAAAAAAAAAAAAJ5zAAAA4+6dAH4qm/AhAAL+
+PcD5CJwUAAAAAAAAAAAAgOcCAAAw7j4Ffiqb8CEAAv49QH1wUgAAAAAAAAAAAACeWwAAAMYHb2V+KpvwIQAC/j1AfXBSAAAAAAAA
+AAAAAHoNAADAPrfWCH4qm+ghAErw9wLnY3BSAAAAAAAAAAAAANQAABCgnakRfiqb8CEAAv49QH1wUgAAAAAAAAAAAADuGgAAQG9z
+hxF+KpvwIQAC/j1AfXBSAAAAAAAAAAAAAD4jAAAAi+qHDH4qm/AhAAL+PcD5CJwUAAAAAAAAAAAAgE8HAACwqL4Cfiqb8CEAAv49
+QH1wUgAAAAAAAAAAAAA+7QAAABbVbwl+KpvwIQAC/j1AfXBSAAAAAAAAAAAAAO4KAABAe7zFAH4qm+ghAErw9wLnY3BSAAAAAAAA
+AAAAAFQAAFAQCxMDfiqb8CEAAv49QH1wUgAAAAAAAAAAAAB6BQAAwJ9bZwB+KpvwIQAC/j1AfXBSAAAAAAAAAAAAAJ6zAAAAxnfv
+JH4qm/AhAAL+PcD5CJwUAAAAAAAAAAAAgOcCAAAw7j4Dfiqb6CEASvD3An3E4KQAAAAAAAAAAAAAPDcAAADG3VsFfiqb8CEAAv49
+QH1wUgAAAAAAAAAAAADOGgAAQOXuGwF+KpvwIQAC/l2gPjgpAAAAAAAAAAAAAL0JAAAB9kGrKX4qm+AhAArw7wI5DE4KAAAAAAAA
+AAAAwGoCAEBApoUpfiqb8CEAAv49QH1wUgAAAAAAAAAAAADuGgAAQHf3mRF+KpvoIQBK8PcC52NwUgAAAAAAAAAAAAA+QwAAAAfu
+hwJ+KpvoIQBK8PcC52NwUgAAAAAAAAAAAAA+AwAAAAf8Fn4qm/AhAAL+PUB9cFIAAAAAAAAAAAAA7goAAMDi7osEfiqb8CEAAv5d
+oD44KQAAAAAAAAAAAACrAQAAIInTTQB+KpvwIQAC/l2gPjgpAAAAAAAAAAAAAL0BAAAFf5dNAH4qm/AhAAL+PUB9cFIAAAAAAAAA
+AAAAzgoAAEDl7hkAXirr5CEARhBaUBSAkwIAAAAAAAAAAABwzgGQc7lOZB3d8soDPolquVUAOTuecAMu9kQP6MeTgIkqAAAQY/Bp
+u32G222fr8cwmMJAwBCgr+ajvLadshwpfq3ZKWs7r/h1xX5bu/PWX2t2shyv+FY2wmPxdECHBzzgAUAD
+""")
+
+    @Test
+    fun realWebMPassesTaggingStrictSaveAndLibraryScanWithoutByteChanges() {
+        val tempDir = java.nio.file.Files.createTempDirectory("verified_real_webm").toFile()
+        try {
+            val tagged = io.github.audiz.util.AudioMetadataTagger.embedMetadata(
+                realWebMBytes, "webm", "Track", "Artist", "Album", "2026", null,
+            )
+            assertTrue(realWebMBytes.contentEquals(tagged), "WebM нельзя начинать с ID3")
+            val info = saveVerifiedTrackFile(
+                tempDir.absolutePath, "Artist", "Artist — Track.webm", tagged,
+            )
+            assertTrue(info.isValid, info.error.orEmpty())
+            assertEquals("WebM", info.format)
+            assertTrue(info.durationMs in 950L..1_100L, "WebM duration=${info.durationMs}")
+            assertTrue(File(info.path).readBytes().contentEquals(realWebMBytes))
+
+            val paths = scanDownloadedTrackPaths(tempDir.absolutePath)
+            assertEquals(listOf(info.path.replace('\\', '/')), paths)
+            val tracks = scanDownloadedTracks(tempDir.absolutePath)
+            assertEquals(1, tracks.size)
+            assertEquals("Track", tracks.single().title)
+            assertTrue(tracks.single().durationMs in 950L..1_100L)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun realOggDurationsAndTaggingAreSafeEvenWithPartFileNames() {
+        val tempDir = java.nio.file.Files.createTempDirectory("verified_real_ogg").toFile()
+        try {
+            val fixtures = listOf(
+                Triple("opus", realOpusBytes, "Opus/Ogg"),
+                Triple("ogg", realVorbisBytes, "Ogg"),
+            )
+            for ((extension, bytes, expectedFormat) in fixtures) {
+                val part = File(tempDir, ".network-$extension.part")
+                part.writeBytes(bytes)
+                val partDuration = io.github.audiz.util.AudioHeaderParser.extractAudioDuration(part)
+                assertTrue(partDuration in 900L..1_100L, "$extension .part duration=$partDuration")
+
+                val tagged = io.github.audiz.util.AudioMetadataTagger.embedMetadata(
+                    bytes, extension, "Track $extension", "Artist", "Album", "2026", null,
+                )
+                assertTrue(bytes.contentEquals(tagged), "$extension нельзя начинать с ID3")
+                val info = saveVerifiedTrackFile(
+                    tempDir.absolutePath, "Artist", "Artist — Track.$extension", tagged,
+                )
+                assertTrue(info.isValid, "$extension: ${info.error}")
+                assertEquals(expectedFormat, info.format)
+                assertTrue(info.durationMs in 900L..1_100L, "$extension duration=${info.durationMs}")
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun webmAndLegacyMp4AreListedResolvedDeletedAndCleared() {
+        val tempDir = java.nio.file.Files.createTempDirectory("webm_mp4_library").toFile()
+        try {
+            val webmInfo = saveVerifiedTrackFile(
+                tempDir.absolutePath, "Artist", "Artist — Track.webm", realWebMBytes,
+            )
+            assertTrue(webmInfo.isValid, webmInfo.error.orEmpty())
+            saveTrackFile(
+                tempDir.absolutePath, "Artist", "Artist — Legacy.mp4", "old mp4 placeholder".toByteArray(),
+            )
+            val artistDir = File(tempDir, "Artist")
+            assertEquals(2, scanDownloadedTrackPaths(tempDir.absolutePath).size)
+            assertEquals(2, scanDownloadedTracks(tempDir.absolutePath).size)
+            assertEquals(2, listFolderContents(artistDir.absolutePath, tempDir.absolutePath).tracks.size)
+
+            assertTrue(deleteTrackFile(tempDir.absolutePath, "Artist", "Track", webmInfo.path))
+            assertTrue(deleteTrackFile(tempDir.absolutePath, "Artist", "Legacy", null))
+
+            saveTrackFile(tempDir.absolutePath, "Artist", "Artist — Track.webm", realWebMBytes)
+            saveTrackFile(tempDir.absolutePath, "Artist", "Artist — Legacy.mp4", "old".toByteArray())
+            assertEquals(2, clearAllDownloadedMusic(tempDir.absolutePath))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun temporaryAudioFileKeepsRealExtensionAndDoesNotHideTheFile() {
+        val parent = File("/music/LQ/Artist")
+        val fixtures = mapOf(
+            "Artist — Track.mp3" to "Artist — Track.123.part.mp3",
+            "Artist — Track.webm" to "Artist — Track.123.part.webm",
+            "Artist — Track.ogg" to "Artist — Track.123.part.ogg",
+        )
+        for ((finalName, expectedName) in fixtures) {
+            val output = File(parent, finalName)
+            val temporary = temporaryAudioFile(output, nonce = 123L)
+            assertEquals(parent.absolutePath, temporary.parentFile.absolutePath)
+            assertEquals(expectedName, temporary.name)
+            assertEquals(output.extension, temporary.extension)
+            assertFalse(temporary.name.startsWith("."), "Имя не должно начинаться со скрытой точки")
+            assertFalse(temporary.name.endsWith(".part"), "Последним суффиксом должно быть аудиорасширение")
+        }
+    }
+
+    @Test
+    fun webmPermissionFailureFallsBackToAppStorageInsteadOfSamePublicFolder() {
+        val publicRoot = "/storage/emulated/0/Music/YandexDownloader"
+        val appRoot = "/storage/emulated/0/Android/data/io.github.audiz/files/Music/YandexDownloader"
+        val fallback = selectStorageFallbackBase(
+            basePath = "$publicRoot/LQ",
+            defaultRoot = publicRoot,
+            additionalRoots = listOf(publicRoot, appRoot),
+        )
+        assertEquals(File(appRoot, "LQ").absolutePath, fallback)
+    }
+
+    @Test
+    fun temporaryJsonCacheFileIsVisibleAndKeepsJsonExtension() {
+        val target = File("/storage/emulated/0/Music/YandexDownloader/playlists_cache/_user_playlists.json")
+        val temporary = temporaryTextFile(target, nonce = 123L)
+        assertEquals(target.parentFile.absolutePath, temporary.parentFile.absolutePath)
+        assertEquals("_user_playlists.123.tmp.json", temporary.name)
+        assertFalse(temporary.name.startsWith("."))
+        assertEquals("json", temporary.extension)
+    }
+
+    @Test
+    fun atomicJsonCacheWriteCreatesAndOverwritesWithoutHiddenOrStaleTemporaryFiles() {
+        val tempDir = java.nio.file.Files.createTempDirectory("json_cache_atomic").toFile()
+        try {
+            val target = File(tempDir, "playlists_cache/_user_playlists.json")
+            assertTrue(writeTextFileAtomic(target.absolutePath, "first"))
+            assertEquals("first", target.readText())
+            assertTrue(writeTextFileAtomic(target.absolutePath, "second"))
+            assertEquals("second", target.readText())
+            assertEquals(
+                listOf("_user_playlists.json"),
+                target.parentFile.listFiles().orEmpty().map { it.name },
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun verifiedTrackSaveRejectsHtmlAndLeavesNoFinalOrPartFile() {
+        val tempDir = java.nio.file.Files.createTempDirectory("verified_audio_reject").toFile()
+        try {
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                saveVerifiedTrackFile(tempDir.absolutePath, "Artist", "Artist — Track.mp3", "<html>Cloudflare</html>".toByteArray())
+            }
+            assertFalse(File(tempDir, "Artist/Artist — Track.mp3").exists())
+            assertTrue(File(tempDir, "Artist").listFiles().orEmpty().none { ".part" in it.name })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun verifiedTrackSavePublishesReadableWavAndReportsEstimatedBitrate() {
+        val tempDir = java.nio.file.Files.createTempDirectory("verified_audio_success").toFile()
+        try {
+            val info = saveVerifiedTrackFile(tempDir.absolutePath, "Artist", "Artist — Track.wav", validWavBytes())
+            assertTrue(info.isValid, info.error.orEmpty())
+            assertEquals("WAV", info.format)
+            assertEquals(1_000L, info.durationMs)
+            assertEquals(64, info.estimatedBitrateKbps)
+            assertTrue(File(info.path).isFile)
+            assertTrue(File(info.path).parentFile.listFiles().orEmpty().none { ".part" in it.name })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun wrongDurationDoesNotReplaceExistingTrack() {
+        val root = java.nio.file.Files.createTempDirectory("duration_guard").toFile()
+        try {
+            val file = File(root, "Artist/Artist — Song.wav")
+            file.parentFile.mkdirs()
+            val old = validWavBytes(16000)
+            file.writeBytes(old)
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                saveVerifiedTrackFile(root.absolutePath, "Artist", file.name, validWavBytes(), 180_000L)
+            }
+            assertTrue(old.contentEquals(file.readBytes()))
+            assertEquals(listOf(file), file.parentFile.listFiles().orEmpty().toList())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun testScanDownloadedTracks() {
-        val defaultDir = getDefaultMusicDir()
-        println("Testing scan on default directory: $defaultDir")
-        val tracks = scanDownloadedTracks(defaultDir)
-        println("Found ${tracks.size} tracks from disk:")
-        tracks.forEachIndexed { i, track ->
-            val artist = track.artists.firstOrNull()?.name ?: "Unknown"
-            val album = track.albums.firstOrNull()?.title ?: ""
-            println("  #${i + 1}: $artist — ${track.title} [${track.durationMs}ms] ($album) id=${track.id}")
+        val tempDir = java.nio.file.Files.createTempDirectory("scan_downloaded_test").toFile()
+        try {
+            val artistDir = File(tempDir, "Test Artist").apply { mkdirs() }
+            File(artistDir, "Test Artist — First Song.mp3").writeBytes("ID3dummycontent".toByteArray())
+            // Повреждённые метаданные не должны прерывать обход остальных файлов.
+            File(artistDir, "Test Artist — Broken Song.flac").writeBytes(
+                byteArrayOf('f'.code.toByte(), 'L'.code.toByte(), 'a'.code.toByte(), 'C'.code.toByte(), 0x7F)
+            )
+            val tracks = scanDownloadedTracks(tempDir.absolutePath)
+            assertEquals(2, tracks.size)
+            assertTrue(tracks.all { it.id.startsWith("local:") })
+            assertTrue(tracks.all { it.title.isNotBlank() })
+            assertTrue(tracks.any { it.title == "First Song" })
+            assertTrue(tracks.any { it.title == "Broken Song" })
+        } finally {
+            tempDir.deleteRecursively()
         }
-        if (File(defaultDir).exists()) {
-            assertTrue(tracks.isNotEmpty(), "Tracks should not be empty if defaultDir exists")
-            assertTrue(tracks.all { it.id.startsWith("local:") }, "All tracks should have local: prefix")
-            assertTrue(tracks.all { it.title.isNotBlank() }, "All tracks should have non-blank title")
+    }
+
+    @Test
+    fun downloadedTorrentAppearsWithItsOwnPathEvenWhenTheTitleMatchesHQ() {
+        val root = java.nio.file.Files.createTempDirectory("downloaded_torrent").toFile()
+        try {
+            val files = listOf("Torrent/Album", "HQ/Artist").map { folder ->
+                File(root, "$folder/Artist — Song.wav").apply {
+                    parentFile.mkdirs()
+                    writeBytes(validWavBytes())
+                }
+            }
+            val tracks = scanDownloadedTracks(root.absolutePath)
+            assertEquals(files.map { it.absolutePath }.toSet(), tracks.map { it.realId }.toSet())
+            assertTrue(tracks.all { it.id == "local:${it.realId}" })
+        } finally {
+            root.deleteRecursively()
         }
     }
 
@@ -502,6 +873,11 @@ class MusicStorageTest {
             val windowsPath = "C:\\Users\\user\\Music\\The Beatles\\Yesterday.mp3"
             val resolvedWindows = resolveLocalPath(windowsPath)
             assertEquals(trackFile.absolutePath, resolvedWindows, "Should resolve Windows path to local file")
+
+            val webmTrack = File(artistDir, "Here Comes The Sun.webm")
+            webmTrack.writeBytes("dummy webm".toByteArray())
+            val staleMp3Path = "/home/user/Music/The Beatles/Here Comes The Sun.mp3"
+            assertEquals(webmTrack.absolutePath, resolveLocalPath(staleMp3Path))
 
             // 2. Non-existent file should return quickly without error
             val nonExistent = "/some/remote/path/Unknown Artist/NonExistent.mp3"

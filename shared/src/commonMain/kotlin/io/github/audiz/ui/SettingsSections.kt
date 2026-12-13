@@ -2,6 +2,8 @@
 
 package io.github.audiz.ui
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,7 +71,11 @@ internal enum class SettingsBlock {
     HomeBackgrounds,
     HomeSections,
     HomeFreshSource,
-    AiFilter;
+    AiFilter,
+    FckCensor,
+    Youtube,
+    Deezer,
+    RuTracker;
 
     @Composable
     fun Content(state: SettingsState, actions: SettingsActions) {
@@ -79,14 +85,7 @@ internal enum class SettingsBlock {
             Crossfade -> CrossfadeSettings(state, actions)
             DownloadQuality -> DownloadQualitySettings(state, actions)
             Theme -> ThemeSettings(state, actions)
-            Background -> BackgroundPatternSettings(
-                selectedPattern = state.backgroundPattern,
-                image = state.customWallpaper,
-                importing = state.isWallpaperImporting,
-                importError = state.wallpaperImportError,
-                onUpload = actions.onChooseWallpaper,
-                onSelect = actions.onSaveBackgroundPattern,
-            )
+            Background -> BackgroundPatternSettings(state, actions)
             InterfaceMode -> InterfaceModeSettings(state, actions)
             SpectrumVisualizer -> SpectrumVisualizerSettings(state, actions)
             TrackTitleMarquee -> TrackTitleMarqueeSettings(state, actions)
@@ -102,6 +101,13 @@ internal enum class SettingsBlock {
             HomeBackgrounds -> HomeBackgroundsSettings(state, actions)
             HomeSections -> HomeSectionsSettings(state, actions)
             HomeFreshSource -> HomeFreshSourceSettings(state, actions)
+            FckCensor -> FckCensorSettings(state, actions)
+            Youtube -> {
+                YoutubeEngineSettings()
+                YtmAccountBlock()
+            }
+            Deezer -> DeezerAccountBlock()
+            RuTracker -> RuTrackerAccountBlock(actions.onRuTrackerReady)
         }
     }
 }
@@ -446,34 +452,113 @@ private fun ThemeSettings(state: SettingsState, actions: SettingsActions) {
 }
 
 @Composable
-internal fun BackgroundPatternSettings(
-    selectedPattern: BackgroundPattern,
-    image: ImageBitmap? = null,
-    importing: Boolean = false,
-    importError: String? = null,
-    onUpload: () -> Unit = {},
-    onSelect: (BackgroundPattern) -> Unit,
-) {
-    Text("Фон", style = MaterialTheme.typography.labelLarge)
-    Spacer(Modifier.height(8.dp))
-    OutlinedButton(
-        onClick = onUpload,
-        enabled = !importing,
-        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+private fun BackgroundPatternSettings(state: SettingsState, actions: SettingsActions) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    val image = state.customWallpaper
+    val importing = state.isWallpaperImporting
+    val selectedPattern = state.backgroundPattern
+    val usingPhoto = selectedPattern == BackgroundPattern.CustomImage
+    val shape = RoundedCornerShape(10.dp)
+
+    Text("Однотонный фон", style = MaterialTheme.typography.labelLarge)
+    Spacer(Modifier.height(6.dp))
+    BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+        val columns = when {
+            maxWidth >= 488.dp -> 8
+            maxWidth >= 232.dp -> 4
+            else -> 2
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            maxItemsInEachRow = columns,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for (choice in AppBackgroundColor.entries) {
+                val selected = selectedPattern == BackgroundPattern.Plain && choice == state.backgroundColor
+                Column(
+                    Modifier.weight(1f).clip(shape)
+                        .selectable(selected, enabled = !importing, role = Role.RadioButton) {
+                            actions.onSaveBackgroundColor(choice)
+                        }
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        Modifier.size(38.dp)
+                            .background(choice.color(isDark), CircleShape)
+                            .border(if (selected) 2.dp else 1.dp,
+                                if (selected) colors.primary else colors.outline, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) Icon(Icons.Filled.Check, null, Modifier.size(20.dp), tint = colors.onBackground)
+                    }
+                    Text(choice.label(isDark), style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            when {
+        if (image != null) {
+            Row(
+                Modifier.height(48.dp).clip(shape)
+                    .background(colors.surfaceContainer)
+                    .border(if (usingPhoto) 2.dp else 1.dp, if (usingPhoto) colors.primary else colors.outline, shape)
+                    .selectable(usingPhoto, enabled = !importing, role = Role.RadioButton) {
+                        actions.onSaveBackgroundPattern(BackgroundPattern.CustomImage)
+                    }
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(48.dp, 32.dp).clip(RoundedCornerShape(5.dp))
+                    .backgroundPattern(BackgroundPattern.CustomImage, preview = true, image = image))
+                Text("Моё фото", style = MaterialTheme.typography.labelLarge)
+                if (usingPhoto) Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = colors.primary)
+            }
+        }
+        OutlinedButton(
+            onClick = actions.onChooseWallpaper, enabled = !importing,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Text(when {
                 importing -> "Загрузка изображения…"
                 image == null -> "Загрузить своё изображение"
-                else -> "Заменить изображение"
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+                else -> "Заменить фото"
+            }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
-    importError?.let {
-        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    state.wallpaperImportError?.let {
+        Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall)
     }
+    if (usingPhoto && image != null) {
+        Spacer(Modifier.height(8.dp))
+        Text("Затемнение фото", style = MaterialTheme.typography.labelLarge)
+        SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
+            val levels = listOf(0, 20, 40, 60, 80)
+            levels.forEachIndexed { index, level ->
+                SegmentedButton(
+                    selected = state.wallpaperDim == level,
+                    onClick = { actions.onSaveWallpaperDim(level) },
+                    shape = SegmentedButtonDefaults.itemShape(index, levels.size),
+                    icon = {},
+                    contentPadding = PaddingValues(horizontal = 2.dp),
+                ) { Text("$level%", maxLines = 1) }
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Text("Узоры", style = MaterialTheme.typography.labelLarge)
     Spacer(Modifier.height(8.dp))
     BoxWithConstraints(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
         val columns = when {
@@ -482,8 +567,6 @@ internal fun BackgroundPatternSettings(
             else -> 2
         }
         val gap = 8.dp
-        val colors = MaterialTheme.colorScheme
-        val shape = RoundedCornerShape(10.dp)
 
         FlowRow(
             modifier = Modifier.fillMaxWidth().selectableGroup(),
@@ -491,7 +574,9 @@ internal fun BackgroundPatternSettings(
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(gap),
         ) {
-            val patterns = BackgroundPattern.entries.filter { it != BackgroundPattern.CustomImage || image != null }
+            val patterns = BackgroundPattern.entries.filterNot {
+                it == BackgroundPattern.Plain || it == BackgroundPattern.CustomImage
+            }
             for (pattern in patterns) {
                 val selected = pattern == selectedPattern
                 Column(
@@ -502,7 +587,7 @@ internal fun BackgroundPatternSettings(
                             color = if (selected) colors.primary else colors.outlineVariant,
                             shape = shape,
                         )
-                        .selectable(selected = selected, enabled = !importing, role = Role.RadioButton) { onSelect(pattern) }
+                        .selectable(selected = selected, enabled = !importing, role = Role.RadioButton) { actions.onSaveBackgroundPattern(pattern) }
                         .pointerHoverIcon(PointerIcon.Hand)
                         .padding(5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -512,7 +597,7 @@ internal fun BackgroundPatternSettings(
                         modifier = Modifier.fillMaxWidth().height(60.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(colors.background)
-                            .backgroundPattern(pattern, preview = true, image = image),
+                            .backgroundPattern(pattern, preview = true),
                         contentAlignment = Alignment.TopEnd,
                     ) {
                         if (selected) {
@@ -546,7 +631,7 @@ private fun InterfaceModeSettings(state: SettingsState, actions: SettingsActions
     )
     Spacer(modifier = Modifier.height(4.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        for ((mode, label) in listOf("mobile" to "Мобильный", "desktop" to "ПК", "car" to "Автомобильный")) {
+        for ((mode, label) in listOf("mobile" to "Мобильный", "desktop" to "ПК", "car" to "Handheld")) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -670,88 +755,76 @@ private fun TrackTitleMarqueeSettings(state: SettingsState, actions: SettingsAct
 
 @Composable
 private fun DownloadFolderSettings(state: SettingsState, actions: SettingsActions) {
-    Text(
-        text = "Папка загрузки",
-        style = MaterialTheme.typography.labelLarge
-    )
-    Spacer(modifier = Modifier.height(4.dp))
+    val scope = rememberCoroutineScope()
+    var pathInput by remember(state.musicStoragePath) { mutableStateOf(state.musicStoragePath) }
+    var checking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
 
-    var pathInput by remember(state.musicStoragePath) {
-        mutableStateOf(state.musicStoragePath)
+    fun selectFolder(path: String) {
+        if (checking) return
+        val candidate = path.trim()
+        pathInput = candidate
+        checking = true
+        saved = false
+        error = false
+        scope.launch {
+            try {
+                if (withContext(io.github.audiz.DispatcherIO) { io.github.audiz.canWriteMusicFolder(candidate) }) {
+                    actions.onSaveMusicPath(candidate)
+                    saved = true
+                } else {
+                    error = true
+                }
+            } finally {
+                checking = false
+            }
+        }
     }
-    var pathSaved by remember { mutableStateOf(false) }
 
     OutlinedTextField(
         value = pathInput,
-        onValueChange = { pathInput = it; pathSaved = false },
-        label = { Text("Путь") },
+        onValueChange = {
+            pathInput = it
+            error = false
+            saved = false
+        },
+        enabled = !checking,
+        isError = error,
+        label = { Text("Папка загрузки") },
         singleLine = true,
-        trailingIcon = if (isPlatformPickerSupported) {
-            {
-                IconButton(
-                    onClick = {
-                        launchDirectoryPicker { picked ->
-                            if (!picked.isNullOrBlank()) {
-                                pathInput = picked
-                                actions.onSaveMusicPath(picked)
-                                pathSaved = true
-                            }
-                        }
-                    },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-                ) {
-                    Icon(Icons.Filled.FolderOpen, contentDescription = "Выбрать папку")
-                }
-            }
-        } else null,
-        modifier = Modifier.fillMaxWidth()
-    )
-    Spacer(modifier = Modifier.height(4.dp))
-    FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    )
+    Spacer(Modifier.height(6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (isPlatformPickerSupported) {
             OutlinedButton(
+                enabled = !checking,
                 onClick = {
-                    launchDirectoryPicker { picked ->
-                        if (!picked.isNullOrBlank()) {
-                            pathInput = picked
-                            actions.onSaveMusicPath(picked)
-                            pathSaved = true
-                        }
-                    }
+                    launchDirectoryPicker { picked -> if (!picked.isNullOrBlank()) selectFolder(picked) }
                 },
-                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
             ) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Обзор...", maxLines = 1, softWrap = false)
+                Spacer(Modifier.width(6.dp))
+                Text("Обзор…")
             }
         }
-        Button(
-            onClick = {
-                actions.onSaveMusicPath(pathInput)
-                pathSaved = true
-            },
-            enabled = pathInput.isNotBlank() && pathInput != state.musicStoragePath,
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-        ) {
-            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Сохранить путь", maxLines = 1, softWrap = false)
-        }
-        if (pathSaved) {
-            Text(
-                text = "✅ Сохранено!",
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                softWrap = false
-            )
+        if (pathInput.trim() != state.musicStoragePath && pathInput.isNotBlank()) {
+            Button(onClick = { selectFolder(pathInput) }, enabled = !checking) {
+                Text("Сохранить путь")
+            }
         }
     }
+    Text(
+        when {
+            checking -> "Проверяем запись…"
+            error -> "Нет доступа для записи. Выберите существующую папку внутри Music. Текущая папка — ${state.musicStoragePath}"
+            saved -> "Папка сохранена. Старые файлы останутся на месте."
+            else -> "Музыка попадёт в HQ или LQ, файлы раздач — в Torrent. Смена папки не переносит старые файлы."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -759,19 +832,19 @@ private fun YandexAccountSettings(state: SettingsState, actions: SettingsActions
     val uriHandler = LocalUriHandler.current
 
     Text(
-        text = "Авторизация в Яндекс Музыке (OAuth)",
+        text = "Вход в Яндекс Музыку",
         style = MaterialTheme.typography.labelLarge
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
-        text = "1. Нажмите кнопку, чтобы открыть страницу авторизации в Яндекс в браузере.\n2. После подтверждения доступа скопируйте ссылку из адресной строки (или access_token) и вставьте ниже:",
+        text = "После входа в браузере скопируйте ссылку из адресной строки и вставьте её сюда. Не передавайте ссылку другим людям.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     Spacer(modifier = Modifier.height(6.dp))
 
     var tokenInput by remember(state.currentAccessToken) {
-        mutableStateOf(state.currentAccessToken)
+        mutableStateOf("")
     }
 
     Row(
@@ -782,7 +855,7 @@ private fun YandexAccountSettings(state: SettingsState, actions: SettingsActions
             onClick = { uriHandler.openUri(YandexCookieService.OAUTH_AUTH_URL) },
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
         ) {
-            Text("🌐 1. Получить токен в браузере")
+            Text(if (state.currentAccessToken.isBlank()) "Войти в браузере" else "Сменить аккаунт в браузере")
         }
     }
 
@@ -794,10 +867,9 @@ private fun YandexAccountSettings(state: SettingsState, actions: SettingsActions
             tokenInput = it
             actions.onClearAuthStatus()
         },
-        label = { Text("OAuth access_token или ссылка из адресной строки") },
-        placeholder = { Text("https://music.yandex.ru/#access_token=AQAAAA... или AQAAAA...") },
-        singleLine = false,
-        maxLines = 3,
+        label = { Text("Ссылка после входа или токен") },
+        singleLine = true,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
         modifier = Modifier.fillMaxWidth()
     )
 
@@ -812,14 +884,14 @@ private fun YandexAccountSettings(state: SettingsState, actions: SettingsActions
             onClick = {
                 actions.onSaveToken(tokenInput) { success ->
                     if (success) {
-                        tokenInput = state.currentAccessToken
+                        tokenInput = ""
                     }
                 }
             },
             enabled = tokenInput.isNotBlank(),
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
         ) {
-            Text("💾 2. Сохранить токен", maxLines = 1, softWrap = false)
+            Text("Подключить аккаунт", maxLines = 1, softWrap = false)
         }
 
         if (state.authStatusMessage != null) {
@@ -1062,7 +1134,7 @@ private fun StorageSettings(state: SettingsState, actions: SettingsActions) {
             onDismissRequest = { showDeleteAllConfirmation = false },
             title = { Text("Удаление всей музыки") },
             text = {
-                Text("Вы действительно хотите удалить все скачанные аудиофайлы из папки хранения музыки? Это действие нельзя отменить.")
+                Text("Будут удалены все аудиофайлы в папке загрузок и её подпапках, включая добавленные вручную. Отменить удаление нельзя.")
             },
             confirmButton = {
                 Button(
@@ -1100,7 +1172,7 @@ private fun SupportSettings(actions: SettingsActions) {
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = "Звезда на GitHub помогает развитию YamSync",
+            text = "Поддержать исходный проект YamSync на GitHub",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

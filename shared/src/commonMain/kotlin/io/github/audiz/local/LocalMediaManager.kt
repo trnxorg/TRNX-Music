@@ -11,6 +11,7 @@ import io.github.audiz.getTracksFromLocalPaths
 import io.github.audiz.isDirectory
 import io.github.audiz.loadAppConfig
 import io.github.audiz.localFileExists
+import io.github.audiz.resolveLocalPath
 import io.github.audiz.listFolderContents
 import io.github.audiz.models.CustomMediaSource
 import io.github.audiz.models.FolderListing
@@ -36,7 +37,7 @@ class LocalMediaManager {
     var statusMessage by mutableStateOf<String?>(null)
 
     companion object {
-        val SUPPORTED_AUDIO_EXTENSIONS = setOf("mp3", "flac", "m4a", "aac", "opus", "wav", "ogg")
+        val SUPPORTED_AUDIO_EXTENSIONS = setOf("mp3", "flac", "m4a", "mp4", "aac", "opus", "wav", "ogg", "webm")
     }
 
     init {
@@ -175,23 +176,17 @@ class LocalMediaManager {
 
     fun parseM3uFile(m3uPath: String): List<String> {
         val content = readTextFile(m3uPath) ?: return emptyList()
-        val dir = m3uPath.substringBeforeLast('/', "")
-        val result = mutableListOf<String>()
-
-        content.lineSequence().forEach { line ->
-            val trimmed = line.trim()
-            if (trimmed.isNotBlank() && !trimmed.startsWith("#")) {
-                val fullPath = if (!trimmed.startsWith("/") && !trimmed.contains(":\\")) {
-                    if (dir.isNotEmpty()) "$dir/$trimmed" else trimmed
-                } else {
-                    trimmed
-                }
-                if (localFileExists(fullPath)) {
-                    result.add(fullPath)
-                }
+        val dir = m3uPath.replace('\\', '/').substringBeforeLast('/', "")
+        return content.removePrefix("\uFEFF").lineSequence()
+            .map { it.trim().replace('\\', '/') }
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { path ->
+                val absolute = path.startsWith('/') || path.getOrNull(1) == ':' && path.getOrNull(2) == '/'
+                if (absolute || dir.isEmpty()) path else "$dir/$path"
             }
-        }
-        return result
+            .filter(::localFileExists)
+            .map(::resolveLocalPath)
+            .toList()
     }
 
     private fun isAudioFile(path: String): Boolean {

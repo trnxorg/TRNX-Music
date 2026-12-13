@@ -201,6 +201,26 @@ enum class AppAccentColor(
     }
 }
 
+enum class AppBackgroundColor(
+    val key: String, val title: String, val dark: Color, val light: Color,
+) {
+    THEME("theme", "По теме", darkColorScheme().background, lightColorScheme().background),
+    MONO("mono", "Чёрный", Color.Black, Color.White),
+    GRAPHITE("graphite", "Графит", Color(0xFF202327), Color(0xFFE6E9ED)),
+    OCEAN("ocean", "Океан", Color(0xFF0B2038), Color(0xFFDCEEFF)),
+    PINE("pine", "Хвоя", Color(0xFF092C24), Color(0xFFDAF3E8)),
+    PLUM("plum", "Слива", Color(0xFF2A173A), Color(0xFFF0E3FC)),
+    CHERRY("cherry", "Вишня", Color(0xFF381423), Color(0xFFFFE1EB)),
+    COFFEE("coffee", "Кофе", Color(0xFF2F211A), Color(0xFFF7E9DB));
+
+    fun color(isDark: Boolean) = if (isDark) dark else light
+    fun label(isDark: Boolean) = if (this == MONO && !isDark) "Белый" else title
+
+    companion object {
+        fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: MONO
+    }
+}
+
 /** Максимальная доля смешивания с чёрным/белым на краях полосы яркости. */
 private const val MAX_SHADE_MIX = 0.6f
 
@@ -332,10 +352,12 @@ private fun pickOnColor(base: Color, shaded: Color, original: Color, candidateA:
 fun buildAppColorScheme(
     isDark: Boolean,
     accent: AppAccentColor,
+    background: AppBackgroundColor = AppBackgroundColor.THEME,
     shade: Float = 0f,
     tone: Float = 0f,
 ): ColorScheme {
-    val baseScheme = buildBaseAppColorScheme(isDark, accent)
+    val canvas = background.color(isDark)
+    val baseScheme = buildBaseAppColorScheme(isDark, accent).copy(background = canvas, surface = canvas)
     val hasTone = tone.isFinite() && abs(tone) >= 1e-4f
     val hasShade = shade.isFinite() && abs(shade) >= 1e-4f
     if (!hasTone && !hasShade) return baseScheme

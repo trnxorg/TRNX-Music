@@ -82,7 +82,7 @@ object AudioVisualizer {
     /**
      * Ручная задержка спектра в мс либо [LATENCY_AUTO].
      */
-    @Volatile
+    @kotlin.concurrent.Volatile
     var latencyCompensationMs: Long = loadAppConfig("visualizer_latency_ms")?.toLongOrNull() ?: LATENCY_AUTO
         set(value) {
             val clamped = if (value < 0L) LATENCY_AUTO else value.coerceAtMost(MAX_LATENCY_MS)
@@ -95,7 +95,7 @@ object AudioVisualizer {
         get() = latencyCompensationMs == LATENCY_AUTO
 
     // Сглаженное заполнение буфера аудиовывода (мс); < 0 — бэкенд не измеряет задержку
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var measuredBufferLatencyMs: Float = -1f
 
     /**
@@ -135,10 +135,10 @@ object AudioVisualizer {
     val levels: StateFlow<FloatArray>
         get() = fiveBand.levels
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var lastAudiblePcmTimeMs: Long = 0L
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var hasHeardAudioInCurrentTrack: Boolean = false
 
     private fun markAudible() {

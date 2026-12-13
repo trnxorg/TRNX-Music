@@ -30,7 +30,7 @@ class AiBlacklistTest {
     fun bundledSnapshotLoadsFromComposeResources() = runBlocking {
         val blacklist = loadBundledAiBlacklist()
 
-        assertEquals(41, blacklist.version)
+        assertEquals(47, blacklist.version)
         assertTrue(blacklist.containsArtist(10017896))
         assertFalse(blacklist.containsArtist(8102741))
         assertTrue(blacklist.containsTrack("146254487:42"))

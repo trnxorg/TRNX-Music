@@ -29,6 +29,8 @@ actual fun getDefaultMusicDir(): String {
     return if (docs.isNotEmpty()) "$docs/Music" else docs
 }
 
+internal actual fun additionalMusicStorageDirs(): List<String> = emptyList()
+
 actual fun saveMusicStoragePath(path: String) {
     NSUserDefaults.standardUserDefaults.setObject(path, forKey = STORAGE_PATH_KEY)
 }
@@ -177,6 +179,62 @@ actual fun saveTrackFile(basePath: String, artist: String, fileName: String, byt
     } catch (_: Throwable) {}
 
     println("iOS Storage: Сохранён файл: $filePath (${bytes.size} байт)")
+}
+
+actual fun inspectLocalAudioFile(path: String): LocalAudioFileInfo {
+    val resolved = resolveLocalPath(path)
+    val fileManager = NSFileManager.defaultManager
+    if (!fileManager.fileExistsAtPath(resolved)) return LocalAudioFileInfo(resolved, error = "Файл не найден")
+    val size = (fileManager.attributesOfItemAtPath(resolved, error = null)?.get(NSFileSize) as? NSNumber)?.longValue ?: 0L
+    if (size <= 0L) return LocalAudioFileInfo(resolved, sizeBytes = size, error = "Файл пуст")
+    val extension = resolved.substringAfterLast('.', "").lowercase()
+    return try {
+        val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(resolved), options = null)
+        val seconds = CMTimeGetSeconds(asset.duration)
+        val durationMs = if (seconds.isFinite() && seconds > 0.0) (seconds * 1000.0).toLong() else 0L
+        if (durationMs <= 0L && extension != "aac") {
+            LocalAudioFileInfo(resolved, extension.uppercase(), size, error = "Не читается длительность: файл может быть недописан или повреждён")
+        } else {
+            val bitrate = if (durationMs > 0L && size <= Long.MAX_VALUE / 8L) ((size * 8L) / durationMs).toInt() else null
+            LocalAudioFileInfo(resolved, extension.uppercase(), size, durationMs, bitrate)
+        }
+    } catch (e: Throwable) {
+        LocalAudioFileInfo(resolved, extension.uppercase(), size, error = "Ошибка чтения аудио: ${e.message}")
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+actual fun canWriteMusicFolder(path: String): Boolean =
+    NSFileManager.defaultManager.isWritableFileAtPath(path)
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+actual fun saveVerifiedTrackFile(
+    basePath: String,
+    artist: String,
+    fileName: String,
+    bytes: ByteArray,
+    expectedDurationMs: Long,
+): LocalAudioFileInfo {
+    val artistDir = "$basePath/${sanitizeDirName(artist.ifBlank { "Unknown Artist" })}"
+    val fileManager = NSFileManager.defaultManager
+    fileManager.createDirectoryAtPath(artistDir, withIntermediateDirectories = true, attributes = null, error = null)
+    val outputPath = "$artistDir/${sanitizeKeepSpaces(fileName)}"
+    val partPath = "$artistDir/.${sanitizeKeepSpaces(fileName)}.${NSUUID.UUID().UUIDString}.part"
+    try {
+        bytes.usePinned { pinned ->
+            val data = NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
+            if (!data.writeToFile(partPath, atomically = true)) error("Не удалось записать временный аудиофайл")
+        }
+        val inspection = inspectLocalAudioFile(partPath)
+        if (!inspection.isValid) error(inspection.error ?: "Аудиофайл не прошёл проверку")
+        io.github.audiz.download.audioDurationMismatchError(expectedDurationMs, inspection.durationMs)?.let { error(it) }
+        if (fileManager.fileExistsAtPath(outputPath)) fileManager.removeItemAtPath(outputPath, error = null)
+        if (!fileManager.moveItemAtPath(partPath, toPath = outputPath, error = null)) error("Не удалось завершить запись аудиофайла")
+        io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+        return inspectLocalAudioFile(outputPath)
+    } finally {
+        if (fileManager.fileExistsAtPath(partPath)) fileManager.removeItemAtPath(partPath, error = null)
+    }
 }
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)

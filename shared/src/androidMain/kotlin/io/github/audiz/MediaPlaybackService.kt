@@ -36,6 +36,9 @@ object MediaPlaybackBridge {
     var isLiked: Boolean = false
 }
 
+internal fun mediaServiceRequestsProcessExit(action: String?): Boolean =
+    action == MediaPlaybackService.ACTION_CLOSE_APP
+
 /**
  * 🎵 Foreground Service для обеспечения непрерывного фонового воспроизведения
  * и переключения треков при выключенном экране телефона.
@@ -63,6 +66,10 @@ class MediaPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (mediaServiceRequestsProcessExit(intent?.action)) {
+            closeApplication()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_PLAY -> MediaPlaybackBridge.onPlay?.invoke()
             ACTION_PAUSE -> MediaPlaybackBridge.onPause?.invoke()
@@ -78,13 +85,12 @@ class MediaPlaybackService : Service() {
                 MediaPlaybackBridge.onSeek?.invoke(target)
             }
             ACTION_TOGGLE_LIKE -> MediaPlaybackBridge.onToggleLike?.invoke()
-            ACTION_CLOSE_APP -> {
-                closeApplication()
-                return START_NOT_STICKY
-            }
             ACTION_DISLIKE -> MediaPlaybackBridge.onDislike?.invoke()
             ACTION_STOP -> {
-                closeApplication()
+                // Обычная остановка плеера (в том числе перед удалением файла)
+                // убирает только уведомление и сервис. Завершать процесс здесь
+                // нельзя: для этого есть отдельное явное ACTION_CLOSE_APP.
+                stopPlaybackService()
                 return START_NOT_STICKY
             }
         }
@@ -93,13 +99,8 @@ class MediaPlaybackService : Service() {
         return START_STICKY
     }
 
-    private fun closeApplication() {
-        try {
-            MediaPlaybackBridge.onPause?.invoke()
-        } catch (_: Throwable) {}
-        try {
-            MediaPlaybackBridge.closeAppHandler?.invoke()
-        } catch (_: Throwable) {}
+    private fun stopPlaybackService() {
+        MediaPlaybackBridge.isPlaying = false
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -109,6 +110,16 @@ class MediaPlaybackService : Service() {
             }
             stopSelf()
         } catch (_: Throwable) {}
+    }
+
+    private fun closeApplication() {
+        try {
+            MediaPlaybackBridge.onPause?.invoke()
+        } catch (_: Throwable) {}
+        try {
+            MediaPlaybackBridge.closeAppHandler?.invoke()
+        } catch (_: Throwable) {}
+        stopPlaybackService()
         try {
             android.os.Process.killProcess(android.os.Process.myPid())
             kotlin.system.exitProcess(0)
@@ -160,7 +171,7 @@ class MediaPlaybackService : Service() {
 
     private fun buildNotification(): Notification {
         val title = MediaPlaybackBridge.currentTitle.ifBlank { "Яндекс Музыка" }
-        val artist = MediaPlaybackBridge.currentArtist.ifBlank { "YamSync" }
+        val artist = MediaPlaybackBridge.currentArtist.ifBlank { "TRNX Music" }
         val isPlaying = MediaPlaybackBridge.isPlaying
 
         val playPauseIntent = PendingIntent.getService(
@@ -268,7 +279,7 @@ class MediaPlaybackService : Service() {
         return builder
             .setContentTitle(title)
             .setContentText(artist)
-            .setSubText("YamSync")
+            .setSubText("TRNX Music")
             .setColor(0xFFFFCC00.toInt())
             .setColorized(true)
             .setSmallIcon(appIcon)

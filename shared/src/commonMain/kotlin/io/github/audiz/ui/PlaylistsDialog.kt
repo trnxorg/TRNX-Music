@@ -35,7 +35,7 @@ fun PlaylistsDialog(
     selectedTab: Int,
     onTabSelected: (Int) -> Unit
 ) {
-    val tabs = listOf("💾 Локальные", "☁️ Яндекс")
+    val tabs = listOf("💾 Локальные", "☁️ Яндекс", "❤️ Исполнители", "❤️ Альбомы")
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var showAddSourceDialog by remember { mutableStateOf(false) }
@@ -241,6 +241,23 @@ fun PlaylistsDialog(
                                     onDismiss()
                                 },
                                 onRenameClick = { yandexPlaylistToRename = it }
+                            )
+                            // Любимые исполнители/альбомы (Яндекс Музыка)
+                            2 -> FavoritesArtistsTab(
+                                viewModel = viewModel,
+                                onOpenArtist = { artistId, artistName ->
+                                    viewModel.loadArtistTracks(artistId, artistName)
+                                    viewModel.tracksListOrigin = TracksListOrigin.MEDIA_LIBRARY
+                                    onDismiss()
+                                }
+                            )
+                            3 -> FavoritesAlbumsTab(
+                                viewModel = viewModel,
+                                onOpenAlbum = { albumId, albumTitle ->
+                                    viewModel.loadAlbumTracks(albumId, albumTitle)
+                                    viewModel.tracksListOrigin = TracksListOrigin.MEDIA_LIBRARY
+                                    onDismiss()
+                                }
                             )
                         }
                     }

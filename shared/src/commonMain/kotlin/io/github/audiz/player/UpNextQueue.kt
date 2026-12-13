@@ -32,7 +32,25 @@ class UpNextQueue {
     var state by mutableStateOf(UpNextState())
         private set
 
-    fun restore(saved: UpNextState) { state = saved }
+    fun restore(saved: UpNextState) { state = normalizeRestoredState(saved) }
+
+    private fun normalizeRestoredState(saved: UpNextState): UpNextState {
+        val used = HashSet<Long>(saved.pending.size)
+        var generated = 1L
+        val pending = saved.pending.map { entry ->
+            if (entry.key > 0L && used.add(entry.key)) {
+                entry
+            } else {
+                while (generated <= 0L || generated in used) generated++
+                val key = generated++
+                used += key
+                entry.copy(key = key)
+            }
+        }
+        val maxKey = used.maxOrNull() ?: 0L
+        val requiredNext = if (maxKey == Long.MAX_VALUE) Long.MAX_VALUE else maxKey + 1L
+        return saved.copy(pending = pending, nextKey = maxOf(1L, saved.nextKey, requiredNext))
+    }
 
     fun add(track: FullTrackInfo, first: Boolean = false) {
         val entry = UpNextEntry(state.nextKey, track, playNext = first)
@@ -120,7 +138,14 @@ class UpNextQueue {
             return entry.track
         }
         if (state.suspended) {
-            val candidate = state.resumeTrack?.takeIf(canResumeTrack)
+            // Точка возврата валидна, только если завершился ВСТАВЛЕННЫЙ трек
+            // очереди. Если же закончился обычный трек списка (состояние было
+            // восстановлено с диска после перезапуска или очередь прервана) —
+            // сохранённый resumeTrack устарел и дал бы прыжок через несколько
+            // позиций: отбрасываем его и продолжаем обычную логику списка.
+            val candidate = state.resumeTrack
+                ?.takeIf { state.current?.inserted == true }
+                ?.takeIf(canResumeTrack)
             state = state.copy(suspended = false, resumeTrack = null)
             if (candidate != null) {
                 visit(QueueVisit(candidate))
