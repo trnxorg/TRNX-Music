@@ -179,7 +179,11 @@ private fun CompactFullPlayer(
         val headerButtonSize = if (short) 44.dp else 54.dp
         val sectionGap = if (short) 4.dp else 12.dp
         val trackInfo: @Composable (Modifier) -> Unit = { infoModifier ->
-            Row(infoModifier, verticalAlignment = Alignment.CenterVertically) {
+            val pinFavorite = sideBySide && !isSplit
+            Row(
+                modifier = if (pinFavorite) infoModifier.fillMaxHeight() else infoModifier,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 FullPlayerTrackInfo(
                     state = state,
                     modifier = Modifier.weight(1f),
@@ -195,6 +199,7 @@ private fun CompactFullPlayer(
                     Spacer(Modifier.width(8.dp))
                     FavoriteButton(
                         isFavorite = state.isFavorite,
+                        modifier = if (pinFavorite) Modifier.align(Alignment.Bottom) else Modifier,
                         size = if (short && mobileControls) 40.dp else 48.dp,
                         onClick = toggleFavorite,
                     )
