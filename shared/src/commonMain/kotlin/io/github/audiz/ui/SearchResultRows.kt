@@ -54,9 +54,8 @@ internal fun formatCompactCount(value: Int): String = formatCompactCount(value.t
 internal fun searchTypeColor(type: String): Color {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     return when (type) {
-        "artist" -> if (isDark) Color(0xFFD0BCFF) else Color(0xFF6750A4)
+        "artist", "album" -> MaterialTheme.colorScheme.primary
         "playlist" -> if (isDark) Color(0xFFFB7185) else Color(0xFFE11D48)
-        "album" -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 }

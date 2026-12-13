@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitVerticalPointerSlopOrCancellati
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,7 +44,9 @@ private fun HomeSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .pointerHoverIcon(PointerIcon.Hand),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -55,11 +58,7 @@ private fun HomeSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -101,40 +100,48 @@ private fun HomePinCheckboxRow(
 @Composable
 internal fun HomeBackgroundsSettings(state: SettingsState, actions: SettingsActions) {
     HomeSwitchRow(
-        title = "Фон главной",
-        description = "Обложка текущего трека под поиском и заголовком главной",
+        title = "Обложка под поиском",
+        description = if (state.uiMode == "car") {
+            "Фон правой панели в режиме Handheld"
+        } else {
+            "Обложка текущего трека на фоне главной"
+        },
         checked = state.isHomeHeroBackdropEnabled,
         onCheckedChange = actions.onToggleHomeHeroBackdrop,
     )
-    HomePinCheckboxRow(
-        title = "Сделать текущий фон основным",
-        description = when {
-            state.isHomeHeroCoverPinned -> "Обложка закреплена и не меняется при смене треков"
-            state.canPinHomeHeroCover -> "Закрепить текущую обложку, чтобы она не менялась"
-            else -> "Включите любой трек, чтобы закрепить его обложку"
-        },
-        checked = state.isHomeHeroCoverPinned,
-        enabled = state.isHomeHeroBackdropEnabled && state.canPinHomeHeroCover,
-        onCheckedChange = actions.onToggleHomeHeroCoverPinned,
-    )
+    if (state.isHomeHeroBackdropEnabled) {
+        HomePinCheckboxRow(
+            title = "Закрепить обложку",
+            description = when {
+                state.isHomeHeroCoverPinned -> "Фон не меняется при смене трека"
+                state.canPinHomeHeroCover -> "Оставить текущую обложку при смене трека"
+                else -> "Сначала включите трек с обложкой"
+            },
+            checked = state.isHomeHeroCoverPinned,
+            enabled = state.canPinHomeHeroCover,
+            onCheckedChange = actions.onToggleHomeHeroCoverPinned,
+        )
+    }
     Spacer(Modifier.height(4.dp))
     HomeSwitchRow(
-        title = "Фон быстрого доступа и альбомов",
-        description = "Обложка из «Любимых» на блоке быстрого доступа и из истории на блоке медиатеки",
+        title = "Обложки на карточках",
+        description = "Фон быстрого доступа и медиатеки",
         checked = state.isHomeRowCoversEnabled,
         onCheckedChange = actions.onToggleHomeRowCovers,
     )
-    HomePinCheckboxRow(
-        title = "Сделать текущий фон основным",
-        description = if (state.isHomeRowCoversPinned) {
-            "Текущие обложки для быстрого доступа и медиатеки закреплены и не меняются"
-        } else {
-            "Закрепить текущие обложки быстрого доступа и истории, чтобы они не менялись"
-        },
-        checked = state.isHomeRowCoversPinned,
-        enabled = state.isHomeRowCoversEnabled,
-        onCheckedChange = actions.onToggleHomeRowCoversPinned,
-    )
+    if (state.isHomeRowCoversEnabled) {
+        HomePinCheckboxRow(
+            title = "Закрепить обложки карточек",
+            description = if (state.isHomeRowCoversPinned) {
+                "Фоны карточек закреплены"
+            } else {
+                "Сохранить обложки из «Любимых» и истории"
+            },
+            checked = state.isHomeRowCoversPinned,
+            enabled = true,
+            onCheckedChange = actions.onToggleHomeRowCoversPinned,
+        )
+    }
 }
 
 @Composable

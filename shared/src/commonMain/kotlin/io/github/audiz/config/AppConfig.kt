@@ -37,6 +37,7 @@ object AppConfigKeys {
     const val LYRICS_TRANSLATION_ENABLED = "lyrics_translation_enabled"
     const val TRACK_TITLE_MARQUEE_MODE = "track_title_marquee_mode"
     const val HOME_HERO_BACKDROP_ENABLED = "home_hero_backdrop_enabled"
+    const val HANDHELD_HERO_BACKDROP_ENABLED = "handheld_hero_backdrop_enabled"
     const val HOME_HERO_PINNED_COVER = "home_hero_pinned_cover"
     const val HOME_ROW_COVERS_ENABLED = "home_row_covers_enabled"
     const val HOME_ROW_COVERS_PINNED = "home_row_covers_pinned"

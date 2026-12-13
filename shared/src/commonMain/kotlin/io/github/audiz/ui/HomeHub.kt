@@ -811,13 +811,14 @@ private fun QuickAccessSection(
     val isRowCoversPinned = viewModel.isHomeRowCoversPinned
     val pinnedQuickCoverUri = viewModel.pinnedHomeQuickCoverUri?.takeIf { it.isNotBlank() }
 
+    val resolveLikesCover = LocalHomeRowCoversEnabled.current && !isRowCoversPinned
     val resolvedLikesCoverUri by produceState<String?>(
         initialValue = null,
         key1 = storagePath,
         key2 = likedCount,
-        key3 = isRowCoversPinned,
+        key3 = resolveLikesCover,
     ) {
-        if (isRowCoversPinned) {
+        if (!resolveLikesCover) {
             value = null
             return@produceState
         }
@@ -874,12 +875,13 @@ private fun SecondaryAccessSection(
     }
 
     val isRowCoversPinned = viewModel.isHomeRowCoversPinned
+    val resolveHistoryCover = LocalHomeRowCoversEnabled.current && !isRowCoversPinned
     val cachedHistoryCoverUri by produceState<String?>(
         initialValue = null,
         key1 = storagePath,
-        key2 = isRowCoversPinned,
+        key2 = resolveHistoryCover,
     ) {
-        if (isRowCoversPinned || storagePath.isBlank()) {
+        if (!resolveHistoryCover || storagePath.isBlank()) {
             value = null
             return@produceState
         }

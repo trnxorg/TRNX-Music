@@ -28,6 +28,13 @@ private val interfaceModes = setOf("mobile", "desktop", "car")
 internal fun initialInterfaceMode(saved: String?, android: Boolean): String =
     saved?.takeIf { it in interfaceModes } ?: if (android) "car" else "mobile"
 
+// In Handheld the player artwork is already visible next to the search panel.
+internal fun homeBackdropKey(mode: String): String =
+    if (mode == "car") AppConfigKeys.HANDHELD_HERO_BACKDROP_ENABLED else AppConfigKeys.HOME_HERO_BACKDROP_ENABLED
+
+internal fun homeBackdropEnabled(mode: String, saved: String?): Boolean =
+    saved?.toBooleanStrictOrNull() ?: (mode != "car")
+
 class SettingsManager(
     private val repository: MusicRepository,
     private val onTokenUpdated: ((String) -> Unit)? = null,
@@ -122,9 +129,10 @@ class SettingsManager(
     )
         private set
 
-    var isHomeHeroBackdropEnabled by mutableStateOf(
-        loadAppConfig(AppConfigKeys.HOME_HERO_BACKDROP_ENABLED) != "false"
-    )
+    private fun loadHomeBackdrop(mode: String): Boolean =
+        homeBackdropEnabled(mode, loadAppConfig(homeBackdropKey(mode)))
+
+    var isHomeHeroBackdropEnabled by mutableStateOf(loadHomeBackdrop(uiMode))
         private set
 
     var pinnedHomeHeroCoverUri by mutableStateOf(
@@ -216,6 +224,7 @@ class SettingsManager(
     fun saveUiMode(mode: String) {
         if (mode !in interfaceModes) return
         uiMode = mode
+        isHomeHeroBackdropEnabled = loadHomeBackdrop(mode)
         saveAppConfig(AppConfigKeys.UI_MODE, mode)
     }
 
@@ -276,7 +285,7 @@ class SettingsManager(
 
     fun toggleHomeHeroBackdrop(enabled: Boolean) {
         isHomeHeroBackdropEnabled = enabled
-        saveAppConfig(AppConfigKeys.HOME_HERO_BACKDROP_ENABLED, enabled.toString())
+        saveAppConfig(homeBackdropKey(uiMode), enabled.toString())
     }
 
     fun savePinnedHomeHeroCover(coverUri: String?) {

@@ -352,19 +352,19 @@ fun App() {
             )
 
             val mainContent: @Composable () -> Unit = {
-                val effectiveHeroCoverUri = searchViewModel.pinnedHomeHeroCoverUri ?: playerState.coverUri
-                val loadedHeroCover = rememberCoverBitmap(effectiveHeroCoverUri, size = 600)
-                var displayedHeroCover by remember { mutableStateOf(loadedHeroCover) }
-                LaunchedEffect(loadedHeroCover, effectiveHeroCoverUri) {
-                    if (loadedHeroCover != null) {
-                        displayedHeroCover = loadedHeroCover
-                    } else if (effectiveHeroCoverUri.isNullOrBlank()) {
-                        displayedHeroCover = null
-                    }
-                }
-                val isHomeHeroVisible = !showTracksScreen && !isSearchVisible && !nav.showCollections
-                val showHeroCoverBackdrop = isHomeHeroVisible && displayedHeroCover != null &&
+                val isHomeHeroVisible = !showTracksScreen && !isSearchVisible && !nav.showCollections &&
                     searchViewModel.isHomeHeroBackdropEnabled
+                val displayedHeroCover = if (isHomeHeroVisible) {
+                    val uri = searchViewModel.pinnedHomeHeroCoverUri ?: playerState.coverUri
+                    val loaded = rememberCoverBitmap(uri, size = 600)
+                    // Keep the previous artwork only while a new cover is loading.
+                    var previous by remember { mutableStateOf(loaded) }
+                    LaunchedEffect(loaded, uri) {
+                        if (loaded != null || uri.isNullOrBlank()) previous = loaded
+                    }
+                    loaded ?: previous.takeUnless { uri.isNullOrBlank() }
+                } else null
+                val showHeroCoverBackdrop = displayedHeroCover != null
                 var mainContentTopInRoot by remember { mutableStateOf(0f) }
                 var mainContentWidthPx by remember { mutableIntStateOf(0) }
                 var quickAccessTopInRoot by remember { mutableStateOf<Float?>(null) }
@@ -384,7 +384,7 @@ fun App() {
                     1.53f
                 }
                 val heroBackdropProtection = rememberHeroBackdropProtection(
-                    bitmap = displayedHeroCover.takeIf { showHeroCoverBackdrop },
+                    bitmap = displayedHeroCover,
                     containerAspect = heroAspect,
                     isDarkTheme = isDarkTheme,
                 )
@@ -398,16 +398,13 @@ fun App() {
                         }
                 ) {
                     if (isHomeHeroVisible) {
-                        // key: при переключении настройки состояние анимации фона создаётся заново.
-                        key(searchViewModel.isHomeHeroBackdropEnabled) {
-                            HomeHeroCoverBackdrop(
-                                coverBitmap = displayedHeroCover.takeIf { showHeroCoverBackdrop },
-                                heightDp = with(density) { visibleHeightPx.toDp() },
-                                unscrolledHeightDp = with(density) { unscrolledHeightPx.toDp() },
-                                backdropProtection = heroBackdropProtection,
-                                modifier = Modifier.align(Alignment.TopCenter),
-                            )
-                        }
+                        HomeHeroCoverBackdrop(
+                            coverBitmap = displayedHeroCover,
+                            heightDp = with(density) { visibleHeightPx.toDp() },
+                            unscrolledHeightDp = with(density) { unscrolledHeightPx.toDp() },
+                            backdropProtection = heroBackdropProtection,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
                     }
 
                     Column(
