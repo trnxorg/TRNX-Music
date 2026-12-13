@@ -141,6 +141,36 @@ class SoundCloudProtocolTest {
         assertEquals("Album 1", rows.single().title)
     }
 
+    private fun release(id: Long, policy: String) = track(entry())
+        .put("id", id).put("user_id", 9L).put("policy", policy)
+        .put("publisher_metadata", JSONObject().put("isrc", "GBDUW0000053")
+            .put("upc_or_ean", "0724384960650").put("artist", "Artist")
+            .put("album_title", "Release").put("explicit", false))
+
+    @Test fun duplicatePublicationKeepsItsOwnIdentityAndDownloadPermission() {
+        val snippet = release(1, "SNIP").put("downloadable", true)
+        val full = release(2, "MONETIZE")
+        assertEquals("Artist Test", api.duplicateQuery(snippet))
+        assertNull(api.duplicateQuery(full))
+        assertNull(api.duplicateQuery(release(3, "BLOCK")))
+        val result = assertNotNull(api.fullPublication(snippet, listOf(snippet, full)))
+        assertEquals("sc:2", result.track.id)
+        assertFalse(result.original)
+    }
+
+    @Test fun noGuessingBasedOnArtistOrTitle() {
+        val snippet = release(1, "SNIP")
+        fun variant() = release(2, "MONETIZE")
+        val unrelated = listOf(variant().put("user_id", 18), variant().put("full_duration", 210200),
+            variant().put("title", "Test (Remix)"), release(3, "SNIP"),
+            variant().apply { getJSONObject("publisher_metadata").remove("isrc") },
+            variant().apply { getJSONObject("publisher_metadata").put("isrc", "GBDUW0000054") },
+            variant().apply { getJSONObject("publisher_metadata").put("explicit", true) },
+            variant().apply { getJSONObject("publisher_metadata").put("upc_or_ean", "0724384960651") })
+        assertNull(api.fullPublication(snippet, unrelated))
+        assertNull(api.duplicateQuery(track(entry()).put("policy", "SNIP")))
+    }
+
     @Test fun albumsHaveDistinctStableIds() {
         assertEquals(42L, SoundCloud.albumId(SoundCloud.albumMarker(42L)))
         for (id in listOf(1L, -10L, -4_000_000_000_000_005L, Long.MIN_VALUE)) assertNull(SoundCloud.albumId(id))

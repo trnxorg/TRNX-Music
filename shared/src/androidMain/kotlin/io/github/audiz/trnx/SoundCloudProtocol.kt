@@ -97,6 +97,43 @@ internal object SoundCloudProtocol {
         return CloudTrack(info, choice.format, originalOffered(raw), url)
     }
 
+    // A publisher may list the same recording twice on one release, with different
+    // availability. Only the complete publication is queued, with its own ID and rights.
+    private data class Recording(
+        val user: Long, val artist: String, val title: String, val album: String, val duration: Long,
+        val isrc: String, val barcode: String, val explicit: Boolean,
+    )
+
+    private fun recording(row: JSONObject): Recording? {
+        val meta = row.optJSONObject("publisher_metadata") ?: return null
+        val isrc = meta.stringOrNull("isrc")?.uppercase() ?: return null
+        val barcode = meta.stringOrNull("upc_or_ean") ?: return null
+        if (!isrc.matches(Regex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")) ||
+            !barcode.matches(Regex("[0-9]{12,14}")) || meta.isNull("explicit")) return null
+        return Recording(
+            row.optLong("user_id").takeIf { it > 0 } ?: return null,
+            meta.stringOrNull("artist") ?: return null, row.stringOrNull("title") ?: return null,
+            meta.stringOrNull("album_title") ?: return null,
+            row.optLong("full_duration").takeIf { it > 0 } ?: return null,
+            isrc, barcode, meta.optBoolean("explicit"),
+        )
+    }
+
+    fun duplicateQuery(row: JSONObject): String? {
+        if (row.optString("policy") != "SNIP") return null
+        val original = recording(row) ?: return null
+        return "${original.artist} ${original.title}"
+    }
+
+    fun fullPublication(row: JSONObject, candidates: List<JSONObject>): CloudTrack? {
+        if (row.optString("policy") != "SNIP") return null
+        val original = recording(row) ?: return null
+        return candidates.firstNotNullOfOrNull { candidate ->
+            if (candidate.optLong("id") != row.optLong("id") && recording(candidate) == original)
+                track(candidate) else null
+        }
+    }
+
     fun artist(raw: JSONObject): ArtistInfo? {
         val id = raw.optLong("id").takeIf { it > 0 } ?: return null
         return ArtistInfo(id = "sc:$id", name = raw.stringOrNull("username") ?: return null,

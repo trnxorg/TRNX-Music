@@ -173,7 +173,22 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
         val entries = set.optJSONArray("tracks").objects()
         val missing = entries.filterNot { it.has("media") }.map { it.optLong("id") }.filter { it > 0 }
         val details = missing.distinct().chunked(40).flatMap { trackDetails(it) }.associateBy { it.optLong("id") }
-        val songs = entries.mapNotNull { SoundCloudProtocol.track(details[it.optLong("id")] ?: it) }
+        val rows = entries.map { details[it.optLong("id")] ?: it }
+        // Only on opening a release. Never fan out a request per song in search or playlists.
+        val duplicates = if (set.optBoolean("is_album") || set.optString("set_type") == "album") {
+            rows.mapNotNull(SoundCloudProtocol::duplicateQuery).distinct().take(2).associateWith { q ->
+                async { group { items("search/tracks", q, 16) } }
+            }
+        } else emptyMap()
+        val published = rows.mapTo(mutableSetOf()) { "sc:" + it.optLong("id") }
+        val songs = rows.mapNotNull { row ->
+            SoundCloudProtocol.track(row) ?: run {
+                val query = SoundCloudProtocol.duplicateQuery(row) ?: return@mapNotNull null
+                val other = duplicates[query]?.await() ?: return@mapNotNull null
+                SoundCloudProtocol.fullPublication(row, other)
+                    ?.takeIf { published.add(it.track.id) }
+            }
+        }
         CloudResults(songs, albums = listOfNotNull(SoundCloudProtocol.album(set, songs.size)), title = set.stringOrNull("title"))
     }
 
