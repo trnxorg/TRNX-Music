@@ -25,7 +25,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -149,7 +149,8 @@ private fun Hint(config: Controls, command: Command, title: String, compact: Boo
 private fun ButtonLegend(config: Controls, command: Command) {
     val key = config.key(command)
     val color = MaterialTheme.colorScheme.primary
-    val shape = if (key in PadKey.East..PadKey.West) CircleShape else RoundedCornerShape(5.dp)
+    val round = key.arrow || key in PadKey.East..PadKey.West
+    val shape = if (round) CircleShape else RoundedCornerShape(5.dp)
     val icon = when (key) {
         PadKey.Left -> Icons.AutoMirrored.Filled.KeyboardArrowLeft
         PadKey.Right -> Icons.AutoMirrored.Filled.KeyboardArrowRight
@@ -158,15 +159,17 @@ private fun ButtonLegend(config: Controls, command: Command) {
         else -> null
     }
     Box(
-        Modifier.defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+        (if (round) Modifier.size(18.dp) else Modifier.defaultMinSize(minWidth = 18.dp, minHeight = 18.dp))
             .border(1.dp, color.copy(alpha = .8f), shape),
         contentAlignment = Alignment.Center,
     ) {
-        if (icon != null) Icon(icon, null, Modifier.size(16.dp), tint = color)
-        else Text(config.label(key), Modifier.padding(horizontal = 4.dp), color = color, fontSize = 11.sp,
-            lineHeight = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        if (icon != null) Icon(icon, null, Modifier.fillMaxSize().padding(1.dp), tint = color)
+        else ButtonLabel(config.label(key), color)
     }
 }
+
+@Composable
+internal expect fun ButtonLabel(label: String, color: Color)
 
 @Composable
 private fun LibraryHandle(onOpen: () -> Unit) {
