@@ -608,7 +608,7 @@ fun ArtistTracksList(
         // Вкладки экрана «Мне нравится»: Треки / Артисты / Альбомы — «шторка» под шапкой
         if (likesTabsEnabled) {
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
