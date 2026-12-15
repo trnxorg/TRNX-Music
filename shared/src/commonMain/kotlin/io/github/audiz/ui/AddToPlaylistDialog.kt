@@ -246,13 +246,6 @@ fun AddToPlaylistDialog(
                             modifier = Modifier.weight(1f),
                             onClick = { viewModel.addToUpNext(track); onDismiss() }
                         )
-                        if (io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(track.id)) {
-                            QueueActionRow(
-                                title = "Радио по треку", icon = Icons.Filled.LibraryMusic,
-                                modifier = Modifier.weight(1f),
-                                onClick = { viewModel.youtubeRadio(track.id, track.title); onDismiss() }
-                            )
-                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
 

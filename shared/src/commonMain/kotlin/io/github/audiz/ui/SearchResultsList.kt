@@ -136,7 +136,10 @@ internal fun SearchResultsList(
     val hasGroups = sections.groups.isNotEmpty()
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val narrowRows = maxWidth < 360.dp || (sections.groups.size > 2 && maxWidth < 530.dp)
+        val narrowRows = maxWidth < 360.dp
+        val threeGroups = sections.groups.size > 2
+        val compactGroups = narrowRows || (threeGroups && maxWidth < 530.dp)
+        val labelsOnly = threeGroups && maxWidth < 390.dp
         if (loading && sections.isEmpty) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
@@ -179,8 +182,13 @@ internal fun SearchResultsList(
                                     group = group,
                                     count = rows.size,
                                     expanded = expanded == group,
-                                    compact = narrowRows,
-                                    modifier = Modifier.weight(if (narrowRows && group == SearchFilter.ARTIST) 1.2f else 1f),
+                                    compact = compactGroups,
+                                labelsOnly = labelsOnly,
+                                    modifier = Modifier.weight(when {
+                                    labelsOnly && group == SearchFilter.PLAYLIST -> 1.15f
+                                    !labelsOnly && narrowRows && group == SearchFilter.ARTIST -> 1.25f
+                                    else -> 1f
+                                }),
                                     onClick = {
                                         keyboardController?.hide()
                                         state.expanded = if (expanded == group) null else group
@@ -268,6 +276,7 @@ private fun MusicGroupButton(
     count: Int,
     expanded: Boolean,
     compact: Boolean,
+    labelsOnly: Boolean,
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
@@ -287,7 +296,7 @@ private fun MusicGroupButton(
         border = if (focused) BorderStroke(2.dp, colors.primary) else null,
     ) {
         Row(
-            modifier = Modifier.heightIn(min = if (compact) 40.dp else 48.dp).padding(horizontal = if (compact) 8.dp else 12.dp),
+            modifier = Modifier.heightIn(min = if (compact) 40.dp else 48.dp).padding(horizontal = if (labelsOnly) 3.dp else if (compact) 8.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
         ) {
@@ -303,14 +312,15 @@ private fun MusicGroupButton(
                 )
             }
             Text(
-                text = group.label,
+                text = if (labelsOnly && group == SearchFilter.ARTIST) "Артисты" else group.label,
+                textAlign = if (labelsOnly) androidx.compose.ui.text.style.TextAlign.Center else null,
                 style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!compact) Text(count.toString(), style = MaterialTheme.typography.labelMedium)
-            Icon(
+            if (!labelsOnly) Icon(
                 if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),

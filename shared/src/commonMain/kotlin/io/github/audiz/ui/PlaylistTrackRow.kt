@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -55,6 +56,7 @@ import kotlinx.coroutines.withContext
 
 internal val LocalLikedTrackIds = compositionLocalOf<Set<String>> { emptySet() }
 internal val LocalPlaylistTrackKeys = compositionLocalOf<Set<String>> { emptySet() }
+internal val LocalYoutubeRadio = compositionLocalOf<((String, String) -> Unit)?> { null }
 internal val LocalToggleTrackLike = compositionLocalOf<((FullTrackInfo) -> Unit)?> { null }
 
 internal fun isTrackLikedInSet(track: FullTrackInfo, likedIds: Set<String>): Boolean {
@@ -126,6 +128,7 @@ internal fun PlaylistTrackRow(
     val album = listOfNotNull(cloud?.subtitle, track.albums.firstOrNull()?.title?.takeIf(String::isNotBlank))
         .joinToString(" · ")
     val showVersions = LocalShowVersions.current
+    val radio = LocalYoutubeRadio.current?.takeIf { io.github.audiz.fckcensor.YtmCatalog.isYtmTrackId(track.id) }
     var showFileProperties by remember(track.id) { mutableStateOf(false) }
     val localFilePath = track.realId?.takeIf(::isLocalTrackId) ?: track.id.takeIf(::isLocalTrackId)
     val albumId = track.albums.firstOrNull()?.id?.takeIf { it > 0L }
@@ -234,6 +237,7 @@ internal fun PlaylistTrackRow(
                         trailingContent?.invoke()
                         PlaylistTrackMenu(
                             cloudId = SoundCloud.selected(track.id),
+                            onRadio = radio?.let { open -> { open(track.id, track.title) } },
                             onAddToPlaylist = onAddToPlaylist,
                             onQueue = onQueue,
                             onRemove = onRemove,
@@ -410,6 +414,7 @@ private fun PlaylistTrackThumbnail(
 @Composable
 private fun PlaylistTrackMenu(
     cloudId: Long?,
+    onRadio: (() -> Unit)?,
     onAddToPlaylist: (() -> Unit)?,
     onQueue: (() -> Unit)?,
     onRemove: (() -> Unit)?,
@@ -470,6 +475,13 @@ private fun PlaylistTrackMenu(
                     leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
                     onClick = { expanded = false; onShowProperties() },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+            }
+            if (onRadio != null) {
+                DropdownMenuItem(
+                    text = { Text("Радио по треку", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Filled.Radio, contentDescription = null) },
+                    onClick = { expanded = false; onRadio() },
                 )
             }
             if (onAddToPlaylist != null) {

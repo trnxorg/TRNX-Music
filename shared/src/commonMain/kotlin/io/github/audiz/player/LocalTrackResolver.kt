@@ -1,5 +1,6 @@
 package io.github.audiz.player
 
+import io.github.audiz.canonicalCatalogId
 import io.github.audiz.sanitizeKeepSpaces
 import io.github.audiz.localFileExists
 import io.github.audiz.models.isLocalTrackId
@@ -10,7 +11,7 @@ import io.github.audiz.fckcensor.YtmFallback
 
 /** TRNX keeps the upstream [numericId] suffix and distinguishes other catalogs and manual choices. */
 internal fun downloadKey(trackId: String, override: String? = YtmFallback.getOverride(trackId)): String? {
-    val clean = trackId.trim()
+    val clean = trackId.trim().canonicalCatalogId()
     val key = when {
         clean.startsWith("ytm:") || clean.startsWith("dz:") || clean.startsWith("sc:") ->
             clean.replaceFirst(':', '_').takeIf { it.matches(catalogId) }
