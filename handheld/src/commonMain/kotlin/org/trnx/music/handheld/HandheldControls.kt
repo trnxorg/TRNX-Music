@@ -44,14 +44,12 @@ data class HandheldPlayback(
     val track: String?,
     val position: Long,
     val duration: Long,
-    val volume: Float,
     val playing: Boolean,
     val liked: Boolean,
     val play: () -> Unit,
     val previous: () -> Unit,
     val next: () -> Unit,
     val seek: (Long) -> Unit,
-    val changeVolume: (Float) -> Unit,
     val like: (() -> Unit)?,
     val versions: (() -> Unit)?,
     val settings: (() -> Unit)?,
@@ -84,7 +82,6 @@ internal fun playerInput(
     panelOpen: Boolean,
     blocked: Boolean,
     setPanel: (Boolean) -> Unit,
-    volumeFeedback: (Float) -> Unit,
 ): Long? {
     val player by rememberUpdatedState(playback)
     val mode = when {
@@ -95,14 +92,10 @@ internal fun playerInput(
     val scope = rememberCoroutineScope()
     var preview by remember { mutableStateOf<Long?>(null) }
     var skip by remember { mutableStateOf<Pair<PadKey, SkipPress>?>(null) }
-    var volumeKey by remember { mutableStateOf<PadKey?>(null) }
     var seekJob by remember { mutableStateOf<Job?>(null) }
-    var volumeJob by remember { mutableStateOf<Job?>(null) }
 
     fun cancel() {
         seekJob?.cancel()
-        volumeJob?.cancel()
-        volumeKey = null
         skip = null
         preview = null
     }
@@ -142,29 +135,6 @@ internal fun playerInput(
                         is SkipResult.Jump -> if (result.direction > 0) player.next() else player.previous()
                         null -> Unit
                     }
-                }
-            }
-            action == Command.Louder || action == Command.Quieter -> {
-                if (event.down) {
-                    volumeJob?.cancel()
-                    volumeKey = event.key
-                    val delta = if (action == Command.Louder) .05f else -.05f
-                    fun step() {
-                        val newVolume = (player.volume + delta).coerceIn(0f, 1f)
-                        if (player.volume != newVolume) player.changeVolume(newVolume)
-                        volumeFeedback(newVolume)
-                    }
-                    step()
-                    volumeJob = scope.launch {
-                        delay(350)
-                        while (true) {
-                            step()
-                            delay(120)
-                        }
-                    }
-                } else if (volumeKey == event.key) {
-                    volumeJob?.cancel()
-                    volumeKey = null
                 }
             }
             !event.down -> when (action) {

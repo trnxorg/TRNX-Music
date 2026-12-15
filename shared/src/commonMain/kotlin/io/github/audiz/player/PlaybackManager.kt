@@ -275,10 +275,13 @@ class PlaybackManager(
         private set
     var coverUri by mutableStateOf<String?>(null)
         private set
-    var volume by mutableStateOf(loadAppConfig(AppConfigKeys.PLAYER_VOLUME)?.toFloatOrNull() ?: 1f)
+    private val androidPlayer = io.github.audiz.getPlatform().name.startsWith("Android")
+    // Android controls STREAM_MUSIC. Never apply the old in-app attenuation on top of it.
+    var volume by mutableStateOf(
+        if (androidPlayer) 1f else loadAppConfig(AppConfigKeys.PLAYER_VOLUME)?.toFloatOrNull() ?: 1f
+    )
         private set
 
-    private val androidPlayer = io.github.audiz.getPlatform().name.startsWith("Android")
     var crossfadeSeconds by mutableStateOf(
         loadAppConfig(AppConfigKeys.PLAYER_CROSSFADE_SECONDS)?.toIntOrNull() ?: if (androidPlayer) 0 else 3
     )
@@ -565,6 +568,7 @@ class PlaybackManager(
     }
 
     fun changeVolume(newVolume: Float) {
+        if (androidPlayer) return
         volume = newVolume
         audioPlayer.setVolume(newVolume)
         saveAppConfig(AppConfigKeys.PLAYER_VOLUME, newVolume.toString())

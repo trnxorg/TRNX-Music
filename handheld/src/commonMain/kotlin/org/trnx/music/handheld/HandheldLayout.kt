@@ -33,8 +33,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 
 @Composable
 fun HandheldLayout(
@@ -51,14 +49,7 @@ fun HandheldLayout(
     // While collapsed it is neither measured nor placed and receives no pointer input.
     var openedOnce by remember { mutableStateOf(isPanelOpen) }
     if (isPanelOpen) SideEffect { openedOnce = true }
-    var volumeFeedback by remember { mutableStateOf<Float?>(null) }
-    val preview = playerInput(config, playback, isPanelOpen, blocked, onPanelOpenChange) { volumeFeedback = it }
-    LaunchedEffect(volumeFeedback) {
-        if (volumeFeedback != null) {
-            delay(1100)
-            volumeFeedback = null
-        }
-    }
+    val preview = playerInput(config, playback, isPanelOpen, blocked, onPanelOpenChange)
     val noFocus = Modifier.focusProperties { canFocus = false }
     Column(modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
@@ -86,16 +77,6 @@ fun HandheldLayout(
                     else -> Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.5f).padding(top = 1.dp)
                 }
                 LibraryPanel(bounds, isPanelOpen, blocked, onCollapse = { onPanelOpenChange(false) }, content = content)
-            }
-            if (!isPanelOpen && !blocked) volumeFeedback?.let { volume ->
-                Surface(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
-                    shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                ) {
-                    Text("Громкость ${(volume * 100).roundToInt()} %", Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelLarge)
-                }
             }
         }
         if (config.hints && !blocked) {

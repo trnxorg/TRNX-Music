@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +19,16 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import kotlin.math.abs
+
+/** Use the active media route and let Android show its own volume panel. */
+fun Context.adjustMediaVolume(direction: Int) {
+    val audio = applicationContext.getSystemService(AudioManager::class.java) ?: return
+    try {
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+    } catch (_: SecurityException) {
+        // Device policy may disallow volume changes. Do not fall back to a second gain control.
+    }
+}
 
 private tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this
@@ -77,12 +88,14 @@ private class GamepadCallback(
     private val axes = mutableSetOf<PadKey>()
     private val browser = mode == PadMode.Library || mode == PadMode.Overlay
     private var scrolling = 0
+    private var volumeKey: PadKey? = null
     private val confirm = TrackConfirm(focusedMenu)
     private val openMenu = Runnable { if (!unavailable()) confirm.hold() }
 
     fun reset() {
         handler.removeCallbacksAndMessages(null)
         scrolling = 0
+        volumeKey = null
         confirm.cancel()
         pressed.clear()
         axes.clear()
@@ -146,11 +159,28 @@ private class GamepadCallback(
                 else -> Unit
             }
         }
+        if (mode == PadMode.Player) {
+            when (config.action(key, false)) {
+                Command.Louder, Command.Quieter -> {
+                    handler.removeCallbacks(repeatVolume)
+                    volumeKey = key
+                    adjustVolume(key)
+                    handler.postDelayed(repeatVolume, 350)
+                    return
+                }
+                else -> Unit
+            }
+        }
         handle(Stroke(key, true, 0))
     }
 
     private fun release(key: PadKey, time: Long) {
         val start = pressed.remove(key) ?: return // orphan up after a dialog or mode switch
+        if (key == volumeKey) {
+            handler.removeCallbacks(repeatVolume)
+            volumeKey = null
+            return
+        }
         if (browser) {
             if (key.arrow) return nativeKey(key.code, false)
             when (config.action(key, true)) {
@@ -169,6 +199,20 @@ private class GamepadCallback(
             }
         }
         handle(Stroke(key, false, (time - start).coerceAtLeast(0)))
+    }
+
+    private fun adjustVolume(key: PadKey) {
+        val raise = config.action(key, false) == Command.Louder
+        window.context.adjustMediaVolume(if (raise) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER)
+    }
+
+    private val repeatVolume = object : Runnable {
+        override fun run() {
+            val key = volumeKey ?: return
+            if (unavailable()) return reset()
+            adjustVolume(key)
+            handler.postDelayed(this, 120)
+        }
     }
 
     // Mouse wheel events work with both LazyColumn and verticalScroll, including nested lists.
