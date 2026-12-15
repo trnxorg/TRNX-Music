@@ -363,7 +363,9 @@ fun App() {
                 }
             )
 
-            val browserVisible = uiMode != HANDHELD_MODE || isPlayerPanelOpen
+            val settingsVisible = nav.settingsExpanded || trackerSettings || youtubeSettings
+            val browserVisible = uiMode != HANDHELD_MODE ||
+                (isPlayerPanelOpen && !settingsVisible && !trackers.isOpen)
             val mainContent: @Composable () -> Unit = {
                 val isHomeHeroVisible = !showTracksScreen && !isSearchVisible && !nav.showCollections &&
                     searchViewModel.isHomeHeroBackdropEnabled
@@ -934,7 +936,7 @@ fun App() {
                         state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
                         actions = playerActions,
                         previous = { searchViewModel.playbackManager.playPrevTrack(restartCurrent = false) },
-                        blocked = nav.settingsExpanded || trackerSettings || youtubeSettings || trackers.isOpen ||
+                        blocked = settingsVisible || trackers.isOpen ||
                             dialog != null || showYamSyncDialog || versionTrack != null ||
                             searchViewModel.lastPlaylistDownloadReport?.failedTracks?.isNotEmpty() == true,
                         isPanelOpen = isPlayerPanelOpen,
@@ -1077,7 +1079,7 @@ fun App() {
                 onUnavailable = searchViewModel::showWallpaperPickerUnavailable,
             )
             SettingsDialog(
-                visible = nav.settingsExpanded || trackerSettings || youtubeSettings,
+                visible = settingsVisible,
                 fromYoutubeError = youtubeSettings,
                 fromRuTrackerSearch = trackerSettings,
                 state = SettingsState(

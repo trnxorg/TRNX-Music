@@ -23,7 +23,7 @@ class GamepadTest {
     }
 
     @Test
-    fun swappingLabelsNeverChangesActionsAndConfirmIsIndependent() {
+    fun swappingLabelsNeverChangesActionsAndIndividualBindingsAreIndependent() {
         val swapped = xbox.copy(swapAB = true, swapXY = true)
         Command.entries.forEach { assertEquals(xbox.key(it), swapped.key(it)) }
         val confirm = swapped.bind(Command.Accept, PadKey.East)
@@ -32,6 +32,25 @@ class GamepadTest {
         assertEquals("B", confirm.label(Command.Play))
         assertEquals("X", confirm.label(Command.Versions))
         assertEquals("Y", confirm.label(Command.Library))
+    }
+
+    @Test
+    fun swapChangesOnlyTheTwoPairsAndSurvivesRestart() {
+        for (start in listOf(xbox, hammer, hammer.bind(Command.Like, PadKey.L3))) {
+            val swapped = Controls.decode(start.swapConfirmAndBack().encode())
+            for (cmd in Command.entries) {
+                val expected = when (cmd) {
+                    Command.Accept -> Command.Back
+                    Command.Back -> Command.Accept
+                    Command.Play -> Command.Like
+                    Command.Like -> Command.Play
+                    else -> cmd
+                }
+                assertEquals(start.key(expected), swapped.key(cmd))
+                assertEquals(start.label(expected), swapped.label(cmd))
+            }
+            assertEquals(start, swapped.swapConfirmAndBack())
+        }
     }
 
     @Test

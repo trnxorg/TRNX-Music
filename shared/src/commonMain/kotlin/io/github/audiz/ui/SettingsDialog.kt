@@ -38,6 +38,7 @@ import io.github.audiz.addons.AiFilterMode
 import io.github.audiz.fckcensor.FckCensorControl
 import io.github.audiz.player.RecentPlaybackHistory
 import androidx.compose.ui.unit.dp
+import org.trnx.music.handheld.handheldFocusGroup
 
 data class SettingsState(
     val isRecordToDiskActive: Boolean = false,
@@ -227,7 +228,7 @@ fun SettingsDialog(
                     }
                     HorizontalDivider()
 
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).handheldFocusGroup(visible)) {
                         Column(
                             modifier = Modifier.fillMaxWidth()
                                 .verticalScroll(settingsScrollState)

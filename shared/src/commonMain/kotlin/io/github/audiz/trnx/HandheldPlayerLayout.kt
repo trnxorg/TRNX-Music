@@ -31,7 +31,7 @@ internal fun HandheldPlayerLayout(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    BackHandler(enabled = isPanelOpen) { onPanelOpenChange(false) }
+    BackHandler(enabled = isPanelOpen && !blocked) { onPanelOpenChange(false) }
     HandheldLayout(
         isPanelOpen = isPanelOpen,
         onPanelOpenChange = onPanelOpenChange,

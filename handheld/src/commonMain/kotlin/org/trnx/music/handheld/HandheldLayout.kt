@@ -16,7 +16,10 @@ import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -82,7 +85,7 @@ fun HandheldLayout(
                     horizontal -> Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.5f).padding(start = 1.dp)
                     else -> Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.5f).padding(top = 1.dp)
                 }
-                LibraryPanel(bounds, blocked, onCollapse = { onPanelOpenChange(false) }, content = content)
+                LibraryPanel(bounds, isPanelOpen, blocked, onCollapse = { onPanelOpenChange(false) }, content = content)
             }
             if (!isPanelOpen && !blocked) volumeFeedback?.let { volume ->
                 Surface(
@@ -203,13 +206,16 @@ private fun LibraryHandle(onOpen: () -> Unit) {
 @Composable
 private fun LibraryPanel(
     modifier: Modifier,
+    open: Boolean,
     blocked: Boolean,
     onCollapse: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     Box(modifier.clipToBounds()) {
         val focusGuard = if (blocked) Modifier.focusProperties { canFocus = false } else Modifier
-        Box(Modifier.fillMaxSize().then(focusGuard).focusGroup()) { content() }
+        Box(Modifier.fillMaxSize().then(focusGuard)
+            .handheldFocusGroup(open && !blocked, library = true)
+        ) { content() }
         Box(
             Modifier.align(Alignment.BottomStart).padding(2.dp).size(44.dp)
                 .focusProperties { canFocus = false }
@@ -228,4 +234,37 @@ private fun LibraryPanel(
             }
         }
     }
+}
+
+// The search field remains composed while the panel is collapsed. Reuse its
+// source button as the entry point without opening the software keyboard.
+@Composable
+fun HandheldLibraryEntry(requester: FocusRequester) {
+    val controls = LocalHandheldControls.current ?: return
+    DisposableEffect(controls, requester) {
+        controls.libraryEntry = requester
+        onDispose {
+            if (controls.libraryEntry === requester) controls.libraryEntry = null
+        }
+    }
+}
+
+@Composable
+fun Modifier.handheldFocusGroup(active: Boolean, library: Boolean = false): Modifier {
+    val controls = LocalHandheldControls.current ?: return this
+    val entry = remember { FocusRequester() }
+    var hasFocus by remember { mutableStateOf(false) }
+    val navigate = active && LocalWindowInfo.current.isWindowFocused &&
+        LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    // Wait for placement. A retained list row has priority on re-entry.
+    LaunchedEffect(navigate, hasFocus) {
+        if (navigate && !hasFocus) {
+            withFrameNanos { }
+            if (!hasFocus) {
+                val preferred = if (library) controls.libraryEntry else null
+                if (preferred?.requestFocus() != true) entry.requestFocus()
+            }
+        }
+    }
+    return focusRequester(entry).onFocusChanged { hasFocus = it.hasFocus }.focusGroup()
 }

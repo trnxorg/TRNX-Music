@@ -24,7 +24,7 @@ fun HandheldSettings() {
     Option("Подсказки внизу экрана", config.hints) { controls.update(config.copy(hints = it)) }
     ActionRow("Проверить кнопки", "Нажать…") { testing = true }
     Heading("Раскладка")
-    Note("Готовая раскладка сбросит назначения кнопок. На Hammer выберите Nintendo.")
+    Note("При выборе раскладки назначения кнопок сбросятся.")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton({ controls.update(config.preset(false)) }, Modifier.weight(1f)) { Text("Xbox") }
         OutlinedButton({ controls.update(config.preset(true)) }, Modifier.weight(1f)) { Text("Nintendo") }
@@ -33,9 +33,10 @@ fun HandheldSettings() {
     Option("Поменять подписи X и Y", config.swapXY) { controls.update(config.copy(swapXY = it)) }
     Note("Подписи меняют только подсказки. Кнопки сохраняют свои действия.")
     ActionRow("Поменять подтверждение и возврат", "$confirm / $back") {
-        controls.update(config.bind(Command.Accept, config.key(Command.Back)))
+        controls.update(config.swapConfirmAndBack())
     }
-    Note("В меню $confirm — выбрать, $back — назад. На плеер это не влияет.")
+    Note("В меню $confirm — выбрать, $back — назад. В плеере ${config.label(Command.Play)} — " +
+        "играть или приостановить, ${config.label(Command.Like)} — лайк. Обе пары меняются одновременно.")
     Heading("Воспроизведение")
     Option("Перемотка при удержании", config.holdSeek) { controls.update(config.copy(holdSeek = it)) }
     if (config.holdSeek) {

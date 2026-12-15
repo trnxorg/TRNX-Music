@@ -90,6 +90,9 @@ internal data class Controls(
         return copy(assignments = changes.filter { it.key.default != it.value })
     }
 
+    fun swapConfirmAndBack() = bind(Command.Accept, key(Command.Back))
+        .bind(Command.Play, key(Command.Like))
+
     fun resetKeys() = copy(assignments = emptyMap())
 
     // Only overrides are stored. Validate each context as a whole so a partial config

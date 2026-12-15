@@ -72,12 +72,7 @@ internal fun SearchInputField(
     val sourceFocus = remember { FocusRequester() }
     val handheld = org.trnx.music.handheld.LocalHandheldControls.current != null
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
-    if (handheld) {
-        LaunchedEffect(sourceFocus) {
-            // Enter the library on the source selector. Focusing the editor also opens the IME.
-            if (inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard) sourceFocus.requestFocus()
-        }
-    }
+    org.trnx.music.handheld.HandheldLibraryEntry(sourceFocus)
     val source = target.source
     val isLink = remember(target, query) { target.trackLink(query) != null }
     val isMobile = remember { getPlatform().isMobile }

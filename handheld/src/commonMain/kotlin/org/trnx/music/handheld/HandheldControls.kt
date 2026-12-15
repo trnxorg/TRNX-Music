@@ -1,12 +1,14 @@
 package org.trnx.music.handheld
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.focus.FocusRequester
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.TimeSource
 
 class HandheldControls(initial: String?, private val save: (String) -> Unit) {
+    internal var libraryEntry: FocusRequester? = null
     internal var config by mutableStateOf(Controls.decode(initial))
         private set
 
