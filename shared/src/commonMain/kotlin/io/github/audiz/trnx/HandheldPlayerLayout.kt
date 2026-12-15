@@ -1,0 +1,64 @@
+package io.github.audiz.trnx
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.audiz.player.PlayerActions
+import io.github.audiz.player.PlayerUiState
+import io.github.audiz.ui.AnimatedPlayerCover
+import io.github.audiz.ui.BackHandler
+import io.github.audiz.ui.DesktopVolumeControl
+import io.github.audiz.ui.FavoriteButton
+import io.github.audiz.ui.FullPlayerContextLabel
+import io.github.audiz.ui.FullPlayerTimeline
+import io.github.audiz.ui.FullPlayerTrackInfo
+import io.github.audiz.ui.PlayerShuffleButton
+import io.github.audiz.ui.PlayerTransportControls
+import io.github.audiz.ui.PlayingPlaylistButton
+import org.trnx.music.handheld.HandheldLayout
+import org.trnx.music.handheld.HandheldPlayer
+
+/** The only binding between the handheld layout and YamSync's player API. */
+@Composable
+internal fun HandheldPlayerLayout(
+    state: PlayerUiState,
+    actions: PlayerActions,
+    isPanelOpen: Boolean,
+    onPanelOpenChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    BackHandler(enabled = isPanelOpen) { onPanelOpenChange(false) }
+    HandheldLayout(
+        isPanelOpen = isPanelOpen,
+        onPanelOpenChange = onPanelOpenChange,
+        modifier = modifier,
+        player = { playerModifier, split ->
+            val toggleFavorite = actions.onToggleFavorite
+            HandheldPlayer(
+                modifier = playerModifier,
+                split = split,
+                onSettings = actions.onConfigClick,
+                onChooseVersion = actions.onChooseVersion,
+                playlist = { size -> actions.onOpenPlayingPlaylist?.let { PlayingPlaylistButton(it, size) } },
+                contextLabel = { FullPlayerContextLabel(state) },
+                cover = { AnimatedPlayerCover(state, it) },
+                trackInfo = { bounds, title, artist ->
+                    FullPlayerTrackInfo(state, bounds, titleSize = title, artistSize = artist)
+                },
+                favorite = if (toggleFavorite == null) null else { bounds ->
+                    FavoriteButton(state.isFavorite, bounds, size = 48.dp, onClick = toggleFavorite)
+                },
+                timeline = { height ->
+                    FullPlayerTimeline(state, actions.onSeek, barHeight = 7.dp, touchTargetHeight = height, thumbSize = 18.dp)
+                },
+                shuffle = { size, icon -> PlayerShuffleButton(state, actions.onToggleShuffle, size, icon) },
+                transport = { skip, play, gap -> PlayerTransportControls(state, actions, skip, play, gap) },
+                volume = { size, icon ->
+                    DesktopVolumeControl(state.volume, actions.onVolumeChange, buttonSize = size, shuffleIconSize = icon)
+                },
+            )
+        },
+        content = content,
+    )
+}

@@ -483,7 +483,6 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         settingsManager.updateAccentTone(tone, persist)
     }
 
-    // 📱 Режим интерфейса (Auto, Mobile, Desktop)
     val uiMode: String
         get() = settingsManager.uiMode
 

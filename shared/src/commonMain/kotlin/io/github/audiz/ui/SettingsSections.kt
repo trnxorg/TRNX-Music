@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.audiz.YandexCookieService
 import io.github.audiz.player.RecentPlaybackHistory
+import io.github.audiz.settings.interfaceModes
 import kotlin.math.roundToInt
 
 internal enum class SettingsBlock {
@@ -632,8 +633,8 @@ private fun InterfaceModeSettings(state: SettingsState, actions: SettingsActions
         style = MaterialTheme.typography.labelLarge
     )
     Spacer(modifier = Modifier.height(4.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        for ((mode, label) in listOf("mobile" to "Мобильный", "desktop" to "ПК", "car" to "Handheld")) {
+    FlowRow(modifier = Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        for ((mode, label) in interfaceModes) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier

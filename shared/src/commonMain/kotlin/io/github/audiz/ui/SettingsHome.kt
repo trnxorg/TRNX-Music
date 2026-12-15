@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.audiz.settings.HANDHELD_MODE
 import androidx.compose.ui.zIndex
 
 @Composable
@@ -101,7 +102,7 @@ private fun HomePinCheckboxRow(
 internal fun HomeBackgroundsSettings(state: SettingsState, actions: SettingsActions) {
     HomeSwitchRow(
         title = "Обложка под поиском",
-        description = if (state.uiMode == "car") {
+        description = if (state.uiMode == HANDHELD_MODE) {
             "Фон правой панели в режиме Handheld"
         } else {
             "Обложка текущего трека на фоне главной"

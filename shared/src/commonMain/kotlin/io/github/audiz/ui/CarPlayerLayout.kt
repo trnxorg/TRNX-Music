@@ -1,6 +1,6 @@
 package io.github.audiz.ui
 
-import androidx.compose.material.icons.filled.ManageSearch
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -58,7 +58,6 @@ internal fun CarPlayerLayout(
         when {
             !isPanelOpen -> Row(Modifier.fillMaxSize()) {
                 CompactFullPlayer(state, actions, Modifier.weight(1f).fillMaxHeight())
-                VerticalDivider()
                 CarPanelHandle(openPanel, Modifier.fillMaxHeight())
             }
             canSplitHorizontally -> SplitPlayerLayout(state, actions) {
@@ -100,6 +99,7 @@ private fun CarPanelHandle(onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val dragDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) -1 else 1
     Column(
         modifier = modifier.width(56.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
             .pointerInput(dragDirection) {
                 val openThreshold = 24.dp.toPx()
                 var distance = 0f
@@ -179,11 +179,7 @@ private fun CompactFullPlayer(
         val headerButtonSize = if (short) 44.dp else 54.dp
         val sectionGap = if (short) 4.dp else 12.dp
         val trackInfo: @Composable (Modifier) -> Unit = { infoModifier ->
-            val pinFavorite = sideBySide && !isSplit
-            Row(
-                modifier = if (pinFavorite) infoModifier.fillMaxHeight() else infoModifier,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(infoModifier, verticalAlignment = Alignment.CenterVertically) {
                 FullPlayerTrackInfo(
                     state = state,
                     modifier = Modifier.weight(1f),
@@ -195,14 +191,15 @@ private fun CompactFullPlayer(
                         if (short) 14.sp else 20.sp
                     } else 15.sp,
                 )
-                actions.onToggleFavorite?.let { toggleFavorite ->
-                    Spacer(Modifier.width(8.dp))
-                    FavoriteButton(
-                        isFavorite = state.isFavorite,
-                        modifier = if (pinFavorite) Modifier.align(Alignment.Bottom) else Modifier,
-                        size = if (short && mobileControls) 40.dp else 48.dp,
-                        onClick = toggleFavorite,
-                    )
+                if (mobileControls) {
+                    actions.onToggleFavorite?.let { toggleFavorite ->
+                        Spacer(Modifier.width(8.dp))
+                        FavoriteButton(
+                            isFavorite = state.isFavorite,
+                            size = if (short) 40.dp else 48.dp,
+                            onClick = toggleFavorite,
+                        )
+                    }
                 }
             }
         }
@@ -224,16 +221,6 @@ private fun CompactFullPlayer(
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     FullPlayerContextLabel(state)
-                }
-                if (!mobileControls) {
-                    actions.onChooseVersion?.let { choose ->
-                        IconButton(
-                            onClick = choose,
-                            modifier = Modifier.size(headerButtonSize).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Filled.ManageSearch, contentDescription = "Другие версии")
-                        }
-                    }
                 }
                 IconButton(
                     onClick = { actions.onConfigClick?.invoke() },

@@ -80,6 +80,9 @@ import io.github.audiz.ui.SettingsActions
 import io.github.audiz.ui.AppAccentColor
 import io.github.audiz.ui.buildAppColorScheme
 import io.github.audiz.ui.EqualizerDialog
+import io.github.audiz.settings.HANDHELD_MODE
+import io.github.audiz.settings.hasPlayerPanel
+import io.github.audiz.trnx.HandheldPlayerLayout
 import io.github.audiz.ui.CarPlayerLayout
 import io.github.audiz.ui.SplitPlayerLayout
 import io.github.audiz.ui.MobileFullPlayerSheet
@@ -257,10 +260,11 @@ fun App() {
                 }
             }
             val eqState by EqualizerEngine.state.collectAsState()
-            val isCarUi = searchViewModel.uiMode == "car"
+            val uiMode = searchViewModel.uiMode
+            val hasPanel = hasPlayerPanel(uiMode)
             val isMobileUi = searchViewModel.isMobileUi
-            val usesCompactFullPlayer = isCarUi || isLandscapeMobile
-            var isCarPanelOpen by remember(isCarUi) { mutableStateOf(false) }
+            val usesCompactFullPlayer = hasPanel || isLandscapeMobile
+            var isPlayerPanelOpen by remember(uiMode) { mutableStateOf(false) }
 
             LaunchedEffect(isLandscapeMobile) {
                 if (isLandscapeMobile) {
@@ -281,7 +285,7 @@ fun App() {
                 if (upNext != null) dialog = null
                 if (usesCompactFullPlayer) {
                     searchViewModel.openQueueView()
-                    if (isCarUi) isCarPanelOpen = true
+                    if (hasPanel) isPlayerPanelOpen = true
                 } else if (isMobileUi && fromPlayer) {
                     searchViewModel.openQueueView(TracksListOrigin.MOBILE_PLAYER)
                     nav.updateMobilePlayerExpanded(false)
@@ -740,7 +744,7 @@ fun App() {
                         BackHandler(enabled = showTracksScreen, onBack = goBackFromTracks)
 
                         ArtistTracksList(
-                            contentPadding = PaddingValues(bottom = if (isCarUi) 0.dp else 16.dp),
+                            contentPadding = PaddingValues(bottom = if (hasPanel) 0.dp else 16.dp),
                             onQueuePlaylistTrack = { track -> searchViewModel.addToUpNext(track) },
                             onManagePlaylistTrackRemoval = { track -> dialog = AppDialog.PlayerTrackRemoval(track) },
                             onDownloadTrack = searchViewModel::downloadTrack,
@@ -916,12 +920,21 @@ fun App() {
                     }
                 }
             ) { paddingValues ->
-                if (isCarUi) {
+                if (uiMode == HANDHELD_MODE) {
+                    HandheldPlayerLayout(
+                        state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
+                        actions = playerActions,
+                        isPanelOpen = isPlayerPanelOpen,
+                        onPanelOpenChange = { isPlayerPanelOpen = it },
+                        modifier = Modifier.padding(paddingValues),
+                        content = mainContent,
+                    )
+                } else if (uiMode == "car") {
                     CarPlayerLayout(
                         state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
                         actions = playerActions,
-                        isPanelOpen = isCarPanelOpen,
-                        onPanelOpenChange = { isCarPanelOpen = it },
+                        isPanelOpen = isPlayerPanelOpen,
+                        onPanelOpenChange = { isPlayerPanelOpen = it },
                         modifier = Modifier.padding(paddingValues),
                         content = mainContent,
                     )
