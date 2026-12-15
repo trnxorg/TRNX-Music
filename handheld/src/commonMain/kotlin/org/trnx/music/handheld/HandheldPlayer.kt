@@ -40,6 +40,8 @@ fun HandheldPlayer(
         val beside = showCoverBesideTitle(maxWidth, maxHeight, split)
         val inset = if (maxWidth >= 540.dp) 24.dp else 12.dp
         val gap = if (short) 4.dp else 12.dp
+        // Leave breathing room below the controls without overlapping the timeline.
+        val bottomGap = gap + (maxHeight - 280.dp).coerceIn(0.dp, 10.dp)
         val sizes = ControlSizes((maxWidth - inset * 2).coerceAtLeast(0.dp), short)
         val info: @Composable (Modifier) -> Unit = { bounds ->
             val pinFavorite = beside && !split
@@ -60,7 +62,7 @@ fun HandheldPlayer(
         }
 
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = inset, vertical = gap),
+            modifier = Modifier.fillMaxSize().padding(start = inset, end = inset, top = gap, bottom = bottomGap),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(gap),
         ) {
