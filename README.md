@@ -98,7 +98,7 @@
 
 Готовые APK для Android 8.0 и выше доступны в разделе [Releases](https://github.com/trnxorg/TRNX-Music/releases). Достаточно установить один файл.
 
-- `arm64-v8a` — для 64-битного Android на ARM, в том числе TRIMUI Brick Hammer Pro U.
+- `arm64-v8a` — для 64-битного Android на ARM. Подойдёт большинству устройств на современных процессорах.
 - `armeabi-v7a` — для 32-битного Android на ARM.
 - `universal` — обе версии ARM в одном APK. Файл больше, но подойдёт, если вы не знаете разрядность системы.
 
