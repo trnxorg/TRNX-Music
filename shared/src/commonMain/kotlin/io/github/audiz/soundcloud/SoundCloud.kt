@@ -41,6 +41,7 @@ internal data class CloudResults(
 
 internal interface SoundCloudClient {
     fun hasSession(): Boolean
+    fun hasBrowserSession(): Boolean = hasSession()
     fun logout()
     suspend fun account(): String
     suspend fun search(query: String, songsOnly: Boolean = false): CloudResults

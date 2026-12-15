@@ -12,26 +12,33 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun SoundCloudSettings() {
     val client = SoundCloud.client ?: return
-    var signedIn by remember { mutableStateOf(client.hasSession()) }
+    var browserSession by remember { mutableStateOf(client.hasBrowserSession()) }
+    var signedIn by remember { mutableStateOf(false) }
     var login by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     fun verify() {
+        if (checking) return
         checking = true
+        message = ""
         scope.launch {
             try {
                 message = "Выполнен вход · ${client.account()}"
-                SoundCloud.clear()
+                signedIn = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                signedIn = false
                 message = e.message ?: "Не удалось подтвердить вход"
             } finally {
-                signedIn = client.hasSession()
+                browserSession = client.hasBrowserSession()
                 checking = false
             }
         }
+    }
+    LaunchedEffect(client) {
+        if (browserSession) verify()
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Поиск работает без входа. Для воспроизведения выбирается лучшее доступное качество, с Go+ — до 256 кбит/с AAC.",
@@ -40,19 +47,28 @@ internal fun SoundCloudSettings() {
             style = MaterialTheme.typography.bodyMedium)
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodyMedium)
         if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (!signedIn) {
-            Button(enabled = !checking, onClick = { login = true }) { Text("Войти в SoundCloud") }
-        } else {
-            Button(enabled = !checking, onClick = { verify() }) { Text("Проверить вход") }
-            TextButton(enabled = !checking, onClick = {
-                client.logout()
-                signedIn = client.hasSession()
-                message = if (signedIn) "Не удалось выйти из аккаунта" else "Выполнен выход из SoundCloud"
-            }) { Text("Выйти из SoundCloud") }
+        if (!checking) {
+            if (browserSession) {
+                Button(onClick = { verify() }) { Text("Проверить вход") }
+            }
+            if (!signedIn) {
+                Button(onClick = { login = true }) {
+                    Text(if (browserSession) "Открыть SoundCloud" else "Войти в SoundCloud")
+                }
+            }
+            if (browserSession) {
+                TextButton(onClick = {
+                    client.logout()
+                    browserSession = client.hasBrowserSession()
+                    signedIn = false
+                    message = if (browserSession) "Не удалось выйти из аккаунта" else "Выполнен выход из SoundCloud"
+                }) { Text("Выйти из SoundCloud") }
+            }
         }
     }
     if (login) WebLoginDialog(WebLoginTarget.SOUNDCLOUD, onResult = {
         login = false
+        SoundCloud.clear()
         verify()
     }, onDismiss = { login = false })
 }

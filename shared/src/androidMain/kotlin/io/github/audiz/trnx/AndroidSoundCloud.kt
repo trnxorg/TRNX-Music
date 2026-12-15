@@ -34,25 +34,26 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
         ?.firstOrNull { it.trim().startsWith("oauth_token=") }?.substringAfter('=')?.trim()
         ?.takeIf { it.isNotBlank() && it.all { c -> c.code in 33..126 } }
 
-    @Volatile private var sessionRejected = false
-    override fun hasSession() = !sessionRejected && session() != null
+    private val login = CloudSession(::session)
+    override fun hasBrowserSession() = session() != null
+    override fun hasSession() = login.active() != null
     override fun logout() {
         val cookies = CookieManager.getInstance()
         for (domain in listOf("", "; Domain=.soundcloud.com")) {
             cookies.setCookie(site, "oauth_token=; Path=/; Max-Age=0; Secure; HttpOnly$domain")
         }
         cookies.flush()
-        sessionRejected = false
+        login.clear()
         SoundCloudPlayback.clear()
         SoundCloud.clear()
     }
 
-    private fun request(url: HttpUrl, auth: Boolean = false): Response {
+    private fun request(url: HttpUrl, token: String? = null): Response {
         val req = Request.Builder().url(url).header("User-Agent",
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
-        if (auth) {
+        if (token != null) {
             require(apiUrl(url.toString()) != null)
-            session()?.let { req.header("Authorization", "OAuth $it") }
+            req.header("Authorization", "OAuth $token")
         }
         return try {
             http.newCall(req.build()).execute()
@@ -79,19 +80,20 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
     ): String {
         val base = requireNotNull(apiUrl(if (path.startsWith("https://")) path else "https://$API/$path"))
         val privateRequest = path == "me" || path.endsWith("/download")
-        var authenticated = hasSession()
-        if (privateRequest && !authenticated) error("Войдите в SoundCloud в настройках аккаунтов")
+        // Only /me can decide whether the WebView session is still valid.
+        // Rechecking it must work even after the same cookie was rejected.
+        var token = if (path == "me") session() else login.active()
+        if (privateRequest && token == null) error("Войдите в SoundCloud в настройках аккаунтов")
         var key = clientId()
         var refreshed = false
-        var rejected = false
         repeat(3) {
             currentCoroutineContext().ensureActive()
             val url = base.newBuilder().setQueryParameter("client_id", key).apply {
                 params.forEach { (k, v) -> if (v != null) setQueryParameter(k, v) }
             }.build()
-            val status = request(url, auth = authenticated).use { res ->
+            val status = request(url, token).use { res ->
                 if (res.isSuccessful) {
-                    if (rejected && !refreshed) sessionRejected = true
+                    if (path == "me") login.verified(checkNotNull(token))
                     return res.body?.string().orEmpty()
                 }
                 res.code
@@ -99,18 +101,16 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
             when {
                 // An expired account cookie must not block a public catalogue. Keep
                 // account checks and author downloads strictly authenticated.
-                status == 401 && authenticated && !privateRequest -> {
-                    authenticated = false
-                    rejected = true
-                }
+                status == 401 && token != null && !privateRequest -> token = null
                 status == 401 && !refreshed -> {
                     key = clientId(key)
                     refreshed = true
                 }
                 optional && status in listOf(401, 403, 404) -> return "{}"
                 status == 401 && privateRequest -> {
-                    sessionRejected = true
-                    error("Войдите повторно в SoundCloud в настройках аккаунтов")
+                    if (path == "me") login.rejected(checkNotNull(token))
+                    error(if (path == "me") "Сайт открыт, но SoundCloud не подтвердил вход. Проверьте аккаунт в браузере."
+                        else "SoundCloud не разрешил скачать оригинал. Проверьте вход.")
                 }
                 status == 401 -> error("SoundCloud отклонил запрос каталога. Повторите позже.")
                 status == 403 -> error("SoundCloud ограничил доступ к этой записи")
@@ -139,8 +139,6 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
     }
 
     override suspend fun account() = io {
-        sessionRejected = false
-        check(hasSession()) { "Войдите в SoundCloud" }
         JSONObject(api("me")).getString("username")
     }
 

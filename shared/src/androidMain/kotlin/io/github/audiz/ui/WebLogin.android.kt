@@ -73,11 +73,14 @@ actual fun WebLoginDialog(
             "Войди в Google-аккаунт. Если Google пишет «браузер небезопасен» — " +
                 "закрой окно и используй вход по коду (как на ТВ) в настройках. " +
                 "После входа окно закроется само."
-        WebLoginTarget.SOUNDCLOUD -> "Войдите на сайте SoundCloud. После входа окно закроется."
+        WebLoginTarget.SOUNDCLOUD -> "Если уже вошли, нажмите «Готово»."
         WebLoginTarget.RUTRACKER ->
             "Пройдите проверку сайта и войдите в аккаунт. Затем нажмите «Готово»."
     }
 
+    val alreadySignedIn = remember(target) {
+        target == WebLoginTarget.SOUNDCLOUD && io.github.audiz.soundcloud.SoundCloud.client?.hasSession() == true
+    }
     fun tryCapture(): Boolean {
         val cm = CookieManager.getInstance()
         return when (target) {
@@ -106,7 +109,7 @@ actual fun WebLoginDialog(
             }
             // User confirms login after completing the site challenge. Cookies stay in WebView.
             WebLoginTarget.SOUNDCLOUD -> {
-                if (io.github.audiz.soundcloud.SoundCloud.client?.hasSession() != true) return false
+                if (alreadySignedIn || io.github.audiz.soundcloud.SoundCloud.client?.hasSession() != true) return false
                 cm.flush()
                 onResult("")
                 true
@@ -132,7 +135,7 @@ actual fun WebLoginDialog(
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Filled.Close, contentDescription = "Закрыть")
                     }
-                    if (target == WebLoginTarget.RUTRACKER) {
+                    if (target == WebLoginTarget.RUTRACKER || target == WebLoginTarget.SOUNDCLOUD) {
                         androidx.compose.material3.TextButton(onClick = {
                             CookieManager.getInstance().flush()
                             onResult("")
