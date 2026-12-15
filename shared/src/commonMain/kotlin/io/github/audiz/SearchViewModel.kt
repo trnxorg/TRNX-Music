@@ -2305,7 +2305,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             val rows = if (engine == null) builtIn() else {
                 io.github.audiz.fckcensor.YoutubeRecovery.attempt("Поиск", { engine.search(query) }) { builtIn() }
             }
-            val tracks = rows.map { it.toFullTrackInfo() }
+            val tracks = rows.map { it.toFullTrackInfo().copy(id = "yt:${it.videoId}") }
             registerCatalogTracks(tracks)
             return tracks.map { TypedResult("track", track = it.toTrackInfo()) }
         }
@@ -3605,7 +3605,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     fun sanitizeKeepSpaces(input: String): String = downloadManager.sanitizeKeepSpaces(input)
 
     /**
-     * Проверка, скачан ли трек на диск (в HQ или LQ или в корневую папку)
+     * Проверка по индексу новых и старых загрузок
      */
     fun isTrackDownloaded(track: FullTrackInfo) = downloadManager.isTrackDownloaded(
         track.artists.joinToString { it.name }, track.title, track.id, track.version,

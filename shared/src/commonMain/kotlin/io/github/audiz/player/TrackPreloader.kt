@@ -143,7 +143,7 @@ internal class TrackPreloader(
                 if (DownloadMemoryGuard.isAlbumActive) return@launch
                 println("⚡ [Предзагрузка] Фоновое скачивание трека: $cleanTitle ($cleanArtist) [Качество: $selectedQuality]")
                 if (isRecordToDisk()) {
-                    val path = audioWriter.recordYoutube(targetTrackId, cleanTitle, cleanArtist, selectedQuality, null)
+                    val path = audioWriter.recordYoutube(targetTrackId, cleanTitle, cleanArtist, null)
                     if (path != null) {
                         onTrackSavedToDisk?.invoke()
                         if (plannedNextTrackId() == targetTrackId) {
@@ -160,7 +160,7 @@ internal class TrackPreloader(
                 }
 
                 preloadedAudio = if (isRecordToDisk()) {
-                    val filePath = audioWriter.save(targetTrackId, cleanTitle, cleanArtist, selectedQuality, audioData, coverUriForTags())
+                    val filePath = audioWriter.save(targetTrackId, cleanTitle, cleanArtist, audioData, coverUriForTags())
                     onTrackSavedToDisk?.invoke()
                     println("⚡ [Предзагрузка] Трек '$cleanTitle' сохранен на диск: $filePath")
                     PreloadedAudio(targetTrackId, audioData = null, quality = selectedQuality, filePath = filePath)

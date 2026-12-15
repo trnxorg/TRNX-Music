@@ -1,6 +1,10 @@
 package io.github.audiz
 
 import io.github.audiz.api.MusicRepository
+import io.github.audiz.player.DownloadPlatform
+import io.github.audiz.player.DownloadedAudioWriter
+import io.github.audiz.player.LocalTrackResolver
+import io.github.audiz.player.downloadKey
 import io.github.audiz.download.DownloadManager
 import io.github.audiz.download.withAudioExtension
 import io.github.audiz.tracklist.buildDownloadedAlbums
@@ -189,6 +193,62 @@ class DownloadManagerTest {
             assertEquals(2, albums.single().trackCount)
         } finally {
             directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadsAreStoredByServiceAndFoundAfterRestartAtBothQualitySettings() {
+        val folder = Files.createTempDirectory("platform_downloads").toFile()
+        try {
+            val resolver = LocalTrackResolver { folder.absolutePath }
+            val writer = DownloadedAudioWriter(MusicRepository(), resolver) { null }
+            val items = mapOf(
+                "123:874" to "Яндекс Музыка",
+                "dz:123" to "Deezer",
+                "yt:abcdefghijk" to "YouTube",
+                "ytm:123456789ab" to "YouTube Music",
+                "sc:123" to "SoundCloud",
+            )
+            val saved = items.mapValues { (id, platform) ->
+                val path = writer.savePrepared(id, "Artist", "Song", "flac", minimalFlac(180_000), downloadKey(id))
+                assertEquals(File(folder, "$platform/Artist"), File(path).parentFile)
+                assertEquals(path, resolver.getDownloadedTrackPathById(id))
+                path
+            }
+            assertEquals(items.values.toSet(), folder.list().orEmpty().toSet())
+            val fresh = LocalTrackResolver { folder.absolutePath }
+            for ((id, path) in saved) {
+                for (quality in listOf("1", "2")) {
+                    assertEquals(path, fresh.findLocalTrackFile(id, "Artist", "Song", quality))
+                }
+            }
+            assertEquals(saved.getValue("yt:abcdefghijk"), fresh.getDownloadedTrackPathById("ytm:abcdefghijk"))
+            val scanned = scanDownloadedTracks(folder.absolutePath)
+            assertEquals(items.size, scanned.size)
+            assertTrue(buildDownloadedAlbums(scanned).isEmpty())
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aManualVersionUsesTheSelectedServiceAndPreservesThePublicationId() {
+        val id = "913:312"
+        assertEquals("SoundCloud", DownloadPlatform.of(id, "sc:42").folder)
+        assertEquals("Deezer", DownloadPlatform.of(id, "dz:42").folder)
+        assertEquals("YouTube", DownloadPlatform.of(id, "abcdefghijk").folder)
+        assertEquals("Яндекс Музыка", DownloadPlatform.of(id, "orig").folder)
+        assertEquals("Яндекс Музыка", DownloadPlatform.of("yt:abcdefghijk", "ym:7").folder)
+        assertTrue(downloadKey(id, "dz:42")!!.startsWith("913@"))
+        assertEquals(downloadKey("yt:abcdefghijk"), downloadKey("ytm:abcdefghijk"))
+    }
+
+    @Test
+    fun storageFallbackPreservesEveryServiceDirectory() {
+        val root = File("app").absoluteFile
+        for (dir in DownloadPlatform.folders) {
+            assertEquals(File(root, dir).absolutePath,
+                selectStorageFallbackBase(File("external", dir).absolutePath, root.absolutePath, emptyList()))
         }
     }
 

@@ -105,7 +105,7 @@ expect fun getTracksFromLocalPaths(paths: List<String>): List<io.github.audiz.mo
 /** Удалить аудиофайл трека с диска (и пустую папку артиста, если файлов больше нет) */
 expect fun deleteTrackFile(basePath: String, artist: String, trackTitle: String, localFilePath: String? = null): Boolean
 
-/** Удалить все скачанные треки из папок HQ, LQ и корневой директории */
+/** Удалить скачанные треки из каталога загрузок */
 expect fun clearAllDownloadedMusic(basePath: String): Int
 
 expect fun appendLogToFile(line: String)

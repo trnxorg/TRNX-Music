@@ -26,7 +26,7 @@ internal fun downloadKey(trackId: String, override: String? = YtmFallback.getOve
 private val catalogId = Regex("""(?:ytm|dz|sc)_[A-Za-z0-9_-]+""")
 private val savedSuffix = Regex("""\s+\[((?:\d+|(?:ytm|dz|sc)_[A-Za-z0-9_-]+)(?:@[0-9a-f]+)?)]\s*$""")
 private val delimiters = listOf(" — ", " – ", " - ", "_—_", "_-_")
-private val ignoredFolders = setOf("hq", "lq", "yamsync", "trnx music", "music", "yandexdownloader", "download", "downloads")
+private val ignoredFolders = DownloadPlatform.libraryFolders.map { it.lowercase() }.toSet() + setOf("trnx music", "music", "yandexdownloader", "download", "downloads")
 
 internal fun titleWithoutDownloadId(name: String) = name.replace(savedSuffix, "")
 
@@ -57,8 +57,10 @@ internal class DownloadedIndex {
         if (exact == null && (id?.contains('@') == true || id?.startsWith("sc_") == true || title.isBlank())) return null
         val paths = exact ?: byKey[nameKey(artist, title)] ?: return null
         if (paths.size == 1) return paths.first()
-        val folder = "/" + DownloadedAudioWriter.qualityFolder(quality) + "/"
-        return paths.singleOrNull { folder in it }
+        // Old releases kept two quality directories. Never guess between
+        // different publications that only share a name.
+        val legacy = if (quality == "2") "/HQ/" else "/LQ/"
+        return paths.singleOrNull { legacy in it }
     }
 }
 

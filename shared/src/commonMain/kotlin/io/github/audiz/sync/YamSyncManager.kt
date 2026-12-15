@@ -628,16 +628,8 @@ class YamSyncManager(
             if (base.isNotBlank()) {
                 val cleanArt = sanitizeDirName(cachedTrack.artist.ifBlank { "Unknown Artist" })
                 val fn = sanitizeKeepSpaces(cachedTrack.fileName)
-                val candidates = listOf(
-                    "$base/YamSync/$cleanArt/$fn",
-                    "$base/$cleanArt/$fn",
-                    "$base/HQ/$cleanArt/$fn",
-                    "$base/LQ/$cleanArt/$fn",
-                    "$base/YamSync/$fn",
-                    "$base/$fn",
-                    "$base/HQ/$fn",
-                    "$base/LQ/$fn"
-                )
+                val roots = listOf(base) + io.github.audiz.player.DownloadPlatform.libraryFolders.map { "$base/$it" }
+                val candidates = roots.map { "$it/$cleanArt/$fn" } + roots.map { "$it/$fn" }
                 for (cand in candidates) {
                     verify(cand)?.let { return it }
                 }

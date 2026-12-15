@@ -825,7 +825,7 @@ private fun DownloadFolderSettings(state: SettingsState, actions: SettingsAction
             checking -> "Проверяем запись…"
             error -> "Нет доступа для записи. Выберите существующую папку внутри Music. Текущая папка — ${state.musicStoragePath}"
             saved -> "Папка сохранена. Старые файлы останутся на месте."
-            else -> "Музыка попадёт в HQ или LQ, файлы раздач — в Torrent. Смена папки не переносит старые файлы."
+            else -> "Треки сохраняются по сервисам и исполнителям. Раздачи — в папке Torrent. Старые файлы останутся на месте."
         },
         style = MaterialTheme.typography.bodySmall,
         color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

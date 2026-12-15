@@ -494,8 +494,8 @@ actual object LocalStreamProxy {
         val totalSize = session.totalSize
         if (totalSize <= 0L) return
 
-        val qualityFolder = if (session.quality == "2") "HQ" else "LQ"
-        val basePath = "$storagePath/$qualityFolder"
+        val platform = io.github.audiz.player.DownloadPlatform.of(session.trackId)
+        val basePath = "$storagePath/${platform.folder}"
         val rawCodec = meta.codec.substringBefore("-")
         val ext = when {
             rawCodec.equals("flac", ignoreCase = true) -> "flac"

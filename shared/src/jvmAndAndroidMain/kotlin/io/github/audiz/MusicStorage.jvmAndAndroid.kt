@@ -1,5 +1,6 @@
 package io.github.audiz
 
+import io.github.audiz.player.DownloadPlatform
 import io.github.audiz.models.EditorialShowcaseData
 import io.github.audiz.models.FolderItem
 import io.github.audiz.models.WavePersonalCatalog
@@ -189,9 +190,8 @@ internal fun selectStorageFallbackBase(
     val originalCanonical = runCatching { base.canonicalPath }.getOrDefault(base.absolutePath)
     val roots = listOf(defaultRoot) + additionalRoots
     return roots.asSequence().map { it.trim() }.filter { it.isNotBlank() }.map { root ->
-        if (base.name.equals("HQ", true) || base.name.equals("LQ", true) ||
-            base.name.equals("YamSync", true) || base.name.equals("Torrent", true)
-        ) File(root, base.name) else File(root)
+        if (base.name.equals("Torrent", true) || DownloadPlatform.libraryFolders.any { base.name.equals(it, true) })
+            File(root, base.name) else File(root)
     }.firstOrNull { fallback ->
         val fallbackCanonical = runCatching { fallback.canonicalPath }.getOrDefault(fallback.absolutePath)
         fallbackCanonical != originalCanonical
@@ -466,47 +466,20 @@ actual fun resolveLocalPath(path: String): String {
         val baseDir = File(baseMusic)
         if (!baseDir.exists()) return rawFile.absolutePath
 
-        val candidateDirs = mutableListOf<File>()
-        candidateDirs.add(baseDir)
-        candidateDirs.add(File(baseDir, "YamSync"))
-        candidateDirs.add(File(baseDir, "HQ"))
-        candidateDirs.add(File(baseDir, "LQ"))
-
-        if (!parentName.isNullOrBlank() && parentName != "HQ" && parentName != "LQ" && parentName != "YamSync") {
-            candidateDirs.add(File(baseDir, parentName))
-            candidateDirs.add(File(baseDir, "YamSync/$parentName"))
-            candidateDirs.add(File(baseDir, "HQ/$parentName"))
-            candidateDirs.add(File(baseDir, "LQ/$parentName"))
-            val sanitizedParent = sanitizeDirName(parentName)
-            if (sanitizedParent != parentName) {
-                candidateDirs.add(File(baseDir, sanitizedParent))
-                candidateDirs.add(File(baseDir, "YamSync/$sanitizedParent"))
-                candidateDirs.add(File(baseDir, "HQ/$sanitizedParent"))
-                candidateDirs.add(File(baseDir, "LQ/$sanitizedParent"))
+        val roots = listOf(baseDir) + DownloadPlatform.libraryFolders.map { File(baseDir, it) }
+        val candidateDirs = roots.toMutableList()
+        fun includeArtist(name: String?) {
+            if (name.isNullOrBlank() || name == "." || name == "..") return
+            val safe = sanitizeDirName(name)
+            roots.forEach { root ->
+                candidateDirs.add(File(root, name))
+                if (safe != name) candidateDirs.add(File(root, safe))
             }
         }
-
-        // Извлекаем возможного артиста из имени файла вида "Исполнитель — Название.mp3"
+        if (parentName !in DownloadPlatform.libraryFolders) includeArtist(parentName)
         val delimiters = listOf(" — ", " – ", " - ", "_—_", "_-_", "-")
-        for (delim in delimiters) {
-            if (fileName.contains(delim)) {
-                val potentialArtist = fileName.split(delim, limit = 2)[0].trim()
-                if (potentialArtist.isNotBlank() && potentialArtist != parentName) {
-                    candidateDirs.add(File(baseDir, potentialArtist))
-                    candidateDirs.add(File(baseDir, "YamSync/$potentialArtist"))
-                    candidateDirs.add(File(baseDir, "HQ/$potentialArtist"))
-                    candidateDirs.add(File(baseDir, "LQ/$potentialArtist"))
-                    val sanArtist = sanitizeDirName(potentialArtist)
-                    if (sanArtist != potentialArtist) {
-                        candidateDirs.add(File(baseDir, sanArtist))
-                        candidateDirs.add(File(baseDir, "YamSync/$sanArtist"))
-                        candidateDirs.add(File(baseDir, "HQ/$sanArtist"))
-                        candidateDirs.add(File(baseDir, "LQ/$sanArtist"))
-                    }
-                }
-                break
-            }
-        }
+        val delimiter = delimiters.firstOrNull { it in fileName }
+        if (delimiter != null) includeArtist(fileName.substringBefore(delimiter).trim())
 
         val extList = LOCAL_AUDIO_SUFFIXES
         val candidateFileNames = mutableListOf<String>()
@@ -614,7 +587,7 @@ actual fun scanDownloadedTrackPaths(basePath: String): List<String> {
 actual fun scanDownloadedTracks(basePath: String): List<FullTrackInfo> {
     val rootDirs = musicScanRoots(basePath).filter { it.exists() && it.isDirectory }
     if (rootDirs.isEmpty()) return emptyList()
-    val rootNames = rootDirs.mapTo(mutableSetOf()) { it.name.lowercase() }
+    val rootNames = rootDirs.mapTo(mutableSetOf()) { it.name.lowercase() } + DownloadPlatform.folders.map { it.lowercase() }
 
     val supportedExtensions = LOCAL_AUDIO_EXTENSIONS
     val foundTracks = mutableListOf<FullTrackInfo>()
@@ -666,8 +639,10 @@ actual fun scanDownloadedTracks(basePath: String): List<FullTrackInfo> {
             val isYamSync = normalizedPath.contains("/YamSync/", ignoreCase = true)
             val isHQ = normalizedPath.contains("/HQ/", ignoreCase = true) || normalizedPath.endsWith("/HQ", ignoreCase = true)
             val isLQ = normalizedPath.contains("/LQ/", ignoreCase = true) || normalizedPath.endsWith("/LQ", ignoreCase = true)
+            val platform = file.parentFile?.parentFile?.name?.takeIf { it in DownloadPlatform.folders }
             val albumQuality = when {
                 "/Torrent/" in normalizedPath -> "Скачано (торрент)"
+                platform != null -> "Скачано ($platform)"
                 isYamSync -> "YamSync (P2P)"
                 isHQ -> "Скачано (HQ)"
                 isLQ -> "Скачано (LQ)"

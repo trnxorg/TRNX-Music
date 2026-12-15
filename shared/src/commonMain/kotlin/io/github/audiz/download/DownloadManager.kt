@@ -475,7 +475,7 @@ class DownloadManager(
     fun sanitizeKeepSpaces(input: String): String = LocalTrackResolver.sanitizeKeepSpaces(input)
 
     /**
-     * Проверка, скачан ли трек на диск (в HQ или LQ или в корневую папку)
+     * Проверка по индексу новых и старых загрузок
      */
     fun isTrackDownloaded(
         artistName: String, trackTitle: String, trackId: String? = null, version: String? = null,
@@ -533,7 +533,7 @@ class DownloadManager(
             val savedPath = if (cloudId != null) {
                 writer.saveSoundCloud(trackId, cloudId, tags, key, cloudSave)
             } else if (youtube != null) {
-                writer.saveYoutube(trackId, youtube, quality, tags, key, duration)
+                writer.saveYoutube(trackId, youtube, tags, key, duration)
             } else {
                 val audioData = if (batchInfo != null && canUseBatchLink(trackId)) {
                     repository.downloadTrackAudioFromInfo(batchInfo)
@@ -543,7 +543,7 @@ class DownloadManager(
                 val tagged = tags.prepare(audioData)
                 if (key != downloadKey(trackId)) return TrackDownloadFailure("Версия изменилась. Повторите загрузку")
                 withContext(DispatcherIO) {
-                    writer.savePrepared(quality, cleanArtist, cleanTitle, tagged.extension, tagged.bytes, key, duration)
+                    writer.savePrepared(trackId, cleanArtist, cleanTitle, tagged.extension, tagged.bytes, key, duration)
                 }
             }
             if (notifyDownloadChanged) downloadVersion++
@@ -620,7 +620,7 @@ class DownloadManager(
                     }
                     if (youtube != null) {
                         return@withContext writer.saveYoutube(
-                            track.id, youtube, quality, tags, key, track.durationMs, ::exportPath,
+                            track.id, youtube, tags, key, track.durationMs, ::exportPath,
                         )
                     }
                     val prepared = tags.prepare(repository.downloadTrackAudio(track.id, quality = quality))

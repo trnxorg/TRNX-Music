@@ -15,7 +15,7 @@ import io.github.audiz.util.AudioMetadataTagger
 
 /**
  * 💾 Сохранение полученного аудио трека в музыкальную библиотеку:
- * имя файла, папка качества, встраивание тегов и обложки.
+ * имя файла, папка сервиса, встраивание тегов и обложки.
  *
  * Общая логика для обычного запуска, LQ-фоллбэка, повторной попытки после сбоя потока и предзагрузки.
  */
@@ -24,8 +24,8 @@ internal class DownloadedAudioWriter(
     private val localTrackResolver: LocalTrackResolver,
     private val findTrackInfo: (String) -> FullTrackInfo?,
 ) {
-    fun qualityBasePath(quality: String): String =
-        "${localTrackResolver.getMusicStoragePath()}/${qualityFolder(quality)}"
+    private fun basePath(trackId: String): String =
+        "${localTrackResolver.getMusicStoragePath()}/${DownloadPlatform.of(trackId).folder}"
 
     /**
      * Возвращает проверенный путь, включая резервную папку Android.
@@ -35,14 +35,13 @@ internal class DownloadedAudioWriter(
         trackId: String,
         title: String,
         artist: String,
-        quality: String,
         audio: DownloadedTrackAudio,
         coverUri: String?,
     ): String {
         val extension = fileExtension(audio)
         val displayTitle = LocalTrackResolver.formatTrackTitle(title, findTrackInfo(trackId)?.version)
         val taggedBytes = tagAudio(trackId, displayTitle, artist, extension, audio.result, coverUri)
-        return savePrepared(quality, artist, displayTitle, taggedBytes.extension, taggedBytes.bytes, downloadKey(trackId))
+        return savePrepared(trackId, artist, displayTitle, taggedBytes.extension, taggedBytes.bytes, downloadKey(trackId))
     }
 
     suspend fun saveSoundCloud(
@@ -56,9 +55,9 @@ internal class DownloadedAudioWriter(
         require(directory != "." && directory != "..")
         val label = if (key == null) title else "$title [$key]"
         val beforeWrite = LocalTrackResolver.globalCacheVersion
-        val base = localTrackResolver.getMusicStoragePath()
+        val base = basePath(trackId)
         val saved = io.github.audiz.soundcloud.SoundCloud.backend.save(id, mode, tags, { ext ->
-            exportPath?.invoke(ext) ?: "$base/SoundCloud/$directory/${fileName(artist, label, ext)}"
+            exportPath?.invoke(ext) ?: "$base/$directory/${fileName(artist, label, ext)}"
         }) { check(key == downloadKey(trackId)) { "Версия изменилась. Повторите загрузку" } }
         if (exportPath == null) localTrackResolver.rememberSaved(saved, beforeWrite)
         saved
@@ -67,7 +66,6 @@ internal class DownloadedAudioWriter(
     suspend fun saveYoutube(
         trackId: String,
         request: YoutubeDownload,
-        quality: String,
         tags: AudioTags,
         key: String?,
         expectedDurationMs: Long,
@@ -76,7 +74,7 @@ internal class DownloadedAudioWriter(
         val label = if (key == null) tags.title else "${tags.title} [$key]"
         val directory = sanitizeDirName(tags.artist.ifBlank { "Unknown Artist" })
         require(directory != "." && directory != "..")
-        val base = qualityBasePath(quality)
+        val base = basePath(trackId)
         val beforeWrite = LocalTrackResolver.globalCacheVersion
         val saved = request.save { source ->
             val extension = if (source.extension == "webm") "opus" else source.extension
@@ -91,7 +89,7 @@ internal class DownloadedAudioWriter(
 
     /** Also used if playback falls back to a file instead of the streaming proxy. */
     suspend fun recordYoutube(
-        trackId: String, title: String, artist: String, quality: String, coverUri: String?,
+        trackId: String, title: String, artist: String, coverUri: String?,
     ): String? {
         val key = downloadKey(trackId)
         val request = repository.youtubeDownload(trackId) ?: return null
@@ -103,17 +101,17 @@ internal class DownloadedAudioWriter(
             LocalTrackResolver.formatTrackTitle(title, info?.version), artist, album?.title,
             album?.year?.toString(), repository.fetchImageBytes(cover),
         )
-        return saveYoutube(trackId, request, quality, tags, key, info?.durationMs ?: 0L)
+        return saveYoutube(trackId, request, tags, key, info?.durationMs ?: 0L)
     }
 
     fun savePrepared(
-        quality: String, artist: String, title: String, extension: String, bytes: ByteArray,
+        trackId: String, artist: String, title: String, extension: String, bytes: ByteArray,
         key: String?, expectedDurationMs: Long = 0L,
     ): String {
         val label = if (key == null) title else "$title [$key]"
         val beforeWrite = LocalTrackResolver.globalCacheVersion
         val info = saveVerifiedTrackFile(
-            qualityBasePath(quality), artist, fileName(artist, label, extension), bytes, expectedDurationMs,
+            basePath(trackId), artist, fileName(artist, label, extension), bytes, expectedDurationMs,
         )
         check(info.isValid) { info.error ?: "Файл не прошёл проверку" }
         localTrackResolver.rememberSaved(info.path, beforeWrite)
@@ -146,9 +144,6 @@ internal class DownloadedAudioWriter(
     }
 
     companion object {
-        fun qualityFolder(quality: String): String = if (quality == "2") "HQ" else "LQ"
-
-
         fun fileExtension(audio: DownloadedTrackAudio): String {
             val raw = audio.type.substringBefore("-")
             return if (raw.equals("aac", ignoreCase = true)) "m4a" else raw

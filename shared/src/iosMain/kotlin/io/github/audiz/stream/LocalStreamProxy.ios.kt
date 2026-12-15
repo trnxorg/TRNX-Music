@@ -147,8 +147,8 @@ actual object LocalStreamProxy {
         val job = proxyScope.launch {
             try {
                 val storagePath = getMusicStoragePathFunc?.invoke() ?: return@launch
-                val qualityFolder = if (quality == "2") "HQ" else "LQ"
-                val basePath = "$storagePath/$qualityFolder"
+                val platform = io.github.audiz.player.DownloadPlatform.of(trackId)
+                val basePath = "$storagePath/${platform.folder}"
                 val rawExt = meta.codec.substringBefore("-")
                 val ext = if (rawExt.equals("aac", ignoreCase = true)) "m4a" else rawExt
                 val cleanArtist = artist.trim()

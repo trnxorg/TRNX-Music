@@ -136,7 +136,7 @@ actual object LocalStreamProxy {
         val job = proxyScope.launch {
             try {
                 val storagePath = getMusicStoragePathFunc?.invoke() ?: return@launch
-                val basePath = "$storagePath/${DownloadedAudioWriter.qualityFolder(quality)}"
+                val basePath = "$storagePath/${io.github.audiz.player.DownloadPlatform.of(trackId).folder}"
                 val rawExt = meta.codec.substringBefore("-")
                 val ext = if (rawExt.equals("aac", ignoreCase = true)) "m4a" else rawExt
                 val cleanArtist = artist.trim()
@@ -155,7 +155,7 @@ actual object LocalStreamProxy {
                     val previous = resolver.findLocalTrackFile(trackId, cleanArtist, title.trim(), quality)
                     if (key != downloadKey(trackId)) return@launch
                     val path = previous ?: DownloadedAudioWriter(repo, resolver) { null }
-                        .recordYoutube(trackId, title.trim(), cleanArtist, quality, null)
+                        .recordYoutube(trackId, title.trim(), cleanArtist, null)
                     if (path != null && key == downloadKey(trackId)) onTrackSavedCallback?.invoke(trackId, path)
                     return@launch
                 }

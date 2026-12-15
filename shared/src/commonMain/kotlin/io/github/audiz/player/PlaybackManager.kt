@@ -901,7 +901,8 @@ class PlaybackManager(
                     artistName = cleanArtist
                     currentPlayingFilePath = existingFilePath
                     currentPlayingSizeBytes = withContext(DispatcherIO) { getFileSize(existingFilePath).takeIf { it > 0 } }
-                    isCurrentTrackHQ = (selectedQuality == "2") && existingFilePath.contains("HQ", ignoreCase = true)
+                    isCurrentTrackHQ = selectedQuality == "2" &&
+                        (existingFilePath.endsWith(".flac", true) || existingFilePath.contains("/HQ/", true))
                     val knownDuration = findTrackInfo(targetTrackId)?.durationMs?.takeIf { it > 0 } ?: 0L
                     positionMs = resumePositionMs.coerceAtLeast(0L)
                     durationMs = knownDuration
@@ -1677,7 +1678,7 @@ class PlaybackManager(
         id: String, title: String, artist: String, quality: String, cached: DownloadedTrackAudio? = null,
     ): PreloadedAudio {
         if (isRecordToDisk() && localTrackResolver.getMusicStoragePath().isNotBlank()) {
-            audioWriter.recordYoutube(id, title, artist, quality, coverUri)?.let {
+            audioWriter.recordYoutube(id, title, artist, coverUri)?.let {
                 return PreloadedAudio(id, null, quality, it)
             }
         }
@@ -1705,7 +1706,7 @@ class PlaybackManager(
                 audioPlayer.playFromBytes(audio.result, crossfade)
                 return
             }
-            audioWriter.save(id, title, artist, quality, audio, coverUri)
+            audioWriter.save(id, title, artist, audio, coverUri)
         }
         onTrackSavedToDisk?.invoke()
         currentPlayingFilePath = path
