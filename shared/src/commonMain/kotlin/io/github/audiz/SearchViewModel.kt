@@ -1,6 +1,7 @@
 package io.github.audiz
 
 import io.github.audiz.soundcloud.SoundCloud
+import io.github.audiz.soundcloud.CloudSave
 import io.github.audiz.soundcloud.CloudLikes
 import io.github.audiz.fckcensor.YtmCatalog
 import io.github.audiz.fckcensor.YtmDiscovery
@@ -3497,9 +3498,27 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
 
     fun loadAllRemainingPages() = trackListCoordinator.loadAllRemainingPages()
 
-    fun downloadTrack(track: FullTrackInfo) = downloadManager.downloadTrack(
+    internal var cloudDownload by mutableStateOf<FullTrackInfo?>(null)
+        private set
+
+    fun downloadTrack(track: FullTrackInfo) {
+        val id = SoundCloud.selected(track.id)
+        val row = id?.let { SoundCloud.row("sc:$it") }
+        if (row?.original == true && row.exportFormat != null &&
+            SoundCloud.client?.hasSession() == true && !isTrackDownloaded(track)) {
+            cloudDownload = track
+        } else saveTrack(track, CloudSave.AUTO)
+    }
+
+    internal fun chooseCloudDownload(mode: CloudSave?) {
+        val track = cloudDownload ?: return
+        cloudDownload = null
+        if (mode != null) saveTrack(track, mode)
+    }
+
+    private fun saveTrack(track: FullTrackInfo, mode: CloudSave) = downloadManager.downloadTrack(
         track.id, track.title, track.artists.joinToString { it.name }, track.albums.firstOrNull()?.title,
-        track.albums.firstOrNull()?.year?.toString(), track.coverUri, track.version, track.durationMs,
+        track.albums.firstOrNull()?.year?.toString(), track.coverUri, track.version, track.durationMs, mode,
     )
 
     val isAlbumDownloading: Boolean get() = downloadManager.isTrackDownloading && downloadManager.albumDownloadTotal > 0

@@ -82,6 +82,9 @@ internal object SoundCloudProtocol {
     fun originalOffered(raw: JSONObject) =
         raw.optBoolean("downloadable") && raw.optBoolean("has_downloads_left", true)
 
+    fun exportChoices(raw: JSONObject): List<CloudChoice> =
+        choices(raw, widevine = false).filter { it.format.codec == "MP3" || (it.format.codec == "AAC" && it.hls) }
+
     fun track(raw: JSONObject): CloudTrack? {
         val id = raw.optLong("id").takeIf { it > 0 } ?: return null
         val choice = choices(raw).firstOrNull() ?: return null
@@ -94,7 +97,7 @@ internal object SoundCloudProtocol {
             durationMs = raw.optLong("duration"), available = true, coverUri = artwork(raw),
             artists = listOf(FullArtistInfo(id = 0, name = artist)),
             albums = album?.let { listOf(FullAlbumInfo(id = 0, title = it)) }.orEmpty())
-        return CloudTrack(info, choice.format, originalOffered(raw), url)
+        return CloudTrack(info, choice.format, originalOffered(raw), url, exportChoices(raw).firstOrNull()?.format)
     }
 
     // A publisher may list the same recording twice on one release, with different

@@ -45,16 +45,19 @@ internal class DownloadedAudioWriter(
         return savePrepared(quality, artist, displayTitle, taggedBytes.extension, taggedBytes.bytes, downloadKey(trackId))
     }
 
-    suspend fun saveOriginal(
-        trackId: String, id: Long, title: String, artist: String, key: String?,
+    suspend fun saveSoundCloud(
+        trackId: String, id: Long, tags: AudioTags, key: String?,
+        mode: io.github.audiz.soundcloud.CloudSave = io.github.audiz.soundcloud.CloudSave.AUTO,
         exportPath: ((String) -> String)? = null,
     ): String = withContext(DispatcherIO) {
+        val artist = tags.artist
+        val title = tags.title
         val directory = sanitizeDirName(artist.ifBlank { "SoundCloud" })
         require(directory != "." && directory != "..")
         val label = if (key == null) title else "$title [$key]"
         val beforeWrite = LocalTrackResolver.globalCacheVersion
         val base = localTrackResolver.getMusicStoragePath()
-        val saved = io.github.audiz.soundcloud.SoundCloud.backend.original(id, { ext ->
+        val saved = io.github.audiz.soundcloud.SoundCloud.backend.save(id, mode, tags, { ext ->
             exportPath?.invoke(ext) ?: "$base/SoundCloud/$directory/${fileName(artist, label, ext)}"
         }) { check(key == downloadKey(trackId)) { "Версия изменилась. Повторите загрузку" } }
         if (exportPath == null) localTrackResolver.rememberSaved(saved, beforeWrite)

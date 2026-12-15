@@ -941,7 +941,7 @@ fun App() {
                         state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
                         actions = playerActions,
                         previous = { searchViewModel.playbackManager.playPrevTrack(restartCurrent = false) },
-                        blocked = settingsVisible || trackers.isOpen ||
+                        blocked = settingsVisible || trackers.isOpen || searchViewModel.cloudDownload != null ||
                             dialog != null || showYamSyncDialog || versionTrack != null ||
                             searchViewModel.lastPlaylistDownloadReport?.failedTracks?.isNotEmpty() == true,
                         isPanelOpen = isPlayerPanelOpen,
@@ -1193,6 +1193,7 @@ fun App() {
                 )
             )
 
+            io.github.audiz.ui.CloudDownloadDialog(searchViewModel)
             when (val current = dialog) {
                 null -> Unit
 

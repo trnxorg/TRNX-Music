@@ -454,8 +454,7 @@ private fun PlaylistTrackMenu(
             }
             if (onDownload != null) {
                 DropdownMenuItem(
-                    text = { Text(if (cloudId == null) "Скачать" else "Скачать оригинал", maxLines = 1) },
-                    enabled = cloudId == null || SoundCloud.row("sc:$cloudId")?.original != false,
+                    text = { Text(if (cloudId == null) "Скачать" else "Скачать из SoundCloud", maxLines = 1) },
                     leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
                     onClick = { expanded = false; onDownload() },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),

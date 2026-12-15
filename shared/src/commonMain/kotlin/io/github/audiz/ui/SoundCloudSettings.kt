@@ -36,7 +36,7 @@ internal fun SoundCloudSettings() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Поиск работает без входа. Для воспроизведения выбирается лучшее доступное качество, с Go+ — до 256 кбит/с AAC.",
             style = MaterialTheme.typography.bodyMedium)
-        Text("Оригинал можно скачать после входа, если автор открыл загрузку. Лайки хранятся на устройстве.",
+        Text("После входа можно скачать оригинал, если автор разрешил загрузку. Также можно сохранить полную незащищённую дорожку AAC или MP3. Лайки остаются на устройстве.",
             style = MaterialTheme.typography.bodyMedium)
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodyMedium)
         if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -55,4 +55,26 @@ internal fun SoundCloudSettings() {
         login = false
         verify()
     }, onDismiss = { login = false })
+}
+
+@Composable
+internal fun CloudDownloadDialog(viewModel: io.github.audiz.SearchViewModel) {
+    val track = viewModel.cloudDownload ?: return
+    val id = SoundCloud.selected(track.id)
+    val label = SoundCloud.row("sc:$id")?.exportFormat?.label
+    val close = { viewModel.chooseCloudDownload(null) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = close) {
+        org.trnx.music.handheld.HandheldDialogInput(onBack = close)
+        Surface(shape = MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Button({ viewModel.chooseCloudDownload(io.github.audiz.soundcloud.CloudSave.ORIGINAL) },
+                    Modifier.fillMaxWidth()) { Text("Оригинал автора") }
+                OutlinedButton({ viewModel.chooseCloudDownload(io.github.audiz.soundcloud.CloudSave.STREAM) },
+                    Modifier.fillMaxWidth()) { Text(label ?: "Аудиодорожка") }
+                TextButton(close, Modifier.fillMaxWidth()) { Text("Отмена") }
+            }
+        }
+    }
 }

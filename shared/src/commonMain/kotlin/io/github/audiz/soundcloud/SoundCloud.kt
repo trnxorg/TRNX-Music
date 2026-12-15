@@ -12,6 +12,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+enum class CloudSave { AUTO, ORIGINAL, STREAM }
+
 internal data class CloudFormat(val codec: String, val kbps: Int?, val high: Boolean) {
     val label: String get() = listOfNotNull(
         if (high) "HQ" else null,
@@ -23,6 +25,7 @@ internal class CloudStream(val url: String, val hls: Boolean, val format: CloudF
 
 internal data class CloudTrack(
     val track: FullTrackInfo, val format: CloudFormat, val original: Boolean, val permalink: String?,
+    val exportFormat: CloudFormat? = null,
 ) {
     val subtitle get() = listOfNotNull(
         format.label, if (original) "Оригинал" else null,
@@ -43,7 +46,8 @@ internal interface SoundCloudClient {
     suspend fun search(query: String, songsOnly: Boolean = false): CloudResults
     suspend fun collection(id: Long, album: Boolean): CloudResults
     suspend fun stream(id: Long, standard: Boolean = false): CloudStream
-    suspend fun original(id: Long, path: (String) -> String, beforePublish: () -> Unit): String
+    suspend fun save(id: Long, mode: CloudSave, tags: io.github.audiz.util.AudioTags,
+        path: (String) -> String, beforePublish: () -> Unit): String
 }
 
 internal object SoundCloud {

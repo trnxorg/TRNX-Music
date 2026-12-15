@@ -1,5 +1,6 @@
 package io.github.audiz.download
 
+import io.github.audiz.soundcloud.CloudSave
 import io.github.audiz.soundcloud.SoundCloud
 import io.github.audiz.models.isLocal
 import io.github.audiz.player.downloadKey
@@ -214,6 +215,7 @@ class DownloadManager(
         coverUri: String? = null,
         version: String? = null,
         durationMs: Long = 0L,
+        cloudSave: CloudSave = CloudSave.AUTO,
     ) {
         if (isTrackDownloading) return
         if (isLocalTrackId(trackId)) {
@@ -228,7 +230,7 @@ class DownloadManager(
                 onStatusMessage("Скачивание — $trackTitle")
                 val result = ensureTrackFile(
                     trackId, trackTitle, artistName, albumTitle = albumTitle, year = year, coverUri = coverUri,
-                    version = version, expectedDurationMs = durationMs,
+                    version = version, expectedDurationMs = durationMs, cloudSave = cloudSave,
                 )
                 when (result) {
                     is SavedTrack -> {
@@ -501,6 +503,7 @@ class DownloadManager(
         expectedDurationMs: Long = 0L,
         version: String? = null,
         requireTrackId: Boolean = false,
+        cloudSave: CloudSave = CloudSave.AUTO,
     ): TrackDownloadResult {
         return try {
             val quality = getSelectedQuality()
@@ -523,17 +526,13 @@ class DownloadManager(
             if (existing != null) return existing
             if (isLocalTrackId(trackId)) return TrackDownloadFailure("Файл отсутствует на диске")
             val cloudId = SoundCloud.selected(trackId)
-            if (cloudId != null) {
-                val path = writer.saveOriginal(trackId, cloudId, cleanTitle, cleanArtist, key)
-                if (notifyDownloadChanged) downloadVersion++
-                if (getPlayingTrackId() == trackId) onUpdatePlayingFilePath(path)
-                return SavedTrack(path, alreadyPresent = false)
-            }
             val youtube = repository.youtubeDownload(trackId)
             val tags = resolveTags(
                 trackId, cleanTitle, cleanArtist, albumTitle, year, coverUri, coverBytesOverride, skipCoverFetch,
             )
-            val savedPath = if (youtube != null) {
+            val savedPath = if (cloudId != null) {
+                writer.saveSoundCloud(trackId, cloudId, tags, key, cloudSave)
+            } else if (youtube != null) {
                 writer.saveYoutube(trackId, youtube, quality, tags, key, duration)
             } else {
                 val audioData = if (batchInfo != null && canUseBatchLink(trackId)) {
@@ -612,13 +611,13 @@ class DownloadManager(
                         return@withContext copyFileToDirectPath(source, path)
                     }
                     check(!track.isLocal) { "Исходный файл отсутствует" }
-                    SoundCloud.selected(track.id)?.let { cloudId ->
-                        return@withContext writer.saveOriginal(track.id, cloudId, title, artist, key, ::exportPath)
-                    }
                     val tags = resolveTags(
                         track.id, title, artist, track.albums.firstOrNull()?.title,
                         track.albums.firstOrNull()?.year?.toString(), track.coverUri,
                     )
+                    SoundCloud.selected(track.id)?.let { cloudId ->
+                        return@withContext writer.saveSoundCloud(track.id, cloudId, tags, key, exportPath = ::exportPath)
+                    }
                     if (youtube != null) {
                         return@withContext writer.saveYoutube(
                             track.id, youtube, quality, tags, key, track.durationMs, ::exportPath,

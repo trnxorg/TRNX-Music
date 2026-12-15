@@ -218,8 +218,7 @@ internal fun SearchTrackRow(
                         when {
                             state.isDownloading -> "Скачивается…"
                             state.isDownloaded -> "Сохранено на диске"
-                            cloud?.original == false -> "Оригинал недоступен"
-                            cloudId != null -> "Скачать оригинал"
+                            cloudId != null -> "Скачать из SoundCloud"
                             else -> "Скачать"
                         },
                         maxLines = 1,
@@ -228,7 +227,7 @@ internal fun SearchTrackRow(
                 leadingIcon = {
                     Icon(if (state.isDownloaded) Icons.Filled.Check else Icons.Filled.Download, contentDescription = null)
                 },
-                enabled = !state.isDownloading && (cloud?.original != false || state.isDownloaded),
+                enabled = !state.isDownloading,
                 onClick = { dismiss(); actions.onDownload() },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             )

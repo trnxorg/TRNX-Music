@@ -16,6 +16,15 @@ class SoundCloudProtocolTest {
         .put("user", JSONObject().put("username", "Artist"))
         .put("title", "Test").put("media", JSONObject().put("transcodings", JSONArray(formats.toList())))
 
+    @Test fun exportSkipsWidevineAndNeverPromotesAPreview() {
+        val choices = track(entry("aac_256k", "hq", "ctr-encrypted-hls"),
+            entry("aac_160k").put("snipped", true), entry("mp3_128k", protocol = "progressive"))
+        val clear = api.exportChoices(choices).single()
+        assertFalse(clear.widevine)
+        assertEquals("MP3", clear.format.codec)
+        assertTrue(api.exportChoices(choices.put("policy", "SNIP")).isEmpty())
+    }
+
     @Test fun bestStreamIsIndependentOfAuthorDownloadPermission() {
         val raw = track(entry("aac_96k"), entry(), entry("aac_256k", "hq"))
         val row = assertNotNull(api.track(raw))

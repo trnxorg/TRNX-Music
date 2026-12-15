@@ -34,13 +34,15 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
         ?.firstOrNull { it.trim().startsWith("oauth_token=") }?.substringAfter('=')?.trim()
         ?.takeIf { it.isNotBlank() && it.all { c -> c.code in 33..126 } }
 
-    override fun hasSession() = session() != null
+    @Volatile private var sessionRejected = false
+    override fun hasSession() = !sessionRejected && session() != null
     override fun logout() {
         val cookies = CookieManager.getInstance()
         for (domain in listOf("", "; Domain=.soundcloud.com")) {
             cookies.setCookie(site, "oauth_token=; Path=/; Max-Age=0; Secure; HttpOnly$domain")
         }
         cookies.flush()
+        sessionRejected = false
         SoundCloudPlayback.clear()
         SoundCloud.clear()
     }
@@ -76,20 +78,41 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
         path: String, vararg params: Pair<String, String?>, optional: Boolean = false,
     ): String {
         val base = requireNotNull(apiUrl(if (path.startsWith("https://")) path else "https://$API/$path"))
+        val privateRequest = path == "me" || path.endsWith("/download")
+        var authenticated = hasSession()
+        if (privateRequest && !authenticated) error("Войдите в SoundCloud в настройках аккаунтов")
         var key = clientId()
-        repeat(2) { attempt ->
+        var refreshed = false
+        var rejected = false
+        repeat(3) {
             currentCoroutineContext().ensureActive()
             val url = base.newBuilder().setQueryParameter("client_id", key).apply {
                 params.forEach { (k, v) -> if (v != null) setQueryParameter(k, v) }
             }.build()
-            val status = request(url, auth = true).use { res ->
-                if (res.isSuccessful) return res.body?.string().orEmpty()
+            val status = request(url, auth = authenticated).use { res ->
+                if (res.isSuccessful) {
+                    if (rejected && !refreshed) sessionRejected = true
+                    return res.body?.string().orEmpty()
+                }
                 res.code
             }
-            if (optional && status in listOf(401, 403, 404)) return "{}"
             when {
-                status == 401 && attempt == 0 && !hasSession() -> key = clientId(key)
-                status == 401 -> error("Войдите в SoundCloud в настройках аккаунтов")
+                // An expired account cookie must not block a public catalogue. Keep
+                // account checks and author downloads strictly authenticated.
+                status == 401 && authenticated && !privateRequest -> {
+                    authenticated = false
+                    rejected = true
+                }
+                status == 401 && !refreshed -> {
+                    key = clientId(key)
+                    refreshed = true
+                }
+                optional && status in listOf(401, 403, 404) -> return "{}"
+                status == 401 && privateRequest -> {
+                    sessionRejected = true
+                    error("Войдите повторно в SoundCloud в настройках аккаунтов")
+                }
+                status == 401 -> error("SoundCloud отклонил запрос каталога. Повторите позже.")
                 status == 403 -> error("SoundCloud ограничил доступ к этой записи")
                 status == 404 -> error("Запись не найдена в SoundCloud")
                 status == 429 -> error("SoundCloud ограничил запросы. Повторите позже.")
@@ -116,6 +139,7 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
     }
 
     override suspend fun account() = io {
+        sessionRejected = false
         check(hasSession()) { "Войдите в SoundCloud" }
         JSONObject(api("me")).getString("username")
     }
@@ -215,9 +239,30 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
         error("Полная запись SoundCloud недоступна. Проверьте вход или выберите другую версию.")
     }
 
-    override suspend fun original(id: Long, path: (String) -> String, beforePublish: () -> Unit): String = io {
-        check(hasSession()) { "Для оригинала войдите в SoundCloud в настройках аккаунтов" }
+    override suspend fun save(
+        id: Long, mode: CloudSave, tags: io.github.audiz.util.AudioTags,
+        path: (String) -> String, beforePublish: () -> Unit,
+    ): String = io {
         val track = details(id)
+        val original = SoundCloudProtocol.originalOffered(track)
+        if (mode == CloudSave.STREAM || (mode == CloudSave.AUTO && (!original || !hasSession()))) {
+            val duration = track.optLong("full_duration", track.optLong("duration"))
+            for (choice in SoundCloudProtocol.exportChoices(track)) {
+                val data = JSONObject(api(choice.endpoint.toString(),
+                    "track_authorization" to track.stringOrNull("track_authorization"), optional = true))
+                val url = mediaUrl(data.stringOrNull("url")) ?: continue
+                if (!SoundCloudExport.fullMedia(url) || data.has("licenseAuthToken")) continue
+                val export = SoundCloudExport()
+                val plan = export.plan(url, choice, duration)
+                val estimate = duration * (choice.format.kbps ?: 0) / 8
+                return@io publishAudioFile(path(plan.extension), estimate, duration, beforePublish) { output ->
+                    export.write(plan, tags, output)
+                }.path
+            }
+            error(if (original && !hasSession()) "Для оригинала войдите в SoundCloud"
+                  else "Нет полной незащищённой дорожки AAC или MP3 для сохранения")
+        }
+        check(hasSession()) { "Для оригинала войдите в SoundCloud в настройках аккаунтов" }
         check(SoundCloudProtocol.originalOffered(track)) { "Автор не открыл загрузку оригинала или лимит исчерпан" }
         val data = JSONObject(api("tracks/$id/download"))
         var url = checkNotNull(mediaUrl(data.stringOrNull("redirectUri"))) { "SoundCloud не выдал оригинал" }

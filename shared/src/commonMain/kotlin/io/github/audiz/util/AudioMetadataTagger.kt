@@ -97,6 +97,9 @@ object AudioMetadataTagger {
         return data.size >= 2 && data[0] == 0xFF.toByte() && (data[1].toInt() and 0xE0) == 0xE0
     }
 
+    internal fun id3Header(tags: AudioTags): ByteArray =
+        embedId3v2(byteArrayOf(), tags.title, tags.artist, tags.album, tags.year, tags.cover)
+
     private fun embedId3v2(
         audioBytes: ByteArray,
         title: String?,
