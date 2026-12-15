@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.OutlinedButton
@@ -133,10 +134,17 @@ fun TorrentSearchScreen(
                     Icon(Icons.Filled.Close, contentDescription = "Закрыть")
                 }
             }
+            val interactions = remember { MutableInteractionSource() }
+            val editing = rememberSearchEditing(interactions)
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                modifier = Modifier.fillMaxWidth().searchNavigation(closeFocus, query.isEmpty()),
+                interactionSource = interactions,
+                readOnly = !editing.value,
+                modifier = Modifier.fillMaxWidth().searchNavigation(
+                    closeFocus, !editing.value || query.isEmpty(),
+                    onConfirm = { editing.value = true; false },
+                ),
                 placeholder = { Text("Исполнитель — название, или magnet:…") },
                 singleLine = true,
                 trailingIcon = {

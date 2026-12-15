@@ -25,3 +25,5 @@ internal actual fun ButtonLabel(label: String, color: Color) {
     Text(label, Modifier.padding(horizontal = 4.dp), color = color, fontSize = 11.sp,
         lineHeight = 13.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Bold, maxLines = 1)
 }
+
+actual fun Modifier.handheldTrackMenu(onDismiss: () -> Unit): Modifier = this

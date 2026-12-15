@@ -26,6 +26,8 @@ import io.github.audiz.TracksListOrigin
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.PlaylistInfo
 import io.github.audiz.ui.playlists.*
+import org.trnx.music.handheld.HandheldDialogInput
+import org.trnx.music.handheld.handheldFocusGroup
 
 @Composable
 fun PlaylistsDialog(
@@ -47,10 +49,16 @@ fun PlaylistsDialog(
     var playlistToDelete by remember { mutableStateOf<LocalPlaylist?>(null) }
     var yandexPlaylistToRename by remember { mutableStateOf<PlaylistInfo?>(null) }
 
+    val backToLibrary = {
+        browsingFolderSource = null
+        viewModel.activeBrowsedFolderSource = null
+        viewModel.activeBrowsedFolderPath = null
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        HandheldDialogInput(onBack = if (browsingFolderSource != null) backToLibrary else onDismiss)
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
@@ -61,6 +69,7 @@ fun PlaylistsDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 12.dp)
                 .fillMaxHeight(0.92f)
+                .handheldFocusGroup(active = true)
         ) {
             Column(
                 modifier = Modifier
@@ -90,11 +99,7 @@ fun PlaylistsDialog(
                                 Icon(Icons.Filled.Home, contentDescription = "Домой")
                             }
                             IconButton(
-                                onClick = {
-                                    browsingFolderSource = null
-                                    viewModel.activeBrowsedFolderSource = null
-                                    viewModel.activeBrowsedFolderPath = null
-                                },
+                                onClick = backToLibrary,
                                 modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand)
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад к медиатеке")
@@ -205,11 +210,7 @@ fun PlaylistsDialog(
                         LocalFolderBrowserView(
                             viewModel = viewModel,
                             source = browsingFolderSource!!,
-                            onBack = {
-                                browsingFolderSource = null
-                                viewModel.activeBrowsedFolderSource = null
-                                viewModel.activeBrowsedFolderPath = null
-                            },
+                            onBack = backToLibrary,
                             onDismiss = onDismiss
                         )
                     } else {

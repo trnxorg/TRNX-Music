@@ -51,7 +51,10 @@ fun HandheldSettings() {
         FilterChip(!browser, { browser = false }, label = { Text("Плеер") })
         FilterChip(browser, { browser = true }, label = { Text("Медиатека") })
     }
-    if (browser) Note("Крестовина и левый стик перемещают выделение. Правый стик прокручивает список.")
+    if (browser) {
+        Note("Крестовина и левый стик перемещают выделение. Правый стик прокручивает список.")
+        Note("Удерживайте $confirm на треке, чтобы открыть меню «⋮».")
+    }
     Note("Выберите действие и нажмите кнопку. Если она занята, действия поменяются местами.")
     Command.entries.filter { it.browser == browser }.forEach { command ->
         ActionRow(command.title, config.label(command)) { binding = command }

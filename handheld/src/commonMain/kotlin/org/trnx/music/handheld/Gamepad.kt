@@ -158,3 +158,35 @@ internal class SkipPress(
         else -> preview(elapsed)?.let { SkipResult.Seek(it) }
     }
 }
+
+// A held confirm belongs to the original row, even if a popup or a new row gets focus.
+internal class TrackConfirm(private val focusedMenu: () -> (() -> Unit)?) {
+    private var target: (() -> Unit)? = null
+    private var opened = false
+    val pending get() = target != null
+
+    fun begin(): Boolean {
+        target = focusedMenu()
+        opened = false
+        return target != null
+    }
+
+    fun hold() {
+        val menu = target ?: return
+        if (!opened && menu === focusedMenu()) {
+            opened = true
+            menu()
+        }
+    }
+
+    fun release(): Boolean {
+        val tap = !opened && target != null && target === focusedMenu()
+        cancel()
+        return tap
+    }
+
+    fun cancel() {
+        target = null
+        opened = false
+    }
+}

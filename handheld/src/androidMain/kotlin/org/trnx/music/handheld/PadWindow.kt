@@ -10,7 +10,10 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
@@ -32,6 +35,7 @@ internal actual fun PadWindow(
 ) {
     val view = LocalView.current
     val inputMode = LocalInputModeManager.current
+    val handheld = LocalHandheldControls.current
     val activity = view.context.activity() ?: return
     val window = (view.parent as? DialogWindowProvider)?.window ?: activity.window
     val send by rememberUpdatedState(handle)
@@ -41,6 +45,7 @@ internal actual fun PadWindow(
         val original = window.callback ?: return@DisposableEffect onDispose { }
         val pad = GamepadCallback(
             original, window, mode, controls, { send(it) }, { abort() },
+            { handheld?.trackMenu },
             { inputMode.requestInputMode(InputMode.Keyboard) },
             @Suppress("DEPRECATION")
             { back?.invoke() ?: activity.onBackPressed() },
@@ -62,6 +67,7 @@ private class GamepadCallback(
     private val config: Controls,
     private val handle: (Stroke) -> Unit,
     private val cancel: () -> Unit,
+    focusedMenu: () -> (() -> Unit)?,
     private val keyboardMode: () -> Unit,
     private val back: () -> Unit,
 ) : Window.Callback by original {
@@ -71,10 +77,13 @@ private class GamepadCallback(
     private val axes = mutableSetOf<PadKey>()
     private val browser = mode == PadMode.Library || mode == PadMode.Overlay
     private var scrolling = 0
+    private val confirm = TrackConfirm(focusedMenu)
+    private val openMenu = Runnable { if (!unavailable()) confirm.hold() }
 
     fun reset() {
         handler.removeCallbacksAndMessages(null)
         scrolling = 0
+        confirm.cancel()
         pressed.clear()
         axes.clear()
         cancel()
@@ -124,7 +133,13 @@ private class GamepadCallback(
         if (browser) {
             if (key.arrow) return nativeKey(key.code, true)
             when (config.action(key, true)) {
-                Command.Accept -> return nativeKey(KeyEvent.KEYCODE_DPAD_CENTER, true)
+                Command.Accept -> {
+                    // Delay only track clicks. Other controls keep their normal key-down behaviour.
+                    if (confirm.begin()) {
+                        handler.postDelayed(openMenu, ViewConfiguration.getLongPressTimeout().toLong())
+                    } else nativeKey(KeyEvent.KEYCODE_DPAD_CENTER, true)
+                    return
+                }
                 Command.Back -> return
                 Command.PageUp -> return scroll(-1, page = true)
                 Command.PageDown -> return scroll(1, page = true)
@@ -139,7 +154,15 @@ private class GamepadCallback(
         if (browser) {
             if (key.arrow) return nativeKey(key.code, false)
             when (config.action(key, true)) {
-                Command.Accept -> return nativeKey(KeyEvent.KEYCODE_DPAD_CENTER, false)
+                Command.Accept -> {
+                    handler.removeCallbacks(openMenu)
+                    if (confirm.pending) {
+                        if (time - start >= ViewConfiguration.getLongPressTimeout()) confirm.hold()
+                        if (!confirm.release()) return
+                        nativeKey(KeyEvent.KEYCODE_DPAD_CENTER, true)
+                    }
+                    return nativeKey(KeyEvent.KEYCODE_DPAD_CENTER, false)
+                }
                 Command.Back -> return back()
                 Command.PageUp, Command.PageDown -> return
                 else -> Unit
@@ -212,4 +235,29 @@ private class GamepadCallback(
         }
         return true
     }
+}
+
+// DropdownMenu owns a popup window outside the activity callback. Translate only new
+// presses here so the release that opened the menu cannot choose its first item.
+actual fun Modifier.handheldTrackMenu(onDismiss: () -> Unit): Modifier = composed {
+    val config = LocalHandheldControls.current?.config ?: return@composed this
+    val view = LocalView.current
+    val pressed = remember(config) { mutableSetOf<PadKey>() }
+    onPreviewKeyEvent { composeEvent ->
+        val event = composeEvent.nativeKeyEvent
+        val key = PadKey.fromCode(event.keyCode) ?: return@onPreviewKeyEvent false
+        val action = config.action(key, true)
+        if (action != Command.Accept && action != Command.Back) return@onPreviewKeyEvent false
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) pressed.add(key)
+            KeyEvent.ACTION_UP -> if (pressed.remove(key) && !event.isCanceled) {
+                if (action == Command.Back) onDismiss()
+                else {
+                    view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+                    view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
+                }
+            }
+        }
+        true
+    }.handheldFocusGroup(active = true)
 }

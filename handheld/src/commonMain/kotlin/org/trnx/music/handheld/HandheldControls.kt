@@ -1,7 +1,9 @@
 package org.trnx.music.handheld
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalWindowInfo
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -9,6 +11,8 @@ import kotlin.time.TimeSource
 
 class HandheldControls(initial: String?, private val save: (String) -> Unit) {
     internal var libraryEntry: FocusRequester? = null
+    internal var returnToHomeRow: String? = null
+    internal var trackMenu: (() -> Unit)? = null
     internal var config by mutableStateOf(Controls.decode(initial))
         private set
 
@@ -19,6 +23,22 @@ class HandheldControls(initial: String?, private val save: (String) -> Unit) {
 }
 
 val LocalHandheldControls = staticCompositionLocalOf<HandheldControls?> { null }
+
+/** Register only the focused playable row. A recycled row must never inherit a pending hold. */
+@Composable
+fun HandheldTrackActions(focused: Boolean, expanded: MutableState<Boolean>) {
+    val controls = LocalHandheldControls.current ?: return
+    if (!focused || !LocalWindowInfo.current.isWindowFocused) return
+    DisposableEffect(controls, expanded) {
+        val open = { expanded.value = true }
+        controls.trackMenu = open
+        onDispose {
+            if (controls.trackMenu === open) controls.trackMenu = null
+        }
+    }
+}
+
+expect fun Modifier.handheldTrackMenu(onDismiss: () -> Unit): Modifier
 
 data class HandheldPlayback(
     val track: String?,

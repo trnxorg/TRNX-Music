@@ -79,6 +79,44 @@ class GamepadTest {
     }
 
     @Test
+    fun holdingConfirmOpensTheTrackOnceWithoutPlayingIt() {
+        var menus = 0
+        val row: () -> Unit = { menus++ }
+        val press = TrackConfirm { row }
+        assertTrue(press.begin())
+        press.hold()
+        press.hold()
+        assertFalse(press.release())
+        assertFalse(press.pending)
+        assertEquals(1, menus)
+        assertTrue(press.begin())
+        assertTrue(press.release())
+        press.hold()
+        assertFalse(press.release())
+        assertEquals(1, menus)
+    }
+
+    @Test
+    fun changedFocusAndCancelledPressCannotActivateAnyTrack() {
+        var focused: (() -> Unit)? = null
+        val press = TrackConfirm { focused }
+        assertFalse(press.begin())
+        focused = { fail("old row") }
+        assertTrue(press.begin())
+        focused = { fail("new row") }
+        press.hold()
+        assertFalse(press.release())
+        assertTrue(press.begin())
+        press.cancel()
+        press.hold()
+        assertFalse(press.release())
+        assertTrue(press.begin())
+        focused = null
+        press.hold()
+        assertFalse(press.release())
+    }
+
+    @Test
     fun tapSkipsEvenWellIntoSongButHoldingCommitsOnePreview() {
         val press = SkipPress(track, -1, xbox)
         assertNull(press.preview(349))

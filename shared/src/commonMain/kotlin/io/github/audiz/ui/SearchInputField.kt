@@ -72,6 +72,9 @@ internal fun SearchInputField(
     val sourceFocus = remember { FocusRequester() }
     val handheld = org.trnx.music.handheld.LocalHandheldControls.current != null
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    val visible = org.trnx.music.handheld.LocalLibraryVisible.current
+    var editing by rememberSearchEditing(interactionSource, visible)
+    val editingFocused = editing && isFocused
     org.trnx.music.handheld.HandheldLibraryEntry(sourceFocus)
     val source = target.source
     val isLink = remember(target, query) { target.trackLink(query) != null }
@@ -81,17 +84,17 @@ internal fun SearchInputField(
     }
     var suggestionsDismissed by remember(source, query, isFocused) { mutableStateOf(false) }
     var selectedSuggestion by remember(query, suggestions) { mutableStateOf(-1) }
-    val suggestionsExpanded = isFocused && !isLink && !suggestionsDismissed && suggestions.isNotEmpty()
+    val suggestionsExpanded = editingFocused && !isLink && !suggestionsDismissed && suggestions.isNotEmpty()
 
-    LaunchedEffect(isFocused) {
-        if (isFocused && isMobile && inputMode.inputMode == androidx.compose.ui.input.InputMode.Touch) {
+    LaunchedEffect(editingFocused) {
+        if (editingFocused && isMobile && (handheld || inputMode.inputMode == androidx.compose.ui.input.InputMode.Touch)) {
             keyboardController?.show()
         }
     }
 
-    LaunchedEffect(source, query, isFocused, isLink, suggestionsDismissed) {
+    LaunchedEffect(source, query, editingFocused, isLink, suggestionsDismissed) {
         suggestions = emptyList()
-        if (isFocused && query.isNotBlank() && !isLink && !suggestionsDismissed) {
+        if (editingFocused && query.isNotBlank() && !isLink && !suggestionsDismissed) {
             loadSuggestions(query).collect { suggestions = it }
         }
     }
@@ -174,14 +177,15 @@ internal fun SearchInputField(
                 }
 
                 BasicTextField(
-                    enabled = org.trnx.music.handheld.LocalLibraryVisible.current,
+                    enabled = visible,
+                    readOnly = !editing,
                     value = query,
                     onValueChange = onQueryChange,
                     modifier = Modifier
                         .fillMaxWidth()
                         .searchNavigation(
                             fallback = sourceFocus,
-                            empty = query.isEmpty(),
+                            empty = !editing || query.isEmpty(),
                             onVertical = { down ->
                                 val next = nextSuggestion(selectedSuggestion, if (suggestionsExpanded) suggestions.size else 0, down)
                                 if (next != null) selectedSuggestion = next
@@ -189,8 +193,11 @@ internal fun SearchInputField(
                             },
                             onConfirm = {
                                 val item = suggestions.getOrNull(selectedSuggestion)
-                                if (suggestionsExpanded && item != null) selectSuggestion(item)
-                                suggestionsExpanded && item != null
+                                when {
+                                    suggestionsExpanded && item != null -> { selectSuggestion(item); true }
+                                    !editing -> { editing = true; true }
+                                    else -> false
+                                }
                             },
                             onEscape = {
                                 if (suggestionsExpanded) suggestionsDismissed = true
@@ -201,6 +208,7 @@ internal fun SearchInputField(
                             if (event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter)) {
                                 val item = suggestions.getOrNull(selectedSuggestion)
                                 if (suggestionsExpanded && item != null) selectSuggestion(item)
+                                else if (!editing) editing = true
                                 else if (query.isBlank()) keyboardController?.show() else handleSearch()
                                 true
                             } else false
@@ -213,9 +221,6 @@ internal fun SearchInputField(
                     interactionSource = interactionSource,
                     keyboardOptions = KeyboardOptions(
                         imeAction = ImeAction.Search,
-                        // Touch focus is handled above. A controller can move focus
-                        // before Compose observes the switch out of touch mode.
-                        showKeyboardOnFocus = if (handheld) false else null,
                     ),
                     keyboardActions = KeyboardActions(
                         onSearch = {
@@ -314,7 +319,7 @@ internal fun SearchInputField(
     }
 
     val trailingButton: @Composable () -> Unit = {
-        if (isFocused) {
+        if (editingFocused) {
             IconButton(
                 onClick = {
                     keyboardController?.hide()
@@ -379,7 +384,7 @@ internal fun SearchInputField(
                 onTorrentClick = onTorrentClick,
             )
             if (!isCompact) {
-                if (!isMobile || !isFocused || query.isNotBlank()) searchButton(Modifier)
+                if (!isMobile || !editingFocused || query.isNotBlank()) searchButton(Modifier)
                 trailingButton()
             } else if (query.isNotBlank()) {
                 FilledIconButton(

@@ -2,6 +2,7 @@
 
 package io.github.audiz.ui
 
+import org.trnx.music.handheld.handheldHomeAction
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -1079,7 +1080,7 @@ private fun HomeNavigationRow(
             .fillMaxWidth()
             .background(background)
             .clipToBounds()
-            .clickable(role = Role.Button, onClick = onClick)
+            .handheldHomeAction(title, onClick)
             .pointerHoverIcon(PointerIcon.Hand),
     ) {
         if (coverBitmap != null) {

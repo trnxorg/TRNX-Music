@@ -1,6 +1,8 @@
 package io.github.audiz.ui
 
 import io.github.audiz.soundcloud.SoundCloud
+import org.trnx.music.handheld.HandheldTrackActions
+import org.trnx.music.handheld.handheldTrackMenu
 import io.github.audiz.favoriteId
 import io.github.audiz.isTrackFavorite
 import androidx.compose.material.icons.filled.Cloud
@@ -134,6 +136,8 @@ internal fun PlaylistTrackRow(
     val albumId = track.albums.firstOrNull()?.id?.takeIf { it > 0L }
 
     var focused by remember(track.id) { mutableStateOf(false) }
+    val trackMenu = remember(track.id) { mutableStateOf(false) }
+    HandheldTrackActions(focused, trackMenu)
     val playbackModifier = if (onActivate == null) Modifier else Modifier
         .onFocusChanged { focused = it.isFocused }
         .clickable(
@@ -236,6 +240,7 @@ internal fun PlaylistTrackRow(
                         }
                         trailingContent?.invoke()
                         PlaylistTrackMenu(
+                            menuState = trackMenu,
                             cloudId = SoundCloud.selected(track.id),
                             onRadio = radio?.let { open -> { open(track.id, track.title) } },
                             onAddToPlaylist = onAddToPlaylist,
@@ -413,6 +418,7 @@ private fun PlaylistTrackThumbnail(
 
 @Composable
 private fun PlaylistTrackMenu(
+    menuState: MutableState<Boolean>,
     cloudId: Long?,
     onRadio: (() -> Unit)?,
     onAddToPlaylist: (() -> Unit)?,
@@ -428,7 +434,7 @@ private fun PlaylistTrackMenu(
     if (onAddToPlaylist == null && onQueue == null && onRemove == null &&
         onToggleLike == null && extraMenuItems == null && onChooseSource == null && onDownload == null && onShowProperties == null) return
 
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by menuState
     Box {
         IconButton(
             onClick = { expanded = true },
@@ -436,7 +442,11 @@ private fun PlaylistTrackMenu(
         ) {
             Icon(Icons.Filled.MoreVert, contentDescription = "Действия с треком", modifier = Modifier.size(20.dp))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.handheldTrackMenu { expanded = false },
+        ) {
             extraMenuItems?.invoke { expanded = false }
             if (onToggleLike != null) {
                 DropdownMenuItem(

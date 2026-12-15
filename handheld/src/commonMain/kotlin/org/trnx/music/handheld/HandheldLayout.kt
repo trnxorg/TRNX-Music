@@ -219,7 +219,7 @@ private fun LibraryPanel(
         Box(Modifier.fillMaxSize().then(focusGuard)
             .handheldFocusGroup(open && !blocked, library = true)
         ) {
-            CompositionLocalProvider(LocalLibraryVisible provides open, content = content)
+            CompositionLocalProvider(LocalLibraryVisible provides (open && !blocked), content = content)
         }
         Box(
             Modifier.align(Alignment.BottomStart).padding(2.dp).size(44.dp)
@@ -238,6 +238,29 @@ private fun LibraryPanel(
                     Modifier.size(32.dp).padding(5.dp))
             }
         }
+    }
+}
+
+// A track list replaces the home screen. A library dialog keeps it in the composition
+// but temporarily blocks it. Restore the selected shortcut in either case.
+@Composable
+fun Modifier.handheldHomeAction(title: String, onClick: () -> Unit): Modifier {
+    val controls = LocalHandheldControls.current ?: return clickable(role = Role.Button, onClick = onClick)
+    val requester = remember { FocusRequester() }
+    val active = LocalLibraryVisible.current && LocalWindowInfo.current.isWindowFocused
+    val input = LocalInputModeManager.current
+    LaunchedEffect(active, title) {
+        if (active && controls.returnToHomeRow == title) {
+            controls.returnToHomeRow = null
+            if (input.inputMode == InputMode.Keyboard) {
+                withFrameNanos { }
+                requester.requestFocus()
+            }
+        }
+    }
+    return focusRequester(requester).clickable(role = Role.Button) {
+        controls.returnToHomeRow = title
+        onClick()
     }
 }
 

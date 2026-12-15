@@ -1,6 +1,14 @@
 package io.github.audiz.ui
 
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -11,6 +19,30 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+
+// Focus can be restored by Android when a dialog closes. Only a tap or an explicit
+// confirmation starts a text editing session on a handheld.
+@Composable
+internal fun rememberSearchEditing(interactions: MutableInteractionSource, visible: Boolean = true): MutableState<Boolean> {
+    val handheld = org.trnx.music.handheld.LocalHandheldControls.current != null
+    val editing = remember(handheld) { mutableStateOf(!handheld) }
+    if (handheld) {
+        val active = visible && LocalWindowInfo.current.isWindowFocused
+        LaunchedEffect(interactions, active) {
+            if (!active) {
+                editing.value = false
+                return@LaunchedEffect
+            }
+            interactions.interactions.collect {
+                when (it) {
+                    is PressInteraction.Release -> editing.value = true
+                    is FocusInteraction.Unfocus -> editing.value = false
+                }
+            }
+        }
+    }
+    return editing
+}
 
 /** Null means leave the list. Up from the first row returns to the query. */
 internal fun nextSuggestion(selected: Int, count: Int, down: Boolean): Int? {
