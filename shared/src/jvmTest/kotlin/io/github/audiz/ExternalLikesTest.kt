@@ -120,4 +120,34 @@ class ExternalLikesTest {
             YtmLikesStore.tracks.remove(yt)
         }
     }
+    @Test
+    fun favoritesKeepDifferentPublicationsAndAliasOnlyTheSameVideo() {
+        val video = "abCDEfG1245"
+        val rows = listOf("yt:$video", "ytm:$video", "ytm:abCDEfG1246", "sc:123", "dz:123", "123:321")
+            .map { song(it).copy(title = "Same song") }
+        val collection = combineFavorites(rows.take(3), rows.drop(3))
+        assertEquals(listOf("ytm:$video", "ytm:abCDEfG1246", "sc:123", "dz:123", "123:321"), collection.map { it.id })
+        assertEquals("123", collection.last().yandexPlaylistId())
+        assertNull(song("sc:123").copy(realId = "123").yandexPlaylistId())
+        assertNull(trackLikeSource("yt:artist:UC123"))
+        assertNull(trackLikeSource("yt:browse:VL123"))
+        assertEquals("ytm:$video", song("yt:$video").favoriteId())
+        assertEquals("ytm:$video", "local:yt:$video".publicationKey())
+        assertEquals("C:/music/test.mp3", "local:C:/music/test.mp3".publicationKey())
+    }
+
+    @Test
+    fun pinnedAudioFollowsAliasesButNotOtherReleases() {
+        val keys = io.github.audiz.fckcensor.YtmFallback
+        val id = "ytm:abCDEfG1245"
+        val saved = keys.getOverride(id)
+        try {
+            keys.setOverride(id, "sc:123")
+            assertEquals("sc:123", keys.getOverride("local:yt:abCDEfG1245"))
+            assertFalse(keys.scopeAffects(id, "ytm:abCDEfG1246"))
+            assertEquals(id, song(id).favoriteId())
+        } finally {
+            keys.setOverride(id, saved)
+        }
+    }
 }

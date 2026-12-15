@@ -23,8 +23,8 @@ internal fun trackLikeSource(id: String?): TrackLikeSource? = when {
 internal fun FullTrackInfo.favoriteId(): String? {
     val source = trackLikeSource(id)
     if (source == TrackLikeSource.YANDEX && trackLikeSource(realId) == source) return realId
-    if (source != null) return id
-    return realId?.takeIf { isLocalTrackId(id) && trackLikeSource(it) != null }
+    if (source != null) return id.canonicalCatalogId()
+    return realId?.takeIf { isLocalTrackId(id) && trackLikeSource(it) != null }?.canonicalCatalogId()
 }
 
 internal inline fun isTrackFavorite(id: String?, yandex: (String) -> Boolean): Boolean {
@@ -79,4 +79,28 @@ internal fun externalLikeMetadata(
         durationMs = info.durationMs.takeIf { it > 0L } ?: durationMs,
         coverUri = info.coverUri?.takeIf { it.isNotBlank() } ?: cover?.takeIf { it.isNotBlank() },
     )
+}
+
+// A Yandex album suffix is optional. Other services own the entire identifier.
+internal fun String.canonicalCatalogId(): String =
+    YtmCatalog.videoIdOf(this)?.let { "ytm:$it" } ?: this
+
+internal fun String.publicationKey(): String {
+    val clean = removePrefix("local:")
+    return if (trackLikeSource(clean) == TrackLikeSource.YANDEX) clean.substringBefore(':')
+    else clean.canonicalCatalogId()
+}
+
+internal fun FullTrackInfo.yandexPlaylistId(): String? =
+    favoriteId()?.takeIf { trackLikeSource(it) == TrackLikeSource.YANDEX }?.substringBefore(':')
+
+// Preserve the existing order within each store. Audio overrides never change the owner.
+internal fun combineFavorites(vararg lists: List<FullTrackInfo>): List<FullTrackInfo> {
+    val seen = HashSet<String>()
+    return buildList {
+        for (list in lists) for (track in list) {
+            val id = track.id.canonicalCatalogId()
+            if (seen.add(id.publicationKey())) add(if (id == track.id) track else track.copy(id = id))
+        }
+    }
 }

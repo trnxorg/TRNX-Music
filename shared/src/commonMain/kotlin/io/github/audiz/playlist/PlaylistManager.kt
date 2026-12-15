@@ -26,6 +26,8 @@ import io.github.audiz.loadUserPlaylistsCache
 import io.github.audiz.models.ChartCollection
 import io.github.audiz.models.EditorialShowcaseData
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.publicationKey
+import io.github.audiz.yandexPlaylistId
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.NewReleaseAlbum
 import io.github.audiz.models.PersonalPlaylistItemData
@@ -772,38 +774,14 @@ class PlaylistManager(
         launchSafe {
             onStatusMessage("⏳ Добавление в плейлист '${playlist.title}': ${track.title}...")
 
-            var cleanTrackId = (track.realId?.ifBlank { null } ?: track.id).removePrefix("local:")
-            var albumId = track.albums.firstOrNull()?.id
-
-            if (cleanTrackId.contains(":")) {
-                val parts = cleanTrackId.split(":")
-                cleanTrackId = parts[0]
-                if (albumId == null || albumId <= 0L) {
-                    albumId = parts.getOrNull(1)?.toLongOrNull()
-                }
-            }
-
-            if (cleanTrackId.contains("/") || cleanTrackId.contains("\\") || cleanTrackId.toLongOrNull() == null) {
-                try {
-                    val query = "${track.artists.firstOrNull()?.name ?: ""} ${track.title}".trim()
-                    if (query.isNotBlank()) {
-                        val searchResp = repository.searchInstant(query)
-                        val foundTrack = searchResp.result?.results?.firstOrNull { it.type == "track" }?.track
-                        if (foundTrack != null) {
-                            cleanTrackId = foundTrack.id
-                        }
-                    }
-                } catch (e: Exception) {
-                    AppLogger.e("PlaylistManager", "Ошибка сопоставления локального трека в Яндекс Музыке: ${e.message}", e)
-                }
-            }
-
-            if (cleanTrackId.toLongOrNull() == null) {
-                onStatusMessage("❌ Трек не найден в каталоге Яндекс Музыки")
+            val cleanTrackId = track.yandexPlaylistId()
+            if (cleanTrackId == null) {
+                onStatusMessage("В плейлист Яндекса можно добавить только трек из его каталога")
                 onComplete?.invoke(false)
                 return@launchSafe
             }
-
+            val albumId = track.albums.firstOrNull()?.id?.takeIf { it > 0 }
+                ?: track.id.substringAfter(':', "").toLongOrNull()?.takeIf { it > 0 }
             val success = repository.addTrackToPlaylist(kind, cleanTrackId, albumId)
             if (success) {
                 onStatusMessage("✅ Добавлено в плейлист Яндекс: ${track.title}")
@@ -843,25 +821,12 @@ class PlaylistManager(
 
         return launchSafe {
             onStatusMessage("⏳ Удаление из плейлиста '${playlist.title}': ${track.title}...")
-            var cleanTrackId = (track.realId?.ifBlank { null } ?: track.id).removePrefix("local:").substringBefore(":")
-
-            if (cleanTrackId.contains("/") || cleanTrackId.contains("\\") || cleanTrackId.toLongOrNull() == null) {
-                try {
-                    val query = "${track.artists.firstOrNull()?.name ?: ""} ${track.title}".trim()
-                    if (query.isNotBlank()) {
-                        val searchResp = repository.searchInstant(query)
-                        val foundTrack = searchResp.result?.results?.firstOrNull { it.type == "track" }?.track
-                        if (foundTrack != null) {
-                            cleanTrackId = foundTrack.id
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    AppLogger.e("PlaylistManager", "Ошибка сопоставления трека при удалении: ${e.message}", e)
-                }
+            val cleanTrackId = track.yandexPlaylistId()
+            if (cleanTrackId == null) {
+                onStatusMessage("В плейлист Яндекса можно добавить только трек из его каталога")
+                onComplete?.invoke(false)
+                return@launchSafe
             }
-
             val success = withContext(DispatcherIO) { repository.removeTrackFromPlaylist(kind, cleanTrackId) }
             if (success) {
                 onStatusMessage("✅ Удалено из плейлиста '${playlist.title}': ${track.title}")
@@ -1076,9 +1041,9 @@ class PlaylistManager(
 
                 val knownTracksMap = mutableMapOf<String, FullTrackInfo>()
                 for (track in knownTracks) {
-                    val baseId = track.id.removePrefix("local:").substringBefore(":")
+                    val baseId = track.id.publicationKey()
                     if (!knownTracksMap.containsKey(baseId)) knownTracksMap[baseId] = track
-                    track.realId?.removePrefix("local:")?.substringBefore(":")?.let { realBase ->
+                    track.realId?.publicationKey()?.let { realBase ->
                         if (!knownTracksMap.containsKey(realBase)) knownTracksMap[realBase] = track
                     }
                 }
@@ -1115,7 +1080,7 @@ class PlaylistManager(
                     try {
                         val missingDetailIds = chunk.filter { rawId ->
                             !rawId.startsWith("local:") &&
-                                !knownTracksMap.containsKey(rawId.substringBefore(":"))
+                                rawId.publicationKey().toLongOrNull() != null && !knownTracksMap.containsKey(rawId.publicationKey())
                         }
                         if (missingDetailIds.isNotEmpty()) {
                             for (attempt in 1..2) {
@@ -1124,9 +1089,9 @@ class PlaylistManager(
                                         repository.getTracksDetails(missingDetailIds)
                                     }
                                     for (track in detailsResp.result) {
-                                        val baseId = track.id.substringBefore(":")
+                                        val baseId = track.id.publicationKey()
                                         knownTracksMap[baseId] = track
-                                        track.realId?.substringBefore(":")?.let { knownTracksMap[it] = track }
+                                        track.realId?.publicationKey()?.let { knownTracksMap[it] = track }
                                         registerUnversionedKey(track)
                                     }
                                     detailsFetchError = null
@@ -1145,7 +1110,7 @@ class PlaylistManager(
 
                         for ((chunkIndex, rawId) in chunk.withIndex()) {
                             ensureActive()
-                            val baseId = rawId.removePrefix("local:").substringBefore(":")
+                            val baseId = rawId.publicationKey()
                             val track = knownTracksMap[baseId]
 
                             if (rawId.startsWith("local:")) {
@@ -1265,7 +1230,7 @@ class PlaylistManager(
                             }
                             for ((chunkIndex, rawId, track, needsIdSuffix) in pendingToDownload) {
                                 ensureActive()
-                                val baseId = rawId.substringBefore(":")
+                                val baseId = rawId.publicationKey()
                                 val artist = track.artists.firstOrNull()?.name ?: "Unknown Artist"
                                 val displayTitle = LocalTrackResolver.formatTrackTitle(track.title, track.version)
                                 activeDownloadProgress = activeDownloadProgress?.copy(

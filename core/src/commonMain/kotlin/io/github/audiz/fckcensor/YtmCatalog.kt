@@ -79,9 +79,15 @@ object YtmCatalog {
 
     const val TRACK_ID_PREFIX = "ytm:"
 
-    fun isYtmTrackId(id: String?): Boolean = id?.startsWith(TRACK_ID_PREFIX) == true
-    fun videoIdOf(id: String?): String? =
-        id?.takeIf { isYtmTrackId(it) }?.removePrefix(TRACK_ID_PREFIX)?.takeIf { it.isNotBlank() }
+    fun isYtmTrackId(id: String?): Boolean = videoIdOf(id) != null
+
+    // Upstream uses yt: for video, artist and browse routes. Only videos are playable.
+    fun videoIdOf(id: String?): String? = when {
+        id == null -> null
+        id.startsWith(TRACK_ID_PREFIX) || id.startsWith("yt:") ->
+            id.substringAfter(':').takeIf { it.isNotBlank() && ':' !in it && '/' !in it }
+        else -> null
+    }
 
     data class YtmTrack(
         val videoId: String,

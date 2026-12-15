@@ -766,9 +766,7 @@ fun App() {
                             highlightedTrackId = searchViewModel.highlightedTrackId,
                             // Позиция скролла восстанавливается при возврате из альбома
                             listIdentity = searchViewModel.currentScreenTitle + "#" + searchViewModel.likesTab,
-                            tracks = if (searchViewModel.currentScreenTitle == "Мне нравится" && searchViewModel.likesTab == 0) {
-                                searchViewModel.catalogLikedFullTracks + displayedTracks
-                            } else displayedTracks,
+                            tracks = displayedTracks,
                             canLoadMore = !isWaveQueue && searchViewModel.canLoadMore,
                             onLoadMore = { searchViewModel.loadNextPage() },
                             onBackClick = goBackFromTracks,
@@ -779,7 +777,11 @@ fun App() {
                             isPlaying = searchViewModel.playerIsPlaying,
                             isPaused = searchViewModel.playerIsPaused,
                             onTogglePlayPause = { searchViewModel.togglePlayPause() },
-                            totalTracksCount = if (isWaveQueue) displayedTracks.size else searchViewModel.totalTracksCount,
+                            totalTracksCount = when {
+                                isWaveQueue -> displayedTracks.size
+                                searchViewModel.showingFavoriteTracks -> searchViewModel.totalTracksCount + searchViewModel.catalogLikedFullTracks.size
+                                else -> searchViewModel.totalTracksCount
+                            },
                             isLoading = if (isWaveQueue) searchViewModel.isWaveLoading else searchViewModel.isLoading,
                             isLoadingAllPages = !isWaveQueue && searchViewModel.isLoadingAllPages,
                             onLoadAllClick = { searchViewModel.loadAllRemainingPages() },

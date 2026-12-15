@@ -54,6 +54,7 @@ import io.github.audiz.pickSaveFile
 import io.github.audiz.sanitizeKeepSpaces
 import io.github.audiz.saveAppConfig
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.yandexPlaylistId
 import io.github.audiz.models.PlaylistInfo
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -70,11 +71,12 @@ fun AddToPlaylistDialog(
             listOf("Локальные", "Яндекс")
         }
     }
-    val initialTab = remember {
+    val yandexId = track.yandexPlaylistId()
+    val initialTab = remember(track.id) {
         val saved = loadAppConfig(AppConfigKeys.LAST_ADD_TO_PLAYLIST_TAB)?.toIntOrNull() ?: 0
-        saved.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+        if (saved == 1 && yandexId == null) 0 else saved.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
     }
-    var selectedTab by remember { mutableStateOf(initialTab) }
+    var selectedTab by remember(track.id) { mutableStateOf(initialTab) }
 
     var isCreatingLocal by remember { mutableStateOf(false) }
     var newLocalTitle by remember { mutableStateOf("") }
@@ -445,7 +447,9 @@ fun AddToPlaylistDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                     )
                 }
-                } else if (selectedTab == 1) {
+                } else if (selectedTab == 1 && yandexId == null) {
+                        Text("Для этой записи доступен локальный плейлист. Яндекс принимает только треки из своего каталога.")
+                    } else if (selectedTab == 1) {
                     PlaylistSectionHeader(
                         title = "Плейлисты Яндекс",
                         enabled = !isActionInProgress,

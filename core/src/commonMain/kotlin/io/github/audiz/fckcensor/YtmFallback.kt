@@ -51,6 +51,9 @@ object YtmFallback {
      */
     internal fun trackAliases(trackId: String): List<String> {
         val clean = trackId.removePrefix("local:")
+        YtmCatalog.videoIdOf(clean)?.let { video ->
+            return listOfNotNull(trackId.takeIf { it != clean }, "yt:$video", "ytm:$video")
+        }
         val numericBase = clean.substringBefore(':')
             .takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
         return listOfNotNull(

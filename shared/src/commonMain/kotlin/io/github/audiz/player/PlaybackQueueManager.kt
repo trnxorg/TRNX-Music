@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
+import io.github.audiz.canonicalCatalogId
 import io.github.audiz.AppConfigKeys
 import io.github.audiz.loadAppConfig
 import io.github.audiz.models.FullTrackInfo
@@ -17,15 +18,12 @@ class PlaybackQueueManager {
 
         fun isSameTrack(track: FullTrackInfo, targetId: String?): Boolean {
             if (targetId == null) return false
-            val clean = targetId.removePrefix("local:")
-            return track.id == targetId || track.realId == targetId ||
-                   track.id.removePrefix("local:") == clean ||
-                   track.realId?.removePrefix("local:") == clean
+            return isSameTrackId(track.id, targetId) || isSameTrackId(track.realId, targetId)
         }
 
         fun isSameTrackId(id1: String?, id2: String?): Boolean {
             if (id1 == null || id2 == null) return false
-            return id1 == id2 || id1.removePrefix("local:") == id2.removePrefix("local:")
+            return id1 == id2 || id1.removePrefix("local:").canonicalCatalogId() == id2.removePrefix("local:").canonicalCatalogId()
         }
     }
 

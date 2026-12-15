@@ -1179,7 +1179,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 val active = trackListNavigation.active
                 // Keep the queue in the same order as the combined likes list, even for SoundCloud alone.
                 return if (active.currentScreenTitle == "Мне нравится") {
-                    catalogLikedFullTracks + active.loadedTracks
+                    combineFavorites(catalogLikedFullTracks, active.loadedTracks)
                 } else {
                     active.loadedTracks
                 }
@@ -1345,8 +1345,15 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             isDownloadedTracksScreen = isDownloadedTracksScreen,
         )
 
-    val displayedTracks: List<FullTrackInfo>
-        get() = if (isShowingWaveQueue) waveTracks.toList() else loadedTracks.toList()
+    val showingFavoriteTracks get() = !isShowingWaveQueue && currentScreenTitle == "Мне нравится" && likesTab == 0
+
+    val displayedTracks: List<FullTrackInfo> by derivedStateOf {
+        when {
+            isShowingWaveQueue -> waveTracks.toList()
+            showingFavoriteTracks -> combineFavorites(catalogLikedFullTracks, loadedTracks)
+            else -> loadedTracks.toList()
+        }
+    }
 
     private fun browseTrackList(session: LastPlaybackSession, load: (TrackListCoordinator) -> Unit) {
         queueScrollRequest = null
@@ -2379,8 +2386,9 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             )
         }
 
-    val catalogLikedFullTracks: List<FullTrackInfo>
-        get() = deezerLikedFullTracks + ytmLikedFullTracks + CloudLikes.tracks
+    val catalogLikedFullTracks by derivedStateOf {
+        combineFavorites(deezerLikedFullTracks, ytmLikedFullTracks, CloudLikes.tracks)
+    }
 
     /** Лайк/анлайк исполнителя из объединённой вкладки: маркеры каталогов → локальные сторы, иначе Яндекс. */
     fun toggleArtistLikeMixed(artist: FullArtistInfo) {
