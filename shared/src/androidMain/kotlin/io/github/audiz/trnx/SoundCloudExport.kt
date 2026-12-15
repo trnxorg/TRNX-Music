@@ -2,11 +2,15 @@ package io.github.audiz.trnx
 
 import io.github.audiz.util.AudioMetadataTagger
 import io.github.audiz.util.AudioTags
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.HttpUrl
 import java.io.ByteArrayOutputStream
-import java.io.OutputStream
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -14,8 +18,13 @@ import kotlin.math.roundToLong
 
 /** Clear, complete SoundCloud VOD only. No account headers on the CDN. */
 internal class SoundCloudExport(
-    private val reader: (HttpUrl) -> CloudReader = { CloudReader(it, 0, -1, AtomicBoolean()) },
+    private val createReader: ((HttpUrl) -> CloudReader)? = null,
 ) {
+    // A stalled connection is usually a property of the network, not of one
+    // fragment. Remember CloudReader's range fallback until this export ends.
+    private val smallRanges = AtomicBoolean()
+    private fun reader(url: HttpUrl) = createReader?.invoke(url) ?: CloudReader(url, 0, -1, smallRanges)
+
     internal data class Plan(
         val extension: String, val init: HttpUrl?, val media: List<HttpUrl>, val durationMs: Long,
     )
@@ -31,6 +40,23 @@ internal class SoundCloudExport(
     }
 
     private suspend fun smallFile(url: HttpUrl): ByteArray {
+        var attempt = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            try {
+                return readPart(url)
+            } catch (e: java.io.IOException) {
+                currentCoroutineContext().ensureActive()
+                val code = e.message?.substringAfter("SoundCloud · HTTP ", "")?.toIntOrNull()
+                if (++attempt >= 3 || (code != null && code in 400..499 && code != 408)) {
+                    error("Не удалось получить фрагмент SoundCloud" + (code?.let { " · HTTP $it" } ?: ""))
+                }
+                delay(attempt * 250L)
+            }
+        }
+    }
+
+    private suspend fun readPart(url: HttpUrl): ByteArray {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
         reader(url).use { input ->
@@ -46,48 +72,54 @@ internal class SoundCloudExport(
         return output.toByteArray()
     }
 
-    suspend fun write(plan: Plan, tags: AudioTags, output: OutputStream) {
-        if (plan.init != null) {
+    suspend fun write(plan: Plan, tags: AudioTags, output: FileOutputStream) {
+        val index = if (plan.init != null) {
             val header = smallFile(plan.init)
             setDuration(header, plan.durationMs)
             output.write(AudioMetadataTagger.embedM4a(header, tags.title, tags.artist, tags.album,
                 tags.year, tags.cover, beforeMedia = true))
+            SoundCloudFragmentIndex(output, plan.media.size)
+        } else {
+            output.write(AudioMetadataTagger.id3Header(tags))
+            null
         }
-        val buffer = ByteArray(128 * 1024)
-        for ((index, url) in plan.media.withIndex()) {
-            currentCoroutineContext().ensureActive()
-            reader(url).use { input ->
+        if (index != null || plan.media.size > 1) {
+            // At most three complete segments in flight. A retry happens entirely
+            // in memory. Only the next verified segment reaches the file.
+            for (window in plan.media.asSequence().chunked(3)) coroutineScope {
+                val parts = window.map { url -> async(Dispatchers.IO) { smallFile(url) } }
+                for (task in parts) {
+                    val bytes = task.await()
+                    currentCoroutineContext().ensureActive()
+                    if (index != null) {
+                        index.append(bytes)
+                    } else {
+                        val skip = mp3HeaderSize(bytes)
+                        check(skip < bytes.size) { unavailable }
+                        output.write(bytes, skip, bytes.size - skip)
+                    }
+                }
+            }
+            index?.finish(plan.durationMs)
+        } else {
+            // Progressive MP3 can be hours long. Never collect it in memory.
+            val buffer = ByteArray(128 * 1024)
+            reader(plan.media.single()).use { input ->
                 input.open()
-                // Validate the first box/frame even when the network returns tiny chunks.
                 var size = 0
                 while (size < 10) {
                     val n = input.read(buffer, size, buffer.size - size)
-                    check(n > 0) { "Пустая часть аудиозаписи SoundCloud" }
+                    check(n > 0) { unavailable }
                     size += n
                 }
-                if (plan.extension == "m4a") {
-                    check(buffer.decodeToString(4, 8) in setOf("styp", "moof", "sidx", "emsg")) { unavailable }
-                    output.write(buffer, 0, size)
-                } else {
-                    val id3 = buffer.decodeToString(0, 3) == "ID3"
-                    check(id3 || (buffer[0].toInt() == -1 && (buffer[1].toInt() and 0xe6) == 0xe2)) { unavailable }
-                    val skip = if (id3) {
-                        var length = 0
-                        for (i in 6..9) length = (length shl 7) or (buffer[i].toInt() and 127)
-                        val total = 10 + length + if ((buffer[5].toInt() and 16) != 0) 10 else 0
-                        check(total <= 2 * 1024 * 1024) { unavailable }
-                        var remaining = total - size
-                        while (remaining > 0) {
-                            currentCoroutineContext().ensureActive()
-                            val n = input.read(buffer, 0, minOf(remaining, buffer.size))
-                            check(n > 0) { unavailable }
-                            remaining -= n
-                        }
-                        minOf(total, size)
-                    } else 0
-                    if (index == 0) output.write(AudioMetadataTagger.id3Header(tags))
-                    output.write(buffer, skip, size - skip)
+                var skip = mp3HeaderSize(buffer)
+                while (skip > size) {
+                    currentCoroutineContext().ensureActive()
+                    skip -= size
+                    size = input.read(buffer, 0, buffer.size)
+                    check(size > 0) { unavailable }
                 }
+                output.write(buffer, skip, size - skip)
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val n = input.read(buffer, 0, buffer.size)
@@ -98,9 +130,22 @@ internal class SoundCloudExport(
         }
     }
 
+    private fun mp3HeaderSize(buffer: ByteArray): Int {
+        check(buffer.size >= 10) { unavailable }
+        if (buffer.decodeToString(0, 3) != "ID3") {
+            check(buffer[0].toInt() == -1 && (buffer[1].toInt() and 0xe6) == 0xe2) { unavailable }
+            return 0
+        }
+        var length = 0
+        for (i in 6..9) length = (length shl 7) or (buffer[i].toInt() and 127)
+        val total = 10 + length + if ((buffer[5].toInt() and 16) != 0) 10 else 0
+        check(total <= 2 * 1024 * 1024) { unavailable }
+        return total
+    }
+
     companion object {
         private const val unavailable = "Нужна полная незащищённая запись SoundCloud в AAC или MP3"
-        private val mapTag = Regex("""#EXT-X-MAP:URI="([^"]+)""" + "\"")
+        private val mapTag = Regex("""#EXT-X-MAP:URI="([^"]+)"""")
 
         fun fullMedia(url: HttpUrl): Boolean =
             SoundCloudProtocol.mediaUrl(url.toString()) != null &&

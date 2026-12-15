@@ -280,13 +280,15 @@ internal actual suspend fun writeYoutubeFile(
     expectedDurationMs: Long, beforePublish: () -> Unit,
 ): LocalAudioFileInfo {
     return publishAudioFile(path, audio.length, expectedDurationMs, beforePublish) { output ->
-        audio.writeTagged(tags, output::write)
+        val buffer = output.buffered(128 * 1024)
+        audio.writeTagged(tags, buffer::write)
+        buffer.flush()
     }
 }
 
 internal suspend fun publishAudioFile(
     path: String, length: Long, expectedDurationMs: Long, beforePublish: () -> Unit,
-    write: suspend (java.io.OutputStream) -> Unit,
+    write: suspend (FileOutputStream) -> Unit,
 ): LocalAudioFileInfo {
     val target = File(path)
     val dir = requireNotNull(target.parentFile)
@@ -299,9 +301,7 @@ internal suspend fun publishAudioFile(
     check(part.createNewFile()) { "Не удалось создать временный файл" }
     try {
         FileOutputStream(part).use { stream ->
-            val output = stream.buffered(128 * 1024)
-            write(output)
-            output.flush()
+            write(stream)
             stream.fd.sync()
         }
         val info = inspectLocalAudioFile(part.absolutePath)
