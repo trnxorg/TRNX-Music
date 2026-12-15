@@ -629,6 +629,7 @@ class PlaybackManager(
         durationMs = 0L
         trackTitle = ""
         artistName = ""
+        coverUri = null
         bitrate = null
         bitrateEstimated = false
         playbackSource = null
@@ -852,7 +853,9 @@ class PlaybackManager(
             0L
         }
         lastPrevClickTimestamp = 0L
-        coverUri = targetCoverUri ?: findTrackInfo(targetTrackId)?.coverUri
+        // Resolving a file or stream can suspend. Until trackId changes the current
+        // track can still be liked, so keep its own artwork during that interval.
+        val requestedCover = targetCoverUri ?: findTrackInfo(targetTrackId)?.coverUri
         if (isManualSelection) {
             val currentId = trackId
             if (currentId != null && currentId != targetTrackId) {
@@ -892,6 +895,7 @@ class PlaybackManager(
                     isPrevLoading = false
                     isPlayLoading = false
                     trackId = targetTrackId
+                    coverUri = requestedCover
                     albumId = resolvedAlbumId
                     trackTitle = cleanTitle
                     artistName = cleanArtist
@@ -956,6 +960,7 @@ class PlaybackManager(
 
                 if (!isPreloadedInMemory && LocalStreamProxy.isRunning()) {
                     trackId = targetTrackId
+                    coverUri = requestedCover
                     albumId = resolvedAlbumId
                     trackTitle = cleanTitle
                     artistName = cleanArtist
@@ -1001,6 +1006,7 @@ class PlaybackManager(
                 preloader.clearAudio()
 
                 trackId = targetTrackId
+                coverUri = requestedCover
                 albumId = resolvedAlbumId
                 trackTitle = cleanTitle
                 artistName = cleanArtist
@@ -1075,7 +1081,9 @@ class PlaybackManager(
                     selectedQuality = "1",
                     version = findTrackInfo(targetTrackId)?.version,
                 )
-                val knownDuration = findTrackInfo(targetTrackId)?.durationMs?.takeIf { it > 0 } ?: 0L
+                val info = findTrackInfo(targetTrackId)
+                val knownDuration = info?.durationMs?.takeIf { it > 0 } ?: 0L
+                val requestedCover = info?.coverUri ?: coverUri.takeIf { trackId == targetTrackId }
 
                 if (existingFilePath != null) {
                     println("▶️ Играем LQ с диска: $existingFilePath")
@@ -1083,6 +1091,7 @@ class PlaybackManager(
                     isPrevLoading = false
                     isPlayLoading = false
                     trackId = targetTrackId
+                    coverUri = requestedCover
                     trackTitle = cleanTitle
                     artistName = cleanArtist
                     currentPlayingFilePath = existingFilePath
@@ -1103,6 +1112,7 @@ class PlaybackManager(
 
                 if (LocalStreamProxy.isRunning()) {
                     trackId = targetTrackId
+                    coverUri = requestedCover
                     trackTitle = cleanTitle
                     artistName = cleanArtist
                     positionMs = 0L
@@ -1117,7 +1127,7 @@ class PlaybackManager(
                     val streamUrl = streamAddress(targetTrackId, "1", cleanTitle, cleanArtist, standard = true)
                     audioPlayer.playFromUrl(streamUrl)
 
-                    val resolvedCoverUri = findTrackInfo(targetTrackId)?.coverUri
+                    val resolvedCoverUri = findTrackInfo(targetTrackId)?.coverUri ?: requestedCover
                     coverUri = resolvedCoverUri
                     val isWave = waveBridge?.isWaveMode == true
 
@@ -1147,6 +1157,7 @@ class PlaybackManager(
                 println("📥 Скачиваем LQ трек...")
                 val download = preparePlaybackDownload(targetTrackId, cleanTitle, cleanArtist, "1")
                 trackId = targetTrackId
+                coverUri = requestedCover
                 trackTitle = cleanTitle
                 artistName = cleanArtist
                 playDownloaded(download, cleanTitle, cleanArtist, 0L, 0L)

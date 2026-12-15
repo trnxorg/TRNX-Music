@@ -2,6 +2,7 @@ package io.github.audiz
 
 import io.github.audiz.fckcensor.DeezerClient
 import io.github.audiz.fckcensor.YtmCatalog
+import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.isLocalTrackId
 import io.github.audiz.soundcloud.CloudLikes
@@ -35,4 +36,47 @@ internal inline fun isTrackFavorite(id: String?, yandex: (String) -> Boolean): B
         TrackLikeSource.SOUNDCLOUD -> CloudLikes.liked(id)
         null -> false
     }
+}
+
+// The combined list prepends local favourites to the Yandex queue. Read one
+// saved cover without materialising a FullTrackInfo for every favourite.
+internal fun catalogLikeCover(id: String): String? = when (trackLikeSource(id)) {
+    TrackLikeSource.DEEZER -> {
+        val key = DeezerClient.deezerIdOf(id)
+        DeezerLikesStore.tracks.firstOrNull { it.id == key }?.coverUrl
+    }
+    TrackLikeSource.YOUTUBE -> {
+        val key = YtmCatalog.videoIdOf(id)
+        YtmLikesStore.tracks.firstOrNull { it.videoId == key }?.coverUrl
+    }
+    TrackLikeSource.SOUNDCLOUD -> CloudLikes.tracks.firstOrNull { it.id == id }?.coverUri
+    else -> null
+}?.takeIf { it.isNotBlank() }
+
+// A wave can stay in memory while another catalogue is playing. A replacement's
+// realId alone never makes it the owner of the playing catalogue entry.
+internal fun FullTrackInfo?.forPlayer(id: String?): FullTrackInfo? =
+    this?.takeIf { id == null || it.id == id }
+
+internal fun externalLikeMetadata(
+    id: String,
+    catalog: FullTrackInfo?,
+    wave: FullTrackInfo?,
+    title: String,
+    artist: String,
+    durationMs: Long,
+    cover: String?,
+): FullTrackInfo {
+    val info = catalog?.takeIf { it.favoriteId() == id || it.id.removePrefix("local:") == id }
+        ?: wave.forPlayer(id)
+        ?: FullTrackInfo(id = id, title = title)
+    return info.copy(
+        id = id,
+        title = info.title.ifBlank { title },
+        artists = info.artists.filter { it.name.isNotBlank() }.ifEmpty {
+            if (artist.isBlank()) emptyList() else listOf(FullArtistInfo(id = 0, name = artist))
+        },
+        durationMs = info.durationMs.takeIf { it > 0L } ?: durationMs,
+        coverUri = info.coverUri?.takeIf { it.isNotBlank() } ?: cover?.takeIf { it.isNotBlank() },
+    )
 }

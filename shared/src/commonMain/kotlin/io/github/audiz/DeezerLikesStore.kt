@@ -2,6 +2,7 @@ package io.github.audiz
 
 import androidx.compose.runtime.mutableStateListOf
 import io.github.audiz.fckcensor.DeezerClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -122,23 +123,18 @@ object DeezerLikesStore {
      * Подтягивает карточки из Deezer API и обновляет хранилище.
      */
     suspend fun repairBlankMetadata() {
-        val brokenIdx = tracks.indexOfFirst { it.title.isBlank() }
-        if (brokenIdx < 0) return
-        var changed = false
-        for (i in tracks.indices) {
-            val t = tracks[i]
-            if (t.title.isNotBlank()) continue
-            val fresh = runCatching { DeezerClient.getTrack(t.id) }.getOrNull() ?: continue
-            tracks[i] = t.copy(
-                title = fresh.title,
-                artist = fresh.artistName,
-                durationMs = fresh.durationSec * 1000,
-                coverUrl = fresh.coverUrl ?: t.coverUrl,
-                albumTitle = fresh.albumTitle ?: t.albumTitle,
-            )
-            changed = true
-        }
-        if (changed) persist()
+        if (tracks.repairMissing({ it.title.isBlank() }) { saved ->
+            val fresh = DeezerClient.getTrack(saved.id)?.takeIf { it.id == saved.id && it.title.isNotBlank() }
+            fresh?.let {
+                saved.copy(
+                    title = it.title,
+                    artist = it.artistName,
+                    durationMs = it.durationSec * 1000,
+                    coverUrl = it.coverUrl ?: saved.coverUrl,
+                    albumTitle = it.albumTitle ?: saved.albumTitle,
+                )
+            }
+        }) persist()
     }
 
     // ---- исполнители ----
@@ -160,16 +156,10 @@ object DeezerLikesStore {
      * Подтягивает /artist/{id} из Deezer API и обновляет хранилище.
      */
     suspend fun repairBlankArtistPictures() {
-        if (artists.none { it.pictureUrl.isNullOrBlank() }) return
-        var changed = false
-        for (i in artists.indices) {
-            val a = artists[i]
-            if (!a.pictureUrl.isNullOrBlank()) continue
-            val pic = runCatching { DeezerClient.getArtist(a.id) }.getOrNull()?.pictureUrl ?: continue
-            artists[i] = a.copy(pictureUrl = pic)
-            changed = true
-        }
-        if (changed) persist()
+        if (artists.repairMissing({ it.pictureUrl.isNullOrBlank() }) { saved ->
+            DeezerClient.getArtist(saved.id)?.takeIf { it.id == saved.id }
+                ?.pictureUrl?.takeIf { it.isNotBlank() }?.let { saved.copy(pictureUrl = it) }
+        }) persist()
     }
 
     fun toggleArtist(artist: DzArtist): Boolean {
@@ -255,4 +245,28 @@ object DeezerLikesStore {
             // лучшее из возможного: сбой записи пропускаем молча
         }
     }
+}
+
+// A new like is inserted at index zero. A network response must never update
+// the previous index or resurrect a like that was removed during the request.
+internal suspend fun <T : Any> MutableList<T>.repairMissing(
+    missing: (T) -> Boolean,
+    refresh: suspend (T) -> T?,
+): Boolean {
+    var changed = false
+    for (saved in filter(missing)) {
+        val updated = try {
+            refresh(saved)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: continue
+        val index = indexOf(saved)
+        if (index >= 0 && saved != updated) {
+            this[index] = updated
+            changed = true
+        }
+    }
+    return changed
 }

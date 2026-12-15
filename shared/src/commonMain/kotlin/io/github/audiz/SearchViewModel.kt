@@ -687,9 +687,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     /** Поделиться текущим воспроизводимым треком через мессенджер (без скачивания на диск) */
     fun shareCurrentTrack() {
         val trackId = playerTrackId ?: currentWaveTrack?.id ?: return
-        val title = playerTrackTitle.ifBlank { currentWaveTrack?.title ?: "" }
-        val artist = playerArtistName.ifBlank { currentWaveTrack?.artists?.joinToString { it.name } ?: "" }
-        val albumId = playerAlbumId ?: currentWaveTrack?.albums?.firstOrNull()?.id
+        val wave = currentWaveTrack.forPlayer(trackId)
+        val title = playerTrackTitle.ifBlank { wave?.title.orEmpty() }
+        val artist = playerArtistName.ifBlank { wave?.artists?.joinToString { it.name }.orEmpty() }
+        val albumId = playerAlbumId ?: wave?.albums?.firstOrNull()?.id
 
         // Если файл уже скачан или играет с диска — передаем его путь.
         // Иначе трек НЕ скачиваем на диск, передаем пустую строку (отправляется текстовая ссылка).
@@ -732,20 +733,20 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     fun toggleLikeCurrentTrack() {
         val id = playerTrackId ?: currentWaveTrack?.id ?: return
         val source = trackLikeSource(id) ?: return
-        val wave = currentWaveTrack?.takeIf { it.id == id }
+        val wave = currentWaveTrack.forPlayer(id)
         if (source == TrackLikeSource.YANDEX) {
             playlistManager.toggleLike(id, playerAlbumId ?: wave?.albums?.firstOrNull()?.id)
             playbackManager.systemMediaControls.updateLikedState(playlistManager.isTrackLiked(id))
             return
         }
-        val info = playbackManager.findTrackInfo(id) ?: SoundCloud.row(id)?.track ?: wave
-            ?: FullTrackInfo(id = id, title = playerTrackTitle)
-        toggleLikeTrack(info.copy(
+        toggleLikeTrack(externalLikeMetadata(
             id = id,
-            title = info.title.ifBlank { playerTrackTitle },
-            artists = info.artists.ifEmpty { listOf(FullArtistInfo(id = 0, name = playerArtistName)) },
-            durationMs = info.durationMs.takeIf { it > 0L } ?: playerDurationMs,
-            coverUri = info.coverUri ?: playerCoverUri,
+            catalog = playbackManager.findTrackInfo(id) ?: SoundCloud.row(id)?.track,
+            wave = wave,
+            title = playerTrackTitle,
+            artist = playerArtistName,
+            durationMs = playerDurationMs,
+            cover = playbackManager.coverUri,
         ))
     }
 
@@ -782,7 +783,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             playNextTrack(source = TrackPlaySource.PLAY)
             return
         }
-        val albumId = playerAlbumId ?: currentWaveTrack?.albums?.firstOrNull()?.id
+        val albumId = playerAlbumId ?: currentWaveTrack.forPlayer(trackId)?.albums?.firstOrNull()?.id
         if (trackLikeSource(trackId) != TrackLikeSource.YANDEX) {
             playNextTrack(source = TrackPlaySource.PLAY)
             return
@@ -796,7 +797,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     fun toggleDislikeCurrentTrack() {
         if (isCurrentTrackLocal) return
         val trackId = playerTrackId ?: currentWaveTrack?.id ?: return
-        val albumId = playerAlbumId ?: currentWaveTrack?.albums?.firstOrNull()?.id
+        val albumId = playerAlbumId ?: currentWaveTrack.forPlayer(trackId)?.albums?.firstOrNull()?.id
         if (trackLikeSource(trackId) != TrackLikeSource.YANDEX) {
             showMessage("Дизлайки доступны в Яндекс Музыке")
             return
@@ -1409,7 +1410,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             }
             return playbackManager.coverUri
                 ?: getCurrentPlayingTrackInfo()?.coverUri
-                ?: if (isWaveMode) currentWaveTrack?.coverUri else null
+                ?: if (isWaveMode) currentWaveTrack.forPlayer(id)?.coverUri else null
         }
 
     val isNextTrackLoading: Boolean get() = playbackManager.isNextLoading
@@ -1455,9 +1456,9 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     private var playerLibraryState by mutableStateOf(PlayerLibraryState())
 
     internal fun playerUiState(showWavePreview: Boolean): PlayerUiState {
-        val currentWave = currentWaveTrack
-        val preview = currentWave.takeIf { showWavePreview }
         val trackId = playerTrackId
+        val currentWave = currentWaveTrack.forPlayer(trackId)
+        val preview = currentWave.takeIf { showWavePreview }
         val isLocal = isLocalTrackId(trackId ?: currentWave?.id)
         val isWave = isWaveMode || (trackId == null && preview != null)
         val wave = currentWaveDisplay.takeIf { isWave }
@@ -3555,7 +3556,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         coverUriOverride: String? = null,
     ) {
         val cleanId = trackId.removePrefix("local:")
-        val targetCoverUri = coverUriOverride ?: loadedTracks.firstOrNull {
+        val candidateCover = coverUriOverride ?: loadedTracks.firstOrNull {
             it.id == trackId || it.realId == trackId ||
             it.id.removePrefix("local:") == cleanId ||
             it.realId?.removePrefix("local:") == cleanId
@@ -3566,6 +3567,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             ?: waveManager.currentWaveTrack?.takeIf {
                 it.id == trackId || it.id.removePrefix("local:") == cleanId
             }?.coverUri
+        val targetCoverUri = candidateCover?.takeIf { it.isNotBlank() } ?: catalogLikeCover(trackId)
 
         if (!isWave) {
             waveManager.resetWaveMode()
