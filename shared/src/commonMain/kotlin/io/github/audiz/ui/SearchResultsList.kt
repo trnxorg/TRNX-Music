@@ -118,10 +118,15 @@ internal fun SearchResultsList(
     val visibleTrackIndices by listState.rememberVisiblePlaylistTrackIndices()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    val handheld = org.trnx.music.handheld.LocalHandheldControls.current != null
 
     val dismissKeyboard: () -> Unit = {
         keyboardController?.hide()
-        focusManager.clearFocus()
+        // Clearing D-pad focus on selection returns it to the first text field.
+        if (!handheld || inputMode.inputMode == androidx.compose.ui.input.InputMode.Touch) {
+            focusManager.clearFocus()
+        }
     }
 
     // A D-pad focus move also scrolls the list. Only a touch drag should clear focus.

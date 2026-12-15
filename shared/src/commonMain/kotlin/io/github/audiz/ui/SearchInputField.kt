@@ -174,6 +174,7 @@ internal fun SearchInputField(
                 }
 
                 BasicTextField(
+                    enabled = org.trnx.music.handheld.LocalLibraryVisible.current,
                     value = query,
                     onValueChange = onQueryChange,
                     modifier = Modifier
@@ -212,7 +213,9 @@ internal fun SearchInputField(
                     interactionSource = interactionSource,
                     keyboardOptions = KeyboardOptions(
                         imeAction = ImeAction.Search,
-                        showKeyboardOnFocus = if (handheld && inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard) false else null,
+                        // Touch focus is handled above. A controller can move focus
+                        // before Compose observes the switch out of touch mode.
+                        showKeyboardOnFocus = if (handheld) false else null,
                     ),
                     keyboardActions = KeyboardActions(
                         onSearch = {

@@ -203,6 +203,9 @@ private fun LibraryHandle(onOpen: () -> Unit) {
     }
 }
 
+// Keep list focus while collapsed, but detach text input from the hidden panel.
+val LocalLibraryVisible = compositionLocalOf { true }
+
 @Composable
 private fun LibraryPanel(
     modifier: Modifier,
@@ -215,7 +218,9 @@ private fun LibraryPanel(
         val focusGuard = if (blocked) Modifier.focusProperties { canFocus = false } else Modifier
         Box(Modifier.fillMaxSize().then(focusGuard)
             .handheldFocusGroup(open && !blocked, library = true)
-        ) { content() }
+        ) {
+            CompositionLocalProvider(LocalLibraryVisible provides open, content = content)
+        }
         Box(
             Modifier.align(Alignment.BottomStart).padding(2.dp).size(44.dp)
                 .focusProperties { canFocus = false }
