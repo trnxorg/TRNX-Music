@@ -103,6 +103,7 @@ object YtmCatalog {
         val browseId: String,
         val name: String,
         val pictureUrl: String?,
+        val releases: List<YtmAlbum> = emptyList(),
     )
 
     data class YtmAlbum(
@@ -310,14 +311,14 @@ object YtmCatalog {
 
     // ---- парсинг карточек ----
 
-    private fun textRuns(node: JsonElement?): String {
+    internal fun textRuns(node: JsonElement?): String {
         val obj = node as? JsonObject ?: return ""
         val runs = (obj["runs"] as? JsonArray)
             ?.joinToString(" ") { (it as? JsonObject)?.get("text")?.jsonPrimitive?.content ?: "" }
         return runs ?: obj["simpleText"]?.jsonPrimitive?.content.orEmpty()
     }
 
-    private fun flexCol(node: JsonObject, i: Int): JsonElement? =
+    internal fun flexCol(node: JsonObject, i: Int): JsonElement? =
         node["flexColumns"]?.jsonArray?.getOrNull(i)?.jsonObject
             ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject?.get("text")
 
@@ -328,7 +329,7 @@ object YtmCatalog {
         return (renderer as? JsonObject)?.get("text")
     }
 
-    private fun thumbOf(node: JsonObject): String? {
+    internal fun thumbOf(node: JsonObject): String? {
         val arr = node["thumbnail"]?.jsonObject
             ?.get("musicThumbnailRenderer")?.jsonObject
             ?.get("thumbnail")?.jsonObject
@@ -338,7 +339,7 @@ object YtmCatalog {
             ?.takeIf { it.isNotBlank() }
     }
 
-    private fun browseIdOf(node: JsonObject, colIndex: Int): String? =
+    internal fun browseIdOf(node: JsonObject, colIndex: Int): String? =
         flexCol(node, colIndex)?.jsonObject?.get("runs")?.jsonArray?.firstOrNull()?.jsonObject
             ?.get("navigationEndpoint")?.jsonObject?.get("browseEndpoint")?.jsonObject
             ?.get("browseId")?.jsonPrimitive?.content
@@ -437,6 +438,16 @@ object YtmCatalog {
             CoreLogger.d("YtmCatalog", "search(${ctx.name}): пустой ответ на «$query»")
         }
         return null
+    }
+
+    internal suspend fun discoveryRequest(endpoint: String, payload: JsonObject): JsonObject? {
+        val body = buildJsonObject {
+            put("context", buildJsonObject { put("client", clientBody(WEB_REMIX)) })
+            payload.forEach { (key, value) -> put(key, value) }
+        }
+        val text = post("$INNERTUBE_HOST/$endpoint?key=$INNERTUBE_KEY&prettyPrint=false", body.toString(), WEB_REMIX)
+            ?: return null
+        return runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
     }
 
     /** One song query. Video results are supplied independently by yt-dlp. */
@@ -666,7 +677,7 @@ object YtmCatalog {
      * Полный список треков VL-плейлиста с постраничной догрузкой
      * (continuation-запросы), максимум 5 страниц.
      */
-    private suspend fun browsePlaylistTracks(listId: String, limit: Int): List<YtmTrack> {
+    internal suspend fun browsePlaylistTracks(listId: String, limit: Int): List<YtmTrack> {
         val out = LinkedHashMap<String, YtmTrack>()
         var continuation: String? = null
         var first = true
@@ -674,10 +685,10 @@ object YtmCatalog {
         while (out.size < limit && pages < 5) {
             pages++
             val body = if (first) {
-                """{"context":{"client":${clientBody(WEB_REMIX)}},"browseId":"$listId"}"""
+                """{"context":{"client":${clientBody(WEB_REMIX)}},"browseId":${JsonPrimitive(listId)}}"""
             } else {
                 val token = continuation ?: break
-                """{"context":{"client":${clientBody(WEB_REMIX)}},"continuation":"$token"}"""
+                """{"context":{"client":${clientBody(WEB_REMIX)}},"continuation":${JsonPrimitive(token)}}"""
             }
             val resp = post("$INNERTUBE_HOST/browse?key=$INNERTUBE_KEY&prettyPrint=false", body, WEB_REMIX)
                 ?: break
@@ -689,7 +700,7 @@ object YtmCatalog {
             continuation = next
             first = false
         }
-        return out.values.toList()
+        return out.values.take(limit)
     }
 
     /** Карточка исполнителя (имя + обложка) со страницы browse. Лучшее усилие. */
@@ -727,7 +738,7 @@ object YtmCatalog {
         }
         walk(root)
         val n = name?.takeIf { it.isNotBlank() } ?: return null
-        return YtmArtist(browseId = browseId, name = n, pictureUrl = thumb)
+        return YtmArtist(browseId, n, thumb, YtmDiscovery.collections(root, playlists = false))
     }
 
     // ---- прямой поток ----
@@ -1170,7 +1181,7 @@ object YtmCatalog {
         }
         val probeErrors = ArrayList<String>()
         for (candidate in candidates.take(4)) {
-            val (verified, probeError) = probeStream(candidate, ctx)
+            val (verified, probeError) = verifyStream(candidate, ctx)
             if (verified != null) {
                 return PlayerAttempt(ctx.name, verified, "")
             }
@@ -1183,14 +1194,30 @@ object YtmCatalog {
         )
     }
 
+    // A few CDN profiles return a valid beginning, then deny reads beyond 1 MiB.
+    // Probe concurrently when the player already supplied the size. Never buffer the whole body.
+    private suspend fun verifyStream(stream: YtmStream, ctx: ClientCtx) = coroutineScope {
+        val offset = lateProbeOffset(stream.contentLength)
+        val later = offset?.let { async { probeStream(stream, ctx, it) } }
+        val first = probeStream(stream, ctx)
+        val verified = first.first
+        if (verified == null) {
+            later?.cancel()
+            return@coroutineScope first
+        }
+        val start = lateProbeOffset(verified.contentLength) ?: return@coroutineScope first
+        val check = later?.await() ?: probeStream(verified, ctx, start)
+        if (check.first == null) null to check.second else first
+    }
+
     /** Range 0–1023 + чтение первых байтов; ответ 200 тоже допустим, но
      *  соединение закрывается после маленького чтения, без загрузки файла. */
-    private suspend fun probeStream(stream: YtmStream, ctx: ClientCtx): Pair<YtmStream?, String?> = try {
+    private suspend fun probeStream(stream: YtmStream, ctx: ClientCtx, offset: Long = 0): Pair<YtmStream?, String?> = try {
         client.prepareGet(stream.url) {
             header("User-Agent", ctx.ua)
             header("Accept", "*/*")
             header("Accept-Encoding", "identity")
-            header("Range", "bytes=0-1023")
+            header("Range", "bytes=$offset-${offset + 1023}")
             if ("googlevideo.com" in stream.url) header("Referer", "https://www.youtube.com/")
             timeout {
                 requestTimeoutMillis = 8_000
@@ -1199,8 +1226,7 @@ object YtmCatalog {
             }
         }.execute { resp ->
             if (resp.status.value !in 200..299) {
-                val body = runCatching { resp.bodyAsText() }.getOrDefault("")
-                return@execute null to "HTTP ${resp.status.value} ${body.replace(Regex("\\s+"), " ").take(100)}"
+                return@execute null to "HTTP ${resp.status.value}"
             }
             val rangeTotal = resp.headers["Content-Range"]
                 ?.substringAfterLast('/', "")?.trim()?.toLongOrNull()
@@ -1208,6 +1234,13 @@ object YtmCatalog {
             val buffer = ByteArray(64)
             val read = resp.bodyAsChannel().readAvailable(buffer, 0, buffer.size)
             val totalLength = rangeTotal ?: fullLength ?: stream.contentLength
+            if (offset > 0) {
+                val range = resp.headers["Content-Range"]
+                if (!validLateProbe(resp.status.value, range, offset, stream.contentLength, read)) {
+                    return@execute null to "Недоступна перемотка после 1 МиБ"
+                }
+                return@execute stream to null
+            }
             audioProbeError(buffer, read, totalLength)?.let { error ->
                 return@execute null to error
             }

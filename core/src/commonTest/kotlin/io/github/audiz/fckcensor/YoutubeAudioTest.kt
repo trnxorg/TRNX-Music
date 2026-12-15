@@ -156,4 +156,34 @@ class YoutubeAudioTest {
         }
         Unit
     }
+    @Test
+    fun lateRangeMustReferToTheSameFile() {
+        assertNull(lateProbeOffset(null))
+        assertNull(lateProbeOffset(800000))
+        val offset = lateProbeOffset(3000000)!!
+        val range = "bytes $offset-${offset + 1023}/3000000"
+        assertTrue(validLateProbe(206, range, offset, 3000000, 64))
+        assertFalse(validLateProbe(200, range, offset, 3000000, 64))
+        assertFalse(validLateProbe(206, range, offset, 3000001, 64))
+        assertFalse(validLateProbe(206, range, offset, 3000000, -1))
+        assertFalse(validLateProbe(403, null, offset, 3000000, 10))
+    }
+
+    @Test
+    fun expiredUrlRefreshesOnceAndStartsNewContainerAtZero() = runBlocking {
+        var calls = 0
+        val reads = mutableListOf<Pair<String, Long>>()
+        val expired = opus.copy(contentLength = 2000000L)
+        val audio = downloadYoutubeAudio({ if (++calls == 1) listOf(expired) else listOf(aac) },
+            { emptyList() }, { null }) { stream, start, end ->
+            reads.add(stream.url to start)
+            if (stream == expired && start > 0) error("CDN вернул HTTP 403")
+            ByteArray((end - start + 1).toInt()).apply {
+                if (stream == expired) data.copyInto(this) else "ftyp".encodeToByteArray().copyInto(this, 4)
+            }
+        }
+        assertEquals(2, calls)
+        assertEquals(listOf(expired.url to 0L, expired.url to 524288L, aac.url to 0L), reads)
+        assertEquals("m4a", audio.type)
+    }
 }

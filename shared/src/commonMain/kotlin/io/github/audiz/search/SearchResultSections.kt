@@ -16,13 +16,13 @@ internal class SearchResultSections(results: List<TypedResult>, source: SearchSo
     }
 
     val groups = if (source.hasMusicGroups) {
-        listOf(SearchFilter.ARTIST, SearchFilter.ALBUM).associateWith { filter ->
+        listOf(SearchFilter.ARTIST, SearchFilter.ALBUM, SearchFilter.PLAYLIST).associateWith { filter ->
             rows.filter { it.type == filter.key }
         }.filterValues { it.isNotEmpty() }
     } else emptyMap()
 
     private val mainRows = if (groups.isEmpty()) rows else rows.filterNot {
-        it.type == "artist" || it.type == "album"
+        it.type == "artist" || it.type == "album" || it.type == "playlist"
     }
 
     val isEmpty get() = rows.isEmpty()

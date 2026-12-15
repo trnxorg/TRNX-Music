@@ -3,6 +3,7 @@ package io.github.audiz
 import io.github.audiz.soundcloud.SoundCloud
 import io.github.audiz.soundcloud.CloudLikes
 import io.github.audiz.fckcensor.YtmCatalog
+import io.github.audiz.fckcensor.YtmDiscovery
 import kotlin.concurrent.Volatile
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
@@ -1266,6 +1267,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                     loadSoundCloudCollection(SoundCloud.id(session.artistId)!!, false, session.artistName, wasVisible)
                     true
                 }
+                session.type == LastPlaybackType.ALBUM && session.uuid?.startsWith("yt:") == true -> {
+                    openYoutubeList(session.uuid!!, session.title.orEmpty(), wasVisible)
+                    true
+                }
                 session.type == LastPlaybackType.ALBUM && SoundCloud.albumId(session.albumId ?: 0L) != null -> {
                     loadSoundCloudCollection(SoundCloud.albumId(session.albumId!!)!!, true, session.title, wasVisible)
                     true
@@ -2210,6 +2215,77 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         if (searchQuery.isNotBlank()) performSearch()
     }
 
+    private fun YtmCatalog.YtmAlbum.albumInfo(): AlbumInfo {
+        val details = musicAlbumDetails(artistName)
+        return AlbumInfo(id = YtmLikesStore.registerMarker(browseId), title = title, trackCount = 0,
+            year = details.year, artistName = details.artist, coverUri = coverUrl)
+    }
+
+    internal fun youtubeReleases() {
+        cancelSearch()
+        errorMessage = null
+        val title = "Новинки YouTube Music"
+        activeSearchQuery = title
+        searchJob = launchSafe {
+            try {
+                val albums = withContext(DispatcherIO) { YtmDiscovery.releases() }
+                if (!isActive) return@launchSafe
+                val rows = albums.map { TypedResult("album", album = it.albumInfo()) }
+                if (rows.isEmpty()) errorMessage = "Не удалось получить новинки YouTube Music"
+                else searchResult = YandexMusicResponse(result = SearchResult(text = title, results = rows))
+            } finally {
+                if (isActive) activeSearchQuery = null
+            }
+        }
+    }
+
+    internal fun youtubeRadio(id: String, title: String) {
+        val seed = YtmCatalog.videoIdOf(id) ?: return
+        openYoutubeList("yt:radio:$seed", "Радио · $title")
+    }
+
+    internal fun openSearchPlaylist(playlist: PlaylistInfo) {
+        val key = playlist.playlistUuid
+        if (key?.startsWith("yt:browse:") == true) openYoutubeList(key, playlist.title)
+        else loadPlaylist(playlist)
+    }
+
+    private fun openYoutubeList(key: String, title: String, showList: Boolean = true) {
+        if (isLoading) return
+        val navGen = deezerNavGeneration
+        if (showList) captureTracksBackTarget()
+        isLoading = true
+        viewModelScope.launch {
+            try {
+                val rows = withContext(DispatcherIO) {
+                    if (key.startsWith("yt:radio:")) YtmDiscovery.radio(key.removePrefix("yt:radio:"))
+                    else YtmDiscovery.playlistTracks(key.removePrefix("yt:browse:"))
+                }
+                if (navGen != deezerNavGeneration) return@launch
+                if (rows.isEmpty()) {
+                    errorMessage = "YouTube Music не вернул треки"
+                    return@launch
+                }
+                val full = rows.map { it.toFullTrackInfo() }
+                registerCatalogTracks(full)
+                artistAlbums.clear()
+                artistAlbumsArtistId = null
+                openedYtmArtist = null
+                openedDeezerArtist = null
+                openedAlbum = null
+                val session = LastPlaybackSession(type = LastPlaybackType.ALBUM, uuid = key, title = title)
+                browseTrackList(session) { it.loadCustomTracks(full, title) }
+                if (!showList) isTracksListVisible = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                errorMessage = "Не удалось загрузить список YouTube Music"
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
     private suspend fun searchCatalog(target: SearchTarget, query: String): List<TypedResult> {
         if (target.source == SearchSource.SOUNDCLOUD) {
             val result = SoundCloud.backend.search(query)
@@ -2255,14 +2331,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 }
             }
             val albums = section {
-                if (music) YtmCatalog.searchAlbums(query).map { album ->
-                    val details = musicAlbumDetails(album.artistName)
-                    AlbumInfo(
-                        id = YtmLikesStore.registerMarker(album.browseId), title = album.title,
-                        trackCount = 0, year = details.year, artistName = details.artist,
-                        coverUri = album.coverUrl,
-                    )
-                } else DeezerClient.searchAlbums(query).map { album ->
+                if (music) YtmCatalog.searchAlbums(query).map { it.albumInfo() } else DeezerClient.searchAlbums(query).map { album ->
                     AlbumInfo(
                         id = -album.id, title = album.title, trackCount = album.nbTracks,
                         year = album.releaseDate?.take(4)?.toIntOrNull(), artistName = album.artistName,
@@ -2274,10 +2343,17 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 if (music) YtmCatalog.searchTracks(query).map { it.toFullTrackInfo() }
                 else DeezerClient.searchTracks(query).map { it.toFullTrackInfo() }
             }
+            val playlists = section {
+                if (music) YtmDiscovery.playlists(query).map {
+                    PlaylistInfo(uid = 0, title = it.title, description = it.artistName, trackCount = 0,
+                        playlistUuid = "yt:browse:${it.browseId}", coverUri = it.coverUrl)
+                } else emptyList()
+            }
             val fullTracks = tracks.await()
             registerCatalogTracks(fullTracks)
             artists.await().map { TypedResult("artist", artist = it) } +
                 albums.await().map { TypedResult("album", album = it) } +
+                playlists.await().map { TypedResult("playlist", playlist = it) } +
                 fullTracks.map { TypedResult("track", track = it.toTrackInfo()) }
         }
     }
@@ -3001,6 +3077,11 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 if (showList && navGen != deezerNavGeneration) return@launch
                 val name = artistName ?: card?.name ?: tracks.firstOrNull()?.artistName ?: "YouTube Music"
                 openedYtmArtist = YtmLikesStore.YtArtist(browseId, name, card?.pictureUrl)
+                artistAlbums.addAll(card?.releases.orEmpty().map { release ->
+                    val album = release.albumInfo()
+                    ArtistAlbumBrief(id = album.id, title = album.title, coverUri = album.coverUri,
+                        artistName = name, year = album.year)
+                })
                 card?.pictureUrl?.let { YtmLikesStore.updateArtistPicture(browseId, it) }
                 val full = tracks.map { it.toFullTrackInfo() }
                 registerCatalogTracks(full)

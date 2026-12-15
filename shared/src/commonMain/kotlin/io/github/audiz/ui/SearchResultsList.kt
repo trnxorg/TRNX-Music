@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Person
@@ -135,7 +136,7 @@ internal fun SearchResultsList(
     val hasGroups = sections.groups.isNotEmpty()
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val narrowRows = maxWidth < 360.dp
+        val narrowRows = maxWidth < 360.dp || (sections.groups.size > 2 && maxWidth < 530.dp)
         if (loading && sections.isEmpty) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
@@ -179,7 +180,7 @@ internal fun SearchResultsList(
                                     count = rows.size,
                                     expanded = expanded == group,
                                     compact = narrowRows,
-                                    modifier = Modifier.weight(if (narrowRows && group == SearchFilter.ARTIST) 1.25f else 1f),
+                                    modifier = Modifier.weight(if (narrowRows && group == SearchFilter.ARTIST) 1.2f else 1f),
                                     onClick = {
                                         keyboardController?.hide()
                                         state.expanded = if (expanded == group) null else group
@@ -292,7 +293,11 @@ private fun MusicGroupButton(
         ) {
             if (!compact) {
                 Icon(
-                    if (group == SearchFilter.ARTIST) Icons.Filled.Person else Icons.Filled.Album,
+                    when (group) {
+                        SearchFilter.ARTIST -> Icons.Filled.Person
+                        SearchFilter.PLAYLIST -> Icons.Filled.LibraryMusic
+                        else -> Icons.Filled.Album
+                    },
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
@@ -423,7 +428,11 @@ private fun ResultCard(
                 coverType = ContentType.PLAYLIST,
                 typeLabel = "Плейлист",
                 typeColor = searchTypeColor("playlist"),
-                meta = listOf(if (playlist.trackCount > 0) "${playlist.trackCount} треков" else ""),
+                meta = listOf(when {
+                        playlist.playlistUuid?.startsWith("yt:browse:") == true -> playlist.description.orEmpty()
+                        playlist.trackCount > 0 -> playlistTrackCountLabel(playlist.trackCount)
+                        else -> ""
+                    }),
                 onClick = { onPlaylistClick(playlist) }
             )
         }

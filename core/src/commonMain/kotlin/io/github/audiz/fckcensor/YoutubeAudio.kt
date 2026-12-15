@@ -8,6 +8,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val BLOCK_SIZE = 512 * 1024L
 
+internal fun lateProbeOffset(size: Long?): Long? =
+    (1024L * 1024 + 1024).takeIf { size != null && size >= it + 1024 }
+
+internal fun validLateProbe(status: Int, range: String?, offset: Long, size: Long?, read: Int): Boolean =
+    status == 206 && read > 0 && size != null && range == "bytes $offset-${offset + 1023}/$size"
+
 private val youtubeId = Regex("[A-Za-z0-9_-]{11}")
 
 // Only a directly selected video or a pinned YouTube version may use this path.
@@ -46,7 +52,12 @@ class YoutubeDownload internal constructor(
             (inner.await() + dlp.await()).sortedWith(youtubeQuality).distinctBy { it.url }
         }
         var failure: Exception? = null
-        for (stream in candidates) {
+        val pending = ArrayDeque(candidates)
+        val attempted = mutableSetOf<String>()
+        var refreshed = false
+        while (pending.isNotEmpty()) {
+            val stream = pending.removeFirst()
+            if (!attempted.add(stream.url)) continue
             val size = stream.contentLength?.takeIf { it > 0 } ?: optional(8_000) { sizeOf(stream.url) }
             if (size == null || size <= 0L) {
                 failure = IllegalStateException("Неизвестен размер аудиодорожки")
@@ -61,6 +72,15 @@ class YoutubeDownload internal constructor(
             } catch (e: YoutubeReadFailure) {
                 // Storage errors, cancellation and a changed version must never start another download.
                 failure = e
+                if (!refreshed && io.github.audiz.api.isCdnHttp403(e)) {
+                    refreshed = true
+                    // A renewed URL may refer to a different encoding. Restart the temporary
+                    // file from zero, never append bytes from two different responses.
+                    val fresh = optional(18_000, direct).orEmpty().filterNot { it.url in attempted }
+                    val remaining = (fresh + pending).sortedWith(youtubeQuality)
+                    pending.clear()
+                    pending.addAll(remaining)
+                }
             }
         }
         throw failure ?: YoutubeFailure("audio", "YouTube не вернул доступные аудиодорожки. Проверьте обновление yt-dlp.")

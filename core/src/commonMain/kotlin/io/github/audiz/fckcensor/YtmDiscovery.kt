@@ -1,0 +1,95 @@
+package io.github.audiz.fckcensor
+
+import io.github.audiz.fckcensor.YtmCatalog.YtmAlbum
+import io.github.audiz.fckcensor.YtmCatalog.YtmTrack
+import io.github.audiz.fckcensor.YtmCatalog.flexCol
+import io.github.audiz.fckcensor.YtmCatalog.textRuns
+import kotlinx.serialization.json.*
+
+// Based on the radio and catalogue navigation in YamSync's YouTubeMusicClient.
+// Reuse the same account, HTTP client, artwork and track models as the main search.
+object YtmDiscovery {
+    private val video = Regex("[A-Za-z0-9_-]{11}")
+    private val listId = Regex("VL[A-Za-z0-9_-]+")
+    private val albumId = Regex("MPRE[A-Za-z0-9_-]+")
+
+    suspend fun playlists(query: String): List<YtmAlbum> {
+        if (query.isBlank()) return emptyList()
+        val root = YtmCatalog.discoveryRequest("search", buildJsonObject {
+            put("query", query)
+            put("params", "EgWKAQIoAWoKEAkQChAEEAMQBA==")
+        }) ?: return emptyList()
+        return collections(root, playlists = true).take(16)
+    }
+
+    suspend fun playlistTracks(id: String): List<YtmTrack> =
+        if (listId.matches(id)) YtmCatalog.browsePlaylistTracks(id, 500) else emptyList()
+
+    suspend fun releases(artistId: String? = null): List<YtmAlbum> {
+        val root = YtmCatalog.discoveryRequest("browse", buildJsonObject {
+            put("browseId", artistId ?: "FEmusic_new_releases_albums")
+        }) ?: return emptyList()
+        return collections(root, playlists = false).take(60)
+    }
+
+    suspend fun radio(id: String): List<YtmTrack> {
+        if (!video.matches(id)) return emptyList()
+        val root = YtmCatalog.discoveryRequest("next", buildJsonObject {
+            put("videoId", id)
+            put("playlistId", "RDAMVM$id")
+            put("isAudioOnly", true)
+        }) ?: return emptyList()
+        return radioTracks(root, id)
+    }
+
+    private fun JsonObject.child(key: String) = this[key] as? JsonObject
+    private fun JsonObject.value(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
+    private fun JsonObject.cover(): String? {
+        val thumbnail = child("thumbnailRenderer") ?: child("thumbnail")
+        val images = thumbnail?.child("musicThumbnailRenderer")?.child("thumbnail") ?: thumbnail
+        return ((images?.get("thumbnails") as? JsonArray)?.lastOrNull() as? JsonObject)?.value("url")
+    }
+
+    private fun renderers(root: JsonElement, vararg names: String): List<JsonObject> = buildList {
+        fun walk(node: JsonElement) {
+            when (node) {
+                is JsonObject -> node.forEach { (name, value) ->
+                    if (name in names && value is JsonObject) add(value) else walk(value)
+                }
+                is JsonArray -> node.forEach(::walk)
+                else -> Unit
+            }
+        }
+        walk(root)
+    }
+
+    internal fun collections(root: JsonElement, playlists: Boolean): List<YtmAlbum> =
+        renderers(root, "musicTwoRowItemRenderer", "musicResponsiveListItemRenderer").mapNotNull { item ->
+            val id = item.child("navigationEndpoint")?.child("browseEndpoint")?.value("browseId")
+                ?: YtmCatalog.browseIdOf(item, 0) ?: return@mapNotNull null
+            if (!(if (playlists) listId else albumId).matches(id)) return@mapNotNull null
+            val title = textRuns(item["title"] ?: flexCol(item, 0)).trim()
+            if (title.isEmpty()) return@mapNotNull null
+            YtmAlbum(id, title, textRuns(item["subtitle"] ?: flexCol(item, 1)).trim(), item.cover())
+        }.distinctBy { it.browseId }
+
+    internal fun radioTracks(root: JsonElement, seed: String): List<YtmTrack> =
+        renderers(root, "playlistPanelVideoRenderer").mapNotNull { item ->
+            val id = item.value("videoId") ?: return@mapNotNull null
+            val title = textRuns(item["title"]).trim()
+            if (id == seed || !video.matches(id) || title.isBlank() ||
+                item["unplayableText"] != null || item.value("isPlayable") == "false") return@mapNotNull null
+            val byline = item.child("longBylineText")
+            val links = (byline?.get("runs") as? JsonArray).orEmpty().mapNotNull link@{ run ->
+                val row = run as? JsonObject ?: return@link null
+                val key = row.child("navigationEndpoint")?.child("browseEndpoint")?.value("browseId")
+                    ?: return@link null
+                key to row.value("text").orEmpty()
+            }
+            val artist = links.firstOrNull { it.first.startsWith("UC") }
+            YtmTrack(id, title, textRuns(item["shortBylineText"]).ifBlank {
+                artist?.second ?: textRuns(byline).substringBefore('•').trim()
+            }, artist?.first, YtmCatalog.parseDuration(textRuns(item["lengthText"])), item.cover(),
+                links.firstOrNull { it.first.startsWith("MPRE") }?.second)
+        }.distinctBy { it.videoId }.take(50)
+}

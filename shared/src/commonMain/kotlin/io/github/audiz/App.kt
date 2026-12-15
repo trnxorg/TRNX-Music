@@ -471,6 +471,10 @@ fun App() {
                                 }
 
                                 val target = searchViewModel.searchTarget
+                                if (target.source == io.github.audiz.search.SearchSource.YOUTUBE_MUSIC &&
+                                    !isSearchVisible && searchViewModel.searchQuery.isBlank() && !nav.showCollections) {
+                                    io.github.audiz.ui.YoutubeDiscoveryBar(searchViewModel)
+                                }
                                 if (target.showFilters(searchViewModel.searchQuery)) {
                                     io.github.audiz.ui.SearchTabsBar(
                                         filters = target.filters,
@@ -670,9 +674,7 @@ fun App() {
                                         val artistName = response?.result?.results?.firstOrNull { it.artist?.id == artistId }?.artist?.name
                                         searchViewModel.loadArtistTracks(artistId, artistName)
                                     },
-                                    onPlaylistClick = { playlist ->
-                                        searchViewModel.loadPlaylist(playlist)
-                                    },
+                                    onPlaylistClick = searchViewModel::openSearchPlaylist,
                                     onAlbumClick = { albumId, albumTitle ->
                                         searchViewModel.loadAlbumTracks(albumId, albumTitle)
                                     },
