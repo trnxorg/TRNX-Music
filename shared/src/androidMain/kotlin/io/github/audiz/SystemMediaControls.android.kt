@@ -296,6 +296,7 @@ actual class SystemMediaControls {
             val active = isPlaying && !isPaused
             val wasActive = MediaPlaybackBridge.isPlaying
             MediaPlaybackBridge.isPlaying = active
+            org.trnx.music.handheld.LockedVolume.playbackChanged(active)
             MediaPlaybackBridge.currentPositionMs = positionMs
 
             if (isPlaying || isPaused) {
@@ -324,6 +325,7 @@ actual class SystemMediaControls {
             mediaSession?.setPlaybackState(playbackState)
 
             MediaPlaybackBridge.isPlaying = false
+            org.trnx.music.handheld.LockedVolume.playbackChanged(false)
             MediaPlaybackBridge.currentArtworkBitmap = null
             MediaPlaybackBridge.currentPositionMs = 0L
             val context = AppContextHolder.appContext
@@ -339,6 +341,7 @@ actual class SystemMediaControls {
             mediaSession = null
 
             MediaPlaybackBridge.isPlaying = false
+            org.trnx.music.handheld.LockedVolume.playbackChanged(false)
             MediaPlaybackBridge.currentArtworkBitmap = null
             MediaPlaybackBridge.currentPositionMs = 0L
             val context = AppContextHolder.appContext

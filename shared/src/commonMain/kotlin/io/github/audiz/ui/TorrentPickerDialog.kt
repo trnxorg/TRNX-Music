@@ -42,6 +42,7 @@ internal fun TorrentPickerDialog(picker: TorrentPicker) {
                 if (state is TorrentPicker.State.Choosing) {
                     FileSelection(state.files, picker)
                 } else {
+                    org.trnx.music.handheld.HandheldDialogInput(onBack = picker::close)
                     Spacer(Modifier.height(12.dp))
                     when (state) {
                         TorrentPicker.State.Loading -> {
@@ -132,6 +133,12 @@ private fun ColumnScope.FileSelection(files: List<TorrentAudioFile>, picker: Tor
             Text(if (selected.isEmpty()) "Скачать" else "Скачать (${selected.size})")
         }
     }
+    org.trnx.music.handheld.HandheldDialogInput(
+        onBack = picker::close,
+        onDownload = if (selected.isNotEmpty()) ({ picker.save(selected) }) else null,
+        onToggleAll = { selected = toggleFiles(selected, visible) },
+        allSelected = visible.all { it.index in selected },
+    )
 }
 
 @Composable

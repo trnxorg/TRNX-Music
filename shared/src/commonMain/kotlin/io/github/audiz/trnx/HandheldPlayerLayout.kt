@@ -17,12 +17,15 @@ import io.github.audiz.ui.PlayerTransportControls
 import io.github.audiz.ui.PlayingPlaylistButton
 import org.trnx.music.handheld.HandheldLayout
 import org.trnx.music.handheld.HandheldPlayer
+import org.trnx.music.handheld.HandheldPlayback
 
 /** The only binding between the handheld layout and YamSync's player API. */
 @Composable
 internal fun HandheldPlayerLayout(
     state: PlayerUiState,
     actions: PlayerActions,
+    previous: () -> Unit,
+    blocked: Boolean,
     isPanelOpen: Boolean,
     onPanelOpenChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -33,7 +36,25 @@ internal fun HandheldPlayerLayout(
         isPanelOpen = isPanelOpen,
         onPanelOpenChange = onPanelOpenChange,
         modifier = modifier,
-        player = { playerModifier, split ->
+        blocked = blocked,
+        playback = HandheldPlayback(
+            track = state.trackId,
+            position = state.currentPositionMs,
+            duration = state.durationMs,
+            volume = state.volume,
+            playing = state.isActivelyPlaying,
+            liked = state.isFavorite,
+            play = actions.onPlayPause,
+            previous = previous,
+            next = { actions.onNext?.invoke() },
+            seek = actions.onSeek,
+            changeVolume = actions.onVolumeChange,
+            like = actions.onToggleFavorite,
+            versions = actions.onChooseVersion,
+            settings = actions.onConfigClick,
+            queue = actions.onOpenQueue,
+        ),
+        player = { playerModifier, split, preview ->
             val toggleFavorite = actions.onToggleFavorite
             HandheldPlayer(
                 modifier = playerModifier,
@@ -50,7 +71,8 @@ internal fun HandheldPlayerLayout(
                     FavoriteButton(state.isFavorite, bounds, size = 48.dp, onClick = toggleFavorite)
                 },
                 timeline = { height ->
-                    FullPlayerTimeline(state, actions.onSeek, barHeight = 7.dp, touchTargetHeight = height, thumbSize = 18.dp)
+                    val timeline = if (preview != null) state.copy(currentPositionMs = preview) else state
+                    FullPlayerTimeline(timeline, actions.onSeek, barHeight = 7.dp, touchTargetHeight = height, thumbSize = 18.dp)
                 },
                 shuffle = { size, icon -> PlayerShuffleButton(state, actions.onToggleShuffle, size, icon) },
                 transport = { skip, play, gap -> PlayerTransportControls(state, actions, skip, play, gap) },

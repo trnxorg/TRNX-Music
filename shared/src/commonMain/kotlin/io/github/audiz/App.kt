@@ -209,7 +209,15 @@ fun App() {
         }
     }
 
+    val handheldControls = if (searchViewModel.uiMode == HANDHELD_MODE) remember {
+        val key = "handheld_controls"
+        org.trnx.music.handheld.HandheldControls(loadAppConfig(key)) {
+            saveAppConfig(key, it)
+        }
+    } else null
+
     CompositionLocalProvider(
+        org.trnx.music.handheld.LocalHandheldControls provides handheldControls,
         LocalAiBlacklist provides searchViewModel.aiBlacklist.takeIf {
             searchViewModel.aiFilterMode != AiFilterMode.OFF
         },
@@ -355,6 +363,7 @@ fun App() {
                 }
             )
 
+            val browserVisible = uiMode != HANDHELD_MODE || isPlayerPanelOpen
             val mainContent: @Composable () -> Unit = {
                 val isHomeHeroVisible = !showTracksScreen && !isSearchVisible && !nav.showCollections &&
                     searchViewModel.isHomeHeroBackdropEnabled
@@ -418,7 +427,7 @@ fun App() {
                             .padding(top = if (showTracksScreen) 6.dp else 16.dp)
                     ) {
                         if (!showTracksScreen) {
-                            BackHandler(enabled = isSearchVisible || nav.showCollections) {
+                            BackHandler(enabled = browserVisible && (isSearchVisible || nav.showCollections)) {
                                 if (isSearchVisible) searchViewModel.clearSearch() else nav.showCollections = false
                             }
                             Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -741,7 +750,7 @@ fun App() {
                                 else -> searchViewModel.closeArtistTracks()
                             }
                         }
-                        BackHandler(enabled = showTracksScreen, onBack = goBackFromTracks)
+                        BackHandler(enabled = browserVisible && showTracksScreen, onBack = goBackFromTracks)
 
                         ArtistTracksList(
                             contentPadding = PaddingValues(bottom = if (hasPanel) 0.dp else 16.dp),
@@ -924,6 +933,10 @@ fun App() {
                     HandheldPlayerLayout(
                         state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
                         actions = playerActions,
+                        previous = { searchViewModel.playbackManager.playPrevTrack(restartCurrent = false) },
+                        blocked = nav.settingsExpanded || trackerSettings || youtubeSettings || trackers.isOpen ||
+                            dialog != null || showYamSyncDialog || versionTrack != null ||
+                            searchViewModel.lastPlaylistDownloadReport?.failedTracks?.isNotEmpty() == true,
                         isPanelOpen = isPlayerPanelOpen,
                         onPanelOpenChange = { isPlayerPanelOpen = it },
                         modifier = Modifier.padding(paddingValues),

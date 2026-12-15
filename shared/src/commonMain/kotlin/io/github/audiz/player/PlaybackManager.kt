@@ -1590,13 +1590,17 @@ class PlaybackManager(
     /**
      * Переход к предыдущему треку в очереди (или перезапуск текущего, если прошло > 5 сек)
      */
-    fun playPrevTrack(currentId: String? = trackId, source: TrackPlaySource = TrackPlaySource.PREV) {
+    fun playPrevTrack(
+        currentId: String? = trackId,
+        source: TrackPlaySource = TrackPlaySource.PREV,
+        restartCurrent: Boolean = true,
+    ) {
         try {
             val now = currentTimeMillis()
             val currentPos = if (positionMs > 0L) positionMs else audioPlayer.getCurrentPositionMs()
             val timeSinceLastPrev = now - lastPrevClickTimestamp
 
-            if (trackId != null && currentPos > PREV_RESTART_THRESHOLD_MS && timeSinceLastPrev > PREV_DOUBLE_CLICK_WINDOW_MS) {
+            if (restartCurrent && trackId != null && currentPos > PREV_RESTART_THRESHOLD_MS && timeSinceLastPrev > PREV_DOUBLE_CLICK_WINDOW_MS) {
                 println("PlaybackManager: ⏮ Трек играет $currentPos мс (> 5 сек) -> перезапуск с начала")
                 lastPrevClickTimestamp = now
                 seekTo(0L)

@@ -70,6 +70,14 @@ internal fun SearchInputField(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val sourceFocus = remember { FocusRequester() }
+    val handheld = org.trnx.music.handheld.LocalHandheldControls.current != null
+    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    if (handheld) {
+        LaunchedEffect(sourceFocus) {
+            // Enter the library on the source selector. Focusing the editor also opens the IME.
+            if (inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard) sourceFocus.requestFocus()
+        }
+    }
     val source = target.source
     val isLink = remember(target, query) { target.trackLink(query) != null }
     val isMobile = remember { getPlatform().isMobile }
@@ -80,7 +88,6 @@ internal fun SearchInputField(
     var selectedSuggestion by remember(query, suggestions) { mutableStateOf(-1) }
     val suggestionsExpanded = isFocused && !isLink && !suggestionsDismissed && suggestions.isNotEmpty()
 
-    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
     LaunchedEffect(isFocused) {
         if (isFocused && isMobile && inputMode.inputMode == androidx.compose.ui.input.InputMode.Touch) {
             keyboardController?.show()
@@ -208,7 +215,10 @@ internal fun SearchInputField(
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     interactionSource = interactionSource,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Search,
+                        showKeyboardOnFocus = if (handheld && inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard) false else null,
+                    ),
                     keyboardActions = KeyboardActions(
                         onSearch = {
                             if (suggestionsExpanded && selectedSuggestion >= 0) {

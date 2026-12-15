@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
@@ -297,6 +298,7 @@ private enum class SettingsSection(
     val blocks: List<SettingsBlock>
 ) {
     Account("Аккаунты и источники", Icons.Filled.PersonOutline, emptyList()),
+    Controls("Управление", Icons.Filled.Gamepad, listOf(SettingsBlock.Controls)),
     Sound("Звук", Icons.Filled.GraphicEq, listOf(SettingsBlock.Crossfade, SettingsBlock.Equalizer)),
     Downloads(
         "Загрузки", Icons.Filled.Download,
@@ -324,6 +326,7 @@ private enum class SettingsSection(
     Support("Поддержать проект", Icons.Filled.FavoriteBorder, listOf(SettingsBlock.Support));
 
     fun summary(state: SettingsState): String? = when (this) {
+        Controls -> "Геймпад, подсказки и перемотка"
         Sound -> if (state.crossfadeSeconds == 0) "Переход выключен" else "Переход: ${state.crossfadeSeconds} сек"
         Downloads -> if (state.selectedQuality == "1") "Оптимальное качество" else "Максимальное качество"
         Appearance -> {
@@ -346,7 +349,9 @@ private enum class SettingsSection(
 
 @Composable
 private fun SettingsSectionMenu(state: SettingsState, onOpen: (SettingsSection) -> Unit) {
+    val handheld = org.trnx.music.handheld.LocalHandheldControls.current != null
     SettingsSection.entries.forEach { section ->
+        if (section == SettingsSection.Controls && !handheld) return@forEach
         SettingsMenuRow(section.title, section.icon, section.summary(state)) { onOpen(section) }
     }
 }

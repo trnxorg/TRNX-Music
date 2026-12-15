@@ -89,6 +89,7 @@ internal fun TrackSourcePickerDialog(
     val recordings = batches.uniqueTracks()
     val close = { if (picker.state != null) picker.close() else onDismiss() }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        org.trnx.music.handheld.HandheldDialogInput(onBack = close)
         Surface(modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth(.94f),
             shape = MaterialTheme.shapes.extraLarge) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -233,7 +234,10 @@ private fun VersionQualityDialog(
     }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Сравнить версии") },
+        title = {
+            org.trnx.music.handheld.HandheldDialogInput(onBack = close)
+            Text("Сравнить версии")
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(candidate.title, style = MaterialTheme.typography.titleSmall, maxLines = 3)

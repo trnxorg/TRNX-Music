@@ -36,6 +36,7 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
     val state = viewModel.upNextState
     BackHandler(onBack = onDismiss)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        org.trnx.music.handheld.HandheldDialogInput(onBack = onDismiss)
         BoxWithConstraints(Modifier.fillMaxWidth().padding(10.dp), contentAlignment = Alignment.Center) {
             val compact = maxWidth < 540.dp
             val contentPadding = if (compact) 10.dp else 12.dp

@@ -52,6 +52,7 @@ import io.github.audiz.settings.interfaceModes
 import kotlin.math.roundToInt
 
 internal enum class SettingsBlock {
+    Controls,
     RecordToDisk,
     Equalizer,
     Crossfade,
@@ -82,6 +83,7 @@ internal enum class SettingsBlock {
     @Composable
     fun Content(state: SettingsState, actions: SettingsActions) {
         when (this) {
+            Controls -> org.trnx.music.handheld.HandheldSettings()
             RecordToDisk -> RecordToDiskSettings(state, actions)
             Equalizer -> EqualizerSettings(actions)
             Crossfade -> CrossfadeSettings(state, actions)
