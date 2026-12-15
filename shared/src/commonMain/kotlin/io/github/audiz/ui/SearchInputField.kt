@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import io.github.audiz.getPlatform
 import io.github.audiz.search.SearchSource
@@ -75,6 +77,9 @@ internal fun SearchInputField(
     val visible = org.trnx.music.handheld.LocalLibraryVisible.current
     var editing by rememberSearchEditing(interactionSource, visible)
     val editingFocused = editing && isFocused
+    // Закрытие экранной клавиатуры не снимает фокус с поля.
+    val navigateHorizontally = !editing || query.isEmpty() ||
+        (handheld && WindowInsets.ime.getBottom(LocalDensity.current) == 0)
     org.trnx.music.handheld.HandheldLibraryEntry(sourceFocus)
     val source = target.source
     val isLink = remember(target, query) { target.trackLink(query) != null }
@@ -185,7 +190,7 @@ internal fun SearchInputField(
                         .fillMaxWidth()
                         .searchNavigation(
                             fallback = sourceFocus,
-                            empty = !editing || query.isEmpty(),
+                            navigateHorizontally = navigateHorizontally,
                             onVertical = { down ->
                                 val next = nextSuggestion(selectedSuggestion, if (suggestionsExpanded) suggestions.size else 0, down)
                                 if (next != null) selectedSuggestion = next
@@ -232,10 +237,11 @@ internal fun SearchInputField(
                 )
             }
 
+            // С крестовины переходим сразу между полем и источником.
+            val inlineAction = Modifier.size(24.dp).focusProperties { canFocus = !handheld }
             if (query.isEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .size(24.dp)
+                    modifier = inlineAction
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -260,8 +266,7 @@ internal fun SearchInputField(
             } else if (onClear != null) {
                 Spacer(modifier = Modifier.width(6.dp))
                 Box(
-                    modifier = Modifier
-                        .size(24.dp)
+                    modifier = inlineAction
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,

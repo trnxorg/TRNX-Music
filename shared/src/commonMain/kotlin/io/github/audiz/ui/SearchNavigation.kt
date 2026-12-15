@@ -54,7 +54,7 @@ internal fun nextSuggestion(selected: Int, count: Int, down: Boolean): Int? {
 @Composable
 internal fun Modifier.searchNavigation(
     fallback: FocusRequester,
-    empty: Boolean,
+    navigateHorizontally: Boolean,
     onVertical: (Boolean) -> Boolean = { false },
     onConfirm: () -> Boolean = { false },
     onEscape: () -> Boolean = { false },
@@ -69,8 +69,8 @@ internal fun Modifier.searchNavigation(
                 if (onVertical(down)) return@onPreviewKeyEvent true
                 if (down) FocusDirection.Down else FocusDirection.Up
             }
-            Key.DirectionLeft -> if (empty) FocusDirection.Left else return@onPreviewKeyEvent false
-            Key.DirectionRight -> if (empty) FocusDirection.Right else return@onPreviewKeyEvent false
+            Key.DirectionLeft -> if (navigateHorizontally) FocusDirection.Left else return@onPreviewKeyEvent false
+            Key.DirectionRight -> if (navigateHorizontally) FocusDirection.Right else return@onPreviewKeyEvent false
             Key.DirectionCenter, Key.ButtonA -> {
                 if (!onConfirm()) keyboard?.show()
                 return@onPreviewKeyEvent true
