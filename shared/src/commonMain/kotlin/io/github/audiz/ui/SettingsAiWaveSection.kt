@@ -5,7 +5,9 @@ package io.github.audiz.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -23,6 +25,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalUriHandler
@@ -31,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.audiz.ai.AiProviderConfig
 import io.github.audiz.ai.AiProviderPreset
@@ -111,7 +117,7 @@ internal fun WaveAiSettings(state: SettingsState, actions: SettingsActions) {
         }
 
         Text(
-            text = "Провайдеры (приоритет Fallback сверху вниз)",
+            text = "Провайдеры (по приоритету)",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -151,33 +157,23 @@ internal fun WaveAiSettings(state: SettingsState, actions: SettingsActions) {
             }
         }
 
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            AiProviderPreset.entries.forEach { preset ->
-                OutlinedButton(
-                    onClick = {
-                        editingProvider = AiProviderConfig.fromPreset(
-                            id = "${preset.name.lowercase()}_${currentTimeMillis()}",
-                            preset = preset,
-                        )
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = preset.displayName,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
+        Text(
+            text = "Добавить провайдера",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+
+        AiProviderPresetGrid(
+            onSelectPreset = { preset ->
+                editingProvider = AiProviderConfig.fromPreset(
+                    id = "${preset.name.lowercase()}_${currentTimeMillis()}",
+                    preset = preset,
+                )
+            },
+        )
 
         if (ai.providers.isNotEmpty()) {
             HorizontalDivider(
@@ -332,7 +328,7 @@ private fun AiProviderCard(
                     Text(
                         text = buildString {
                             append(testResult.message)
-                            testResult.latencyMs?.let { append(" · ${it} мс") }
+                            testResult.latencyMs?.let { append(" · ${it}\u00A0мс") }
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (testResult.success) colors.primary else colors.error,
@@ -342,64 +338,272 @@ private fun AiProviderCard(
                 }
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                TextButton(
-                    onClick = onTest,
-                    enabled = !isTesting && provider.isUsable,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    if (isTesting) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.NetworkCheck, contentDescription = null, modifier = Modifier.size(15.dp))
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Text("Проверить", style = MaterialTheme.typography.labelMedium)
-                }
-                TextButton(
-                    onClick = onEdit,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Изменить", style = MaterialTheme.typography.labelMedium)
-                }
-                if (total > 1) {
-                    IconButton(
-                        onClick = onMoveUp,
-                        enabled = index > 0,
-                        modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.25f))
+
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 315.dp
+                val stacked = maxWidth < 265.dp
+                val controlHeight = if (compact) 28.dp else 30.dp
+                val textPaddingH = if (compact) 8.dp else 10.dp
+                val primaryGap = if (compact) 5.dp else 6.dp
+                val utilityGap = 4.dp
+
+                val primaryActions: @Composable () -> Unit = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(primaryGap),
                     ) {
-                        Icon(Icons.Filled.ArrowUpward, contentDescription = "Выше", modifier = Modifier.size(16.dp))
-                    }
-                    IconButton(
-                        onClick = onMoveDown,
-                        enabled = index < total - 1,
-                        modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(Icons.Filled.ArrowDownward, contentDescription = "Ниже", modifier = Modifier.size(16.dp))
+                        AiCardActionButton(
+                            label = "Проверить",
+                            icon = Icons.Filled.NetworkCheck,
+                            enabled = !isTesting && provider.isUsable,
+                            isLoading = isTesting,
+                            containerColor = colors.primary.copy(alpha = 0.12f),
+                            contentColor = colors.primary,
+                            height = controlHeight,
+                            horizontalPadding = textPaddingH,
+                            onClick = onTest,
+                        )
+                        AiCardActionButton(
+                            label = "Изменить",
+                            icon = Icons.Filled.Edit,
+                            enabled = true,
+                            isLoading = false,
+                            containerColor = colors.surfaceContainerHigh,
+                            contentColor = colors.onSurface,
+                            height = controlHeight,
+                            horizontalPadding = textPaddingH,
+                            onClick = onEdit,
+                        )
                     }
                 }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        Icons.Filled.DeleteOutline,
-                        contentDescription = "Удалить",
-                        tint = colors.error,
-                        modifier = Modifier.size(16.dp),
-                    )
+
+                val utilityActions: @Composable () -> Unit = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(utilityGap),
+                    ) {
+                        if (total > 1) {
+                            AiCardIconAction(
+                                icon = Icons.Filled.ArrowUpward,
+                                contentDescription = "Выше",
+                                enabled = index > 0,
+                                tint = colors.onSurface,
+                                containerColor = colors.surfaceContainerHigh,
+                                size = controlHeight,
+                                onClick = onMoveUp,
+                            )
+                            AiCardIconAction(
+                                icon = Icons.Filled.ArrowDownward,
+                                contentDescription = "Ниже",
+                                enabled = index < total - 1,
+                                tint = colors.onSurface,
+                                containerColor = colors.surfaceContainerHigh,
+                                size = controlHeight,
+                                onClick = onMoveDown,
+                            )
+                        }
+                        AiCardIconAction(
+                            icon = Icons.Filled.DeleteOutline,
+                            contentDescription = "Удалить",
+                            enabled = true,
+                            tint = colors.error,
+                            containerColor = colors.error.copy(alpha = 0.10f),
+                            size = controlHeight,
+                            onClick = onDelete,
+                        )
+                    }
+                }
+
+                if (stacked) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        primaryActions()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            utilityActions()
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        primaryActions()
+                        utilityActions()
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AiCardActionButton(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    isLoading: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    height: Dp,
+    horizontalPadding: Dp,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val effectiveContainer = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
+    val effectiveContent = if (enabled) contentColor else contentColor.copy(alpha = 0.4f)
+
+    Surface(
+        shape = shape,
+        color = effectiveContainer,
+        modifier = Modifier
+            .height(height)
+            .clip(shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = horizontalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 2.dp,
+                    color = effectiveContent,
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = effectiveContent,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = effectiveContent,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiCardIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    tint: Color,
+    containerColor: Color,
+    size: Dp,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val effectiveContainer = if (enabled) containerColor else containerColor.copy(alpha = 0.4f)
+    val effectiveTint = if (enabled) tint.copy(alpha = 0.9f) else tint.copy(alpha = 0.3f)
+
+    Surface(
+        shape = shape,
+        color = effectiveContainer,
+        modifier = Modifier
+            .size(size)
+            .clip(shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = effectiveTint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiProviderPresetGrid(
+    onSelectPreset: (AiProviderPreset) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 540.dp) 4 else 2
+        val rows = AiProviderPreset.entries.chunked(columns)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            rows.forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    rowPresets.forEach { preset ->
+                        Surface(
+                            shape = shape,
+                            color = colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(shape)
+                                .clickable(role = Role.Button) { onSelectPreset(preset) }
+                                .pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = preset.compactButtonLabel(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    repeat(columns - rowPresets.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun AiProviderPreset.compactButtonLabel(): String = when (this) {
+    AiProviderPreset.GOOGLE_AI_STUDIO -> "Google AI Studio"
+    AiProviderPreset.GROQ -> "Groq"
+    AiProviderPreset.OPENROUTER -> "OpenRouter"
+    AiProviderPreset.CUSTOM_OPENAI -> "Свой API / Ollama"
 }
 
 @Composable
@@ -431,7 +635,9 @@ private fun AiProviderEditorDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
