@@ -940,7 +940,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         },
     ).also { manager ->
         manager.attachOurWaveTraceLogger(ourWaveTraceLogger)
-        manager.attachAiWaveCoordinator(aiWaveCoordinator)
+        manager.attachAiWaveCoordinator { aiWaveCoordinator }
     }
 
     val localMediaManager = LocalMediaManager()
@@ -2616,7 +2616,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     val aiDailyWavesError: String? get() = aiWaveCoordinator.dailyWavesError
     val isAiPlanningWave: Boolean get() = aiWaveCoordinator.isPlanningWave
     val aiTokenUsageStatsFlow: kotlinx.coroutines.flow.StateFlow<io.github.audiz.ai.AiTokenUsageStats>
-        get() = aiWaveCoordinator.usageStats
+        get() = aiFallbackRouter.usageStats
 
     fun toggleAiWaveEnabled(enabled: Boolean) {
         settingsManager.toggleAiWaveEnabled(enabled)

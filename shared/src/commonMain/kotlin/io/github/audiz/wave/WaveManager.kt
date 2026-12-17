@@ -68,7 +68,9 @@ class WaveManager(
     private val ourWaveEngine: OurWaveEngine? by lazy { ourWaveEngineProvider?.invoke() }
     private val ourWaveSessionMood = OurWaveSessionMood()
     private var ourWaveTraceLogger: OurWaveTraceLogger? = null
-    private var aiWaveCoordinator: AiWaveCoordinator? = null
+    private var aiWaveCoordinatorProvider: (() -> AiWaveCoordinator)? = null
+    private val aiWaveCoordinator: AiWaveCoordinator?
+        get() = aiWaveCoordinatorProvider?.invoke()
     private var playbackManager: PlaybackManager? = null
 
     var activeAiWaveContext by mutableStateOf<AiWaveSessionContext?>(null)
@@ -80,8 +82,8 @@ class WaveManager(
         this.ourWaveTraceLogger = logger
     }
 
-    internal fun attachAiWaveCoordinator(coordinator: AiWaveCoordinator) {
-        this.aiWaveCoordinator = coordinator
+    internal fun attachAiWaveCoordinator(provider: () -> AiWaveCoordinator) {
+        this.aiWaveCoordinatorProvider = provider
     }
 
     fun attachPlayback(playback: PlaybackManager) {
