@@ -106,6 +106,22 @@ internal class OurWaveSessionMood {
         rejectedSeedIds.clear()
     }
 
+    fun applyAiRecovery(avoidGenres: Set<String>, switchCluster: Boolean) {
+        generation++
+        consecutiveMoodSkips = 0
+        if (switchCluster) {
+            moodConfidence = 0f
+            weightedAnchors.clear()
+            weightedYears.clear()
+        }
+        for (genre in avoidGenres) {
+            val norm = normalizeTrackTastePart(genre)
+            if (norm.isNotEmpty()) {
+                genreWeights[norm] = -1.3f
+            }
+        }
+    }
+
     fun registerBatchOrigins(origins: Map<String, String>) {
         if (origins.isEmpty()) return
         for ((trackId, seedId) in origins) {

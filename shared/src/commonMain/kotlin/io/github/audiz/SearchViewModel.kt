@@ -863,6 +863,32 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         canReshuffleHomeFreshTracks = homeFreshTracksCoordinator.hasEnoughForReshuffle
     }
 
+    private val aiLlmClient: io.github.audiz.ai.OpenAiCompatibleLlmClient by lazy {
+        io.github.audiz.ai.OpenAiCompatibleLlmClient { repository.externalHttpClientHolder.client }
+    }
+
+    private val aiFallbackRouter: io.github.audiz.ai.LlmFallbackRouter by lazy {
+        io.github.audiz.ai.LlmFallbackRouter(
+            client = aiLlmClient,
+            getSettings = { settingsManager.aiWaveSettings },
+            nowMs = ::currentTimeMillis,
+        )
+    }
+
+    internal val aiWaveCoordinator: io.github.audiz.wave.ai.AiWaveCoordinator by lazy {
+        io.github.audiz.wave.ai.AiWaveCoordinator(
+            router = aiFallbackRouter,
+            repository = repository,
+            likedTracksStore = playlistManager.likedTracksStore,
+            recentPlaybackHistory = recentPlaybackHistory,
+            trackPlayStatsStore = trackPlayStatsStore,
+            getSettings = { settingsManager.aiWaveSettings },
+            isYouTubeEnabled = { settingsManager.isYouTubeEnabled },
+            hasYandexAccessToken = { settingsManager.currentAccessToken.isNotBlank() },
+            getMusicStoragePath = { settingsManager.musicStoragePath },
+        )
+    }
+
     private val ourWaveEngine: io.github.audiz.wave.OurWaveEngine by lazy {
         io.github.audiz.wave.OurWaveEngine(
             repository = repository,
@@ -882,6 +908,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             isSoundCloudWaveEnabled = { settingsManager.isSoundCloudEnabled && waveSoundCloudEnabled },
             traceLogger = ourWaveTraceLogger,
             trackPlayStatsStore = trackPlayStatsStore,
+            aiWaveCoordinator = aiWaveCoordinator,
         )
     }
 
@@ -913,6 +940,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         },
     ).also { manager ->
         manager.attachOurWaveTraceLogger(ourWaveTraceLogger)
+        manager.attachAiWaveCoordinator(aiWaveCoordinator)
     }
 
     val localMediaManager = LocalMediaManager()
@@ -2577,6 +2605,68 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 isTasteExporting = false
             }
         }
+    }
+
+    val aiWaveSettings: io.github.audiz.ai.AiWaveSettings get() = settingsManager.aiWaveSettings
+    val isAiWaveReady: Boolean get() = settingsManager.aiWaveSettings.isReady
+    val testingAiProviderId: String? get() = settingsManager.testingAiProviderId
+    val aiProviderTestResults: Map<String, io.github.audiz.ai.AiProviderTestResult> get() = settingsManager.aiProviderTestResults
+    val aiDailyWaves: List<io.github.audiz.wave.ai.AiDailyWaveCard> get() = aiWaveCoordinator.dailyWaves
+    val isAiDailyWavesLoading: Boolean get() = aiWaveCoordinator.isDailyWavesLoading
+    val aiDailyWavesError: String? get() = aiWaveCoordinator.dailyWavesError
+    val isAiPlanningWave: Boolean get() = aiWaveCoordinator.isPlanningWave
+    val aiTokenUsageStatsFlow: kotlinx.coroutines.flow.StateFlow<io.github.audiz.ai.AiTokenUsageStats>
+        get() = aiWaveCoordinator.usageStats
+
+    fun toggleAiWaveEnabled(enabled: Boolean) {
+        settingsManager.toggleAiWaveEnabled(enabled)
+        aiWaveCoordinator.clearCooldowns()
+    }
+
+    fun toggleAiBatchSanitizer(enabled: Boolean) = settingsManager.toggleAiBatchSanitizer(enabled)
+
+    fun toggleAiSkipRecovery(enabled: Boolean) = settingsManager.toggleAiSkipRecovery(enabled)
+
+    fun toggleAiDailyWaves(enabled: Boolean) = settingsManager.toggleAiDailyWaves(enabled)
+
+    fun upsertAiProvider(provider: io.github.audiz.ai.AiProviderConfig) {
+        settingsManager.upsertAiProvider(provider)
+        aiWaveCoordinator.clearCooldowns()
+    }
+
+    fun removeAiProvider(providerId: String) {
+        settingsManager.removeAiProvider(providerId)
+        aiWaveCoordinator.clearCooldowns()
+    }
+
+    fun toggleAiProviderEnabled(providerId: String, enabled: Boolean) {
+        settingsManager.toggleAiProviderEnabled(providerId, enabled)
+        aiWaveCoordinator.clearCooldowns()
+    }
+
+    fun moveAiProvider(providerId: String, delta: Int) {
+        settingsManager.moveAiProvider(providerId, delta)
+        aiWaveCoordinator.clearCooldowns()
+    }
+
+    fun testAiProviderConnection(provider: io.github.audiz.ai.AiProviderConfig) {
+        viewModelScope.launch {
+            settingsManager.testAiProviderConnection(provider, aiLlmClient)
+        }
+    }
+
+    fun loadAiDailyWaves(forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            aiWaveCoordinator.loadDailyWaves(forceRefresh = forceRefresh)
+        }
+    }
+
+    fun startAiPromptWave(prompt: String) {
+        waveManager.startAiPromptWave(prompt = prompt, autoPlay = true)
+    }
+
+    fun startAiDailyWave(card: io.github.audiz.wave.ai.AiDailyWaveCard) {
+        waveManager.startAiDailyWave(card = card, autoPlay = true)
     }
 
     override fun onCleared() {

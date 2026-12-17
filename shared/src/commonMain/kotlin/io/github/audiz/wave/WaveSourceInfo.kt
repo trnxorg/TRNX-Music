@@ -13,12 +13,14 @@ enum class WaveEngineSource(
     OUR_DEEZER(badgeLabel = "Deezer", compactBadgeLabel = "DZ", headerPrefix = "НАША ВОЛНА"),
     OUR_SOUNDCLOUD(badgeLabel = "SoundCloud", compactBadgeLabel = "SC", headerPrefix = "НАША ВОЛНА"),
     OUR_OFFLINE(badgeLabel = "Диск", compactBadgeLabel = "ОФ", headerPrefix = "ОФЛАЙН-ВОЛНА"),
+    OUR_AI(badgeLabel = "ИИ", compactBadgeLabel = "ИИ", headerPrefix = "ИИ-ВОЛНА"),
 }
 
 fun resolveWaveEngineSource(seeds: List<String>): WaveEngineSource {
     if (!OurWaveSeeds.isOurWaveSeeds(seeds)) return WaveEngineSource.YANDEX
     return when (OurWaveSeeds.modeForSeeds(seeds)) {
         OurWaveMode.OFFLINE -> WaveEngineSource.OUR_OFFLINE
+        OurWaveMode.AI_PROMPT -> WaveEngineSource.OUR_AI
         OurWaveMode.PERSONAL, OurWaveMode.DISCOVER, OurWaveMode.TRACK -> WaveEngineSource.OUR_YOUTUBE
     }
 }

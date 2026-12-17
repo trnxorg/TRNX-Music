@@ -8,6 +8,10 @@ import androidx.compose.runtime.setValue
 import io.github.audiz.AppConfigKeys
 import io.github.audiz.DispatcherIO
 import io.github.audiz.YandexCookieService
+import io.github.audiz.ai.AiProviderConfig
+import io.github.audiz.ai.AiProviderTestResult
+import io.github.audiz.ai.AiWaveSettings
+import io.github.audiz.ai.LlmClient
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.network.ProxyConnectionTester
@@ -379,5 +383,98 @@ class SettingsManager(
         val raw = loadAppConfig(AppConfigKeys.PROXY_SETTINGS) ?: return ProxySettings()
         return runCatching { settingsJson.decodeFromString<ProxySettings>(raw) }
             .getOrDefault(ProxySettings())
+    }
+
+    var aiWaveSettings by mutableStateOf(loadAiWaveSettings())
+        private set
+
+    var testingAiProviderId by mutableStateOf<String?>(null)
+        private set
+
+    var aiProviderTestResults by mutableStateOf<Map<String, AiProviderTestResult>>(emptyMap())
+        private set
+
+    fun saveAiWaveSettings(settings: AiWaveSettings) {
+        val normalized = settings.copy(providers = settings.providers.map { it.normalized() })
+        aiWaveSettings = normalized
+        saveAppConfig(AppConfigKeys.AI_WAVE_SETTINGS, settingsJson.encodeToString(normalized))
+    }
+
+    fun toggleAiWaveEnabled(enabled: Boolean) {
+        if (aiWaveSettings.enabled == enabled) return
+        saveAiWaveSettings(aiWaveSettings.copy(enabled = enabled))
+    }
+
+    fun toggleAiBatchSanitizer(enabled: Boolean) {
+        if (aiWaveSettings.enableBatchSanitizer == enabled) return
+        saveAiWaveSettings(aiWaveSettings.copy(enableBatchSanitizer = enabled))
+    }
+
+    fun toggleAiSkipRecovery(enabled: Boolean) {
+        if (aiWaveSettings.enableSkipRecovery == enabled) return
+        saveAiWaveSettings(aiWaveSettings.copy(enableSkipRecovery = enabled))
+    }
+
+    fun toggleAiDailyWaves(enabled: Boolean) {
+        if (aiWaveSettings.enableDailyWaves == enabled) return
+        saveAiWaveSettings(aiWaveSettings.copy(enableDailyWaves = enabled))
+    }
+
+    fun upsertAiProvider(provider: AiProviderConfig) {
+        val clean = provider.normalized()
+        val list = aiWaveSettings.providers.toMutableList()
+        val existingIdx = list.indexOfFirst { it.id == clean.id }
+        val wasEmpty = list.isEmpty()
+        if (existingIdx >= 0) {
+            list[existingIdx] = clean
+        } else {
+            list.add(clean)
+        }
+        aiProviderTestResults = aiProviderTestResults - clean.id
+        // Auto-enable AI Wave when the user adds their first usable provider.
+        val shouldEnable = aiWaveSettings.enabled || (wasEmpty && clean.isUsable)
+        saveAiWaveSettings(aiWaveSettings.copy(enabled = shouldEnable, providers = list))
+    }
+
+    fun removeAiProvider(providerId: String) {
+        val updated = aiWaveSettings.providers.filterNot { it.id == providerId }
+        aiProviderTestResults = aiProviderTestResults - providerId
+        saveAiWaveSettings(aiWaveSettings.copy(providers = updated))
+    }
+
+    fun toggleAiProviderEnabled(providerId: String, enabled: Boolean) {
+        val updated = aiWaveSettings.providers.map { p ->
+            if (p.id == providerId) p.copy(enabled = enabled) else p
+        }
+        saveAiWaveSettings(aiWaveSettings.copy(providers = updated))
+    }
+
+    fun moveAiProvider(providerId: String, delta: Int) {
+        val list = aiWaveSettings.providers.toMutableList()
+        val index = list.indexOfFirst { it.id == providerId }
+        if (index < 0) return
+        val target = (index + delta).coerceIn(0, list.lastIndex)
+        if (target == index) return
+        val item = list.removeAt(index)
+        list.add(target, item)
+        saveAiWaveSettings(aiWaveSettings.copy(providers = list))
+    }
+
+    suspend fun testAiProviderConnection(provider: AiProviderConfig, client: LlmClient) {
+        testingAiProviderId = provider.id
+        try {
+            val result = withContext(DispatcherIO) { client.testConnection(provider) }
+            aiProviderTestResults = aiProviderTestResults + (provider.id to result)
+        } finally {
+            if (testingAiProviderId == provider.id) {
+                testingAiProviderId = null
+            }
+        }
+    }
+
+    private fun loadAiWaveSettings(): AiWaveSettings {
+        val raw = loadAppConfig(AppConfigKeys.AI_WAVE_SETTINGS) ?: return AiWaveSettings()
+        return runCatching { settingsJson.decodeFromString<AiWaveSettings>(raw) }
+            .getOrDefault(AiWaveSettings())
     }
 }

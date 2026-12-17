@@ -43,6 +43,7 @@ object AppConfigKeys {
     const val WAVE_LOOP_PROTECTION = "wave_loop_protection"
     const val WAVE_LOOP_HISTORY_LIMIT = "wave_loop_history_limit"
     const val WAVE_SOUNDCLOUD_ENABLED = "wave_soundcloud_enabled"
+    const val AI_WAVE_SETTINGS = "ai_wave_settings"
     const val CUSTOM_LOCAL_SOURCES = "custom_local_sources"
     const val LAST_PLAYBACK_SESSION = "last_playback_session"
     const val UI_WATCHDOG_ENABLED = "ui_watchdog_enabled"

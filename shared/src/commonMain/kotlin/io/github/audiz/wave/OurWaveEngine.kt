@@ -21,6 +21,9 @@ import io.github.audiz.player.TrackPlayStatEntry
 import io.github.audiz.player.TrackPlayStatsStore
 import io.github.audiz.player.TrackPlayStatsView
 import io.github.audiz.util.AppLogger
+import io.github.audiz.wave.ai.AiTimelineEntry
+import io.github.audiz.wave.ai.AiWaveCoordinator
+import io.github.audiz.wave.ai.AiWaveSessionContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -33,6 +36,7 @@ enum class OurWaveMode {
     DISCOVER,
     OFFLINE,
     TRACK,
+    AI_PROMPT,
 }
 
 object OurWaveSeeds {
@@ -41,6 +45,7 @@ object OurWaveSeeds {
     const val DISCOVER = "our:discover"
     const val OFFLINE = "our:offline"
     const val TRACK_PREFIX = "our:track:"
+    const val AI_PREFIX = "our:ai:"
 
     val PRESETS: List<ThematicWavePreset> = listOf(
         ThematicWavePreset("Наша Волна", listOf(PERSONAL), "По лайкам, истории и библиотеке"),
@@ -51,7 +56,12 @@ object OurWaveSeeds {
     fun isOurWaveSeeds(seeds: List<String>): Boolean =
         seeds.any { it.startsWith(PREFIX) }
 
+    fun isAiWaveSeeds(seeds: List<String>): Boolean =
+        seeds.any { it.startsWith(AI_PREFIX) }
+
     fun trackSeed(trackId: String): String = "$TRACK_PREFIX$trackId"
+
+    fun aiSeed(slug: String): String = "$AI_PREFIX$slug"
 
     fun extractAnchorTrackId(seeds: List<String>): String? =
         seeds.firstOrNull { it.startsWith(TRACK_PREFIX) }?.removePrefix(TRACK_PREFIX)?.takeIf { it.isNotBlank() }
@@ -62,6 +72,7 @@ object OurWaveSeeds {
             first == OFFLINE -> OurWaveMode.OFFLINE
             first == DISCOVER -> OurWaveMode.DISCOVER
             first.startsWith(TRACK_PREFIX) -> OurWaveMode.TRACK
+            first.startsWith(AI_PREFIX) -> OurWaveMode.AI_PROMPT
             else -> OurWaveMode.PERSONAL
         }
     }
@@ -295,11 +306,11 @@ internal object OurWaveRanker {
 
         val maxPerArtistInBatch = when (mode) {
             OurWaveMode.DISCOVER -> 1
-            OurWaveMode.PERSONAL, OurWaveMode.OFFLINE, OurWaveMode.TRACK -> 2
+            OurWaveMode.PERSONAL, OurWaveMode.OFFLINE, OurWaveMode.TRACK, OurWaveMode.AI_PROMPT -> 2
         }
         val minArtistSpacing = when (mode) {
             OurWaveMode.DISCOVER -> 10
-            OurWaveMode.PERSONAL, OurWaveMode.OFFLINE, OurWaveMode.TRACK -> 6
+            OurWaveMode.PERSONAL, OurWaveMode.OFFLINE, OurWaveMode.TRACK, OurWaveMode.AI_PROMPT -> 6
         }
         val sessionCooldownArtists = recentArtistNames
             .takeLast(SESSION_COOLDOWN_WINDOW)
@@ -314,6 +325,10 @@ internal object OurWaveRanker {
                     rawArtistScore < 0f -> rawArtistScore * 1.3f
                     rawArtistScore == 0f -> 0.9f
                     else -> 0.25f * minOf(rawArtistScore, 2.0f)
+                }
+                OurWaveMode.AI_PROMPT -> {
+                    if (rawArtistScore > 0f) ln(1.0 + rawArtistScore.toDouble()).toFloat() * 0.55f
+                    else rawArtistScore * 1.1f
                 }
                 OurWaveMode.PERSONAL, OurWaveMode.OFFLINE, OurWaveMode.TRACK -> {
                     if (rawArtistScore > 0f) ln(1.0 + rawArtistScore.toDouble()).toFloat() * 1.1f
@@ -352,6 +367,7 @@ internal object OurWaveRanker {
                     else -> 0.4f
                 }
                 OurWaveMode.TRACK -> 0.2f
+                OurWaveMode.AI_PROMPT -> if (isLiked) 0.25f else 0.45f
             }
             val freshnessAdjustment = when {
                 nowMs > 0L && !trackStats.isEmpty() -> {
@@ -627,6 +643,7 @@ class OurWaveEngine internal constructor(
     private val isSoundCloudWaveEnabled: () -> Boolean = { false },
     private val traceLogger: OurWaveTraceLogger? = null,
     private val trackPlayStatsStore: TrackPlayStatsStore? = null,
+    private val aiWaveCoordinator: AiWaveCoordinator? = null,
     private val nowMs: () -> Long = ::currentTimeMillis,
 ) {
     private data class CachedRadioEntry(
@@ -671,6 +688,9 @@ class OurWaveEngine internal constructor(
         sessionMood: OurWaveSessionSnapshot = OurWaveSessionSnapshot.EMPTY,
         allowCalibrationAnchor: Boolean = false,
         batchSize: Int = 18,
+        aiContext: AiWaveSessionContext? = null,
+        aiRecoverySeeds: List<FullTrackInfo> = emptyList(),
+        recentOutcomeTimeline: List<AiTimelineEntry> = emptyList(),
     ): OurWaveBatchResult {
         likedTracksStore.awaitLoaded()
         recentPlaybackHistory.awaitLoaded()
@@ -720,8 +740,31 @@ class OurWaveEngine internal constructor(
             )
         }
 
-        val seedTracks = when (mode) {
-            OurWaveMode.TRACK -> listOfNotNull(anchorTrack)
+        val effectiveSessionMood = if (aiContext != null) {
+            val aiAvoid = aiContext.plan.avoidGenres.map(::normalizeTrackTastePart).filter { it.isNotEmpty() }.toSet()
+            val aiPrefer = aiContext.plan.preferGenres.map(::normalizeTrackTastePart).filter { it.isNotEmpty() }.toSet()
+            sessionMood.copy(
+                cooledGenres = sessionMood.cooledGenres + aiAvoid,
+                lockedGenres = sessionMood.lockedGenres + aiPrefer,
+            )
+        } else {
+            sessionMood
+        }
+
+        val seedTracks = when {
+            aiRecoverySeeds.isNotEmpty() -> {
+                aiRecoverySeeds.take(5)
+            }
+            mode == OurWaveMode.TRACK -> listOfNotNull(anchorTrack)
+            mode == OurWaveMode.AI_PROMPT && aiContext != null && aiContext.resolvedSeeds.isNotEmpty() -> {
+                val baseAiSeeds = aiContext.resolvedSeeds
+                val liveAnchors = if (effectiveSessionMood.phase == WaveMoodPhase.LOCKED) {
+                    effectiveSessionMood.positiveAnchors.take(2)
+                } else {
+                    emptyList()
+                }
+                (liveAnchors + baseAiSeeds).distinctBy { normalizeCanonicalTrackId(it.id) }.take(5)
+            }
             else -> {
                 val historyTracks = recentPlaybackHistory.toUniqueTracksNewestFirst(onlyMeaningfulListens = true)
                 val avoidArtists = recentPastTracks
@@ -817,7 +860,7 @@ class OurWaveEngine internal constructor(
                     usingSoundCloudFallback = false
                     baseRadioResult
                 }
-            } else if (mode == OurWaveMode.PERSONAL || mode == OurWaveMode.DISCOVER) {
+            } else if (mode == OurWaveMode.PERSONAL || mode == OurWaveMode.DISCOVER || mode == OurWaveMode.AI_PROMPT) {
                 usingSoundCloudFallback = false
                 val scMix = collectSoundCloudRelatedCandidates(seedTracks, maxSeeds = 1, maxCandidates = 8)
                 if (scMix.candidates.isNotEmpty()) {
@@ -947,14 +990,31 @@ class OurWaveEngine internal constructor(
         val anchorTracks = calibrationAnchors.map { it.second }
         val tailLimit = (batchSize - anchorTracks.size).coerceAtLeast(0)
         val rawFiltered = filterCandidates(combinedPool.values.toList(), excludedNormalized, excludedTasteKeys)
-        val filtered = if (mode == OurWaveMode.DISCOVER) {
-            val nonLiked = rawFiltered.filterNot { track ->
-                OurWaveRanker.trackTasteKeys(track).any { it in profile.likedKeys }
+        val modeFiltered = when {
+            mode == OurWaveMode.DISCOVER -> {
+                val nonLiked = rawFiltered.filterNot { track ->
+                    OurWaveRanker.trackTasteKeys(track).any { it in profile.likedKeys }
+                }
+                nonLiked.ifEmpty { rawFiltered }
             }
-            nonLiked.ifEmpty { rawFiltered }
-        } else {
-            rawFiltered
+            aiContext?.plan?.yearRange?.size == 2 -> {
+                val minYear = aiContext.plan.yearRange[0]
+                val maxYear = aiContext.plan.yearRange[1]
+                val byYear = rawFiltered.filter { track ->
+                    val y = track.albums.firstOrNull()?.year
+                    y == null || y <= 0 || y in minOf(minYear, maxYear)..maxOf(minYear, maxYear)
+                }
+                byYear.ifEmpty { rawFiltered }
+            }
+            else -> rawFiltered
         }
+        val sanitizeOutcome = aiWaveCoordinator?.sanitizeBatch(
+            candidates = modeFiltered,
+            timeline = recentOutcomeTimeline,
+            sessionMood = effectiveSessionMood,
+            aiContext = aiContext,
+        )
+        val filtered = sanitizeOutcome?.tracks?.takeIf { it.isNotEmpty() } ?: modeFiltered
         val recentArtists = recentPastTracks.mapNotNull { it.artists.firstOrNull()?.name } +
             anchorTracks.mapNotNull { it.artists.firstOrNull()?.name }
         val delayFamiliarAtFront = anchorTracks.isNotEmpty() || !allowCalibrationAnchor
@@ -964,14 +1024,26 @@ class OurWaveEngine internal constructor(
             mode = mode,
             limit = tailLimit,
             recentArtistNames = recentArtists,
-            sessionMood = sessionMood,
+            sessionMood = effectiveSessionMood,
             originSeedsByTrackId = originByTrackId,
             startsAfterFamiliar = delayFamiliarAtFront,
             similarityGraph = onlineSimilarityGraph,
             trackStats = statsView,
             nowMs = now,
         )
-        val finalTracks = anchorTracks + tailResult.tracks
+        val orderedTail = if (sanitizeOutcome != null &&
+            sanitizeOutcome.applied &&
+            sanitizeOutcome.pickedCount > 0 &&
+            (mode == OurWaveMode.AI_PROMPT || effectiveSessionMood.phase == WaveMoodPhase.EXPLORING)
+        ) {
+            val pickedFront = filtered.take(minOf(sanitizeOutcome.pickedCount, tailLimit))
+            val pickedIds = pickedFront.mapTo(HashSet()) { normalizeCanonicalTrackId(it.id) }
+            val rest = tailResult.tracks.filter { normalizeCanonicalTrackId(it.id) !in pickedIds }
+            (pickedFront + rest).take(tailLimit)
+        } else {
+            tailResult.tracks
+        }
+        val finalTracks = anchorTracks + orderedTail
         val rankedOrigins = buildMap {
             for (track in finalTracks) {
                 val normId = normalizeCanonicalTrackId(track.id)
@@ -981,6 +1053,7 @@ class OurWaveEngine internal constructor(
         val effectiveSource = when {
             usingDeezerFallback -> WaveEngineSource.OUR_DEEZER
             usingSoundCloudFallback -> WaveEngineSource.OUR_SOUNDCLOUD
+            mode == OurWaveMode.AI_PROMPT -> WaveEngineSource.OUR_AI
             else -> WaveEngineSource.OUR_YOUTUBE
         }
         val isOnlineFallback = usingDeezerFallback || usingSoundCloudFallback
