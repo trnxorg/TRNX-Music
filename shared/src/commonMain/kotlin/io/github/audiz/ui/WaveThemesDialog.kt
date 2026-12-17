@@ -130,8 +130,10 @@ internal fun WaveThemesDialog(
 
     var searchQuery by remember { mutableStateOf("") }
     var aiPrompt by remember { mutableStateOf("") }
+    var isAiDailyWavesExpanded by remember { mutableStateOf(false) }
     var showAllGenres by remember { mutableStateOf(false) }
     var selectedGenreFamilyId by remember { mutableStateOf<String?>(null) }
+    val focusManager = LocalFocusManager.current
 
     val selectedByCategory = remember { mutableStateMapOf<String, WaveThemeOption>() }
     LaunchedEffect(Unit) {
@@ -359,33 +361,50 @@ internal fun WaveThemesDialog(
                                 if (!isSearching && state.isAiWaveReady && state.isAiDailyWavesEnabled) {
                                     item(key = "ai_daily_header") {
                                         AiDailyWaveHeader(
+                                            expanded = isAiDailyWavesExpanded,
+                                            count = state.aiDailyWaves.size,
                                             isLoading = state.isAiDailyWavesLoading,
+                                            onToggleExpanded = {
+                                                focusManager.clearFocus()
+                                                isAiDailyWavesExpanded = !isAiDailyWavesExpanded
+                                            },
                                             onRefresh = { actions.onLoadAiDailyWaves(true) },
                                         )
                                     }
-                                    if (state.aiDailyWaves.isNotEmpty()) {
-                                        items(state.aiDailyWaves, key = { "ai_daily_${it.id}_${it.title}" }) { card ->
-                                            val isCardActive = state.isWaveMode &&
-                                                state.activeWaveSource == WaveEngineSource.OUR_AI &&
-                                                state.currentWaveTitle == card.title
-                                            AiDailyWaveRow(
-                                                card = card,
-                                                isActive = isCardActive,
-                                                compact = compact,
-                                                onSelect = {
-                                                    actions.onStartAiDailyWave(card)
-                                                    onDismiss()
-                                                },
-                                            )
-                                        }
-                                    } else if (!state.isAiDailyWavesLoading && !state.aiDailyWavesError.isNullOrBlank()) {
-                                        item(key = "ai_daily_err") {
-                                            Text(
-                                                text = state.aiDailyWavesError,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            )
+                                    if (isAiDailyWavesExpanded) {
+                                        if (state.aiDailyWaves.isNotEmpty()) {
+                                            items(state.aiDailyWaves, key = { "ai_daily_${it.id}_${it.title}" }) { card ->
+                                                val isCardActive = state.isWaveMode &&
+                                                    state.activeWaveSource == WaveEngineSource.OUR_AI &&
+                                                    state.currentWaveTitle == card.title
+                                                AiDailyWaveRow(
+                                                    card = card,
+                                                    isActive = isCardActive,
+                                                    compact = compact,
+                                                    onSelect = {
+                                                        actions.onStartAiDailyWave(card)
+                                                        onDismiss()
+                                                    },
+                                                )
+                                            }
+                                        } else if (state.isAiDailyWavesLoading) {
+                                            item(key = "ai_daily_loading") {
+                                                Text(
+                                                    text = "Подбираю ИИ-волны дня…",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        } else if (!state.aiDailyWavesError.isNullOrBlank()) {
+                                            item(key = "ai_daily_err") {
+                                                Text(
+                                                    text = state.aiDailyWavesError,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }

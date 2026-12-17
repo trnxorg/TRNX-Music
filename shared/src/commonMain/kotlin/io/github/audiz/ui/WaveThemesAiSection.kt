@@ -2,6 +2,11 @@
 
 package io.github.audiz.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +22,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -36,6 +43,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -62,12 +70,17 @@ internal fun AiWavePromptBox(
     onSubmit: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val focusRequester = remember { FocusRequester() }
     val isVoiceRecording = voiceInput.phase == AiVoiceInputPhase.RECORDING
     val isVoiceTranscribing = voiceInput.phase == AiVoiceInputPhase.TRANSCRIBING
     val isVoiceBusy = isVoiceRecording || isVoiceTranscribing
+    val showExamples = isFocused
+    val hasVoiceStatus = isVoiceBusy || !voiceInput.errorMessage.isNullOrBlank()
+    val isExpanded = showExamples || hasVoiceStatus
+    val showSubmitButton = isFocused || prompt.isNotBlank() || isPlanning
     val borderColor = when {
         isVoiceRecording -> colors.error.copy(alpha = 0.78f)
         isFocused || prompt.isNotBlank() -> colors.primary.copy(alpha = 0.72f)
@@ -94,11 +107,14 @@ internal fun AiWavePromptBox(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = if (isExpanded) 8.dp else 4.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 34.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -108,7 +124,17 @@ internal fun AiWavePromptBox(
                     tint = colors.primary,
                     modifier = Modifier.size(18.dp),
                 )
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            runCatching { focusRequester.requestFocus() }
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
                     if (prompt.isEmpty()) {
                         Text(
                             text = "Опиши волну: настроение, жанр или период…",
@@ -132,11 +158,16 @@ internal fun AiWavePromptBox(
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
                             .onPreviewKeyEvent { event ->
-                                if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
-                                    submitCurrent()
-                                    true
-                                } else {
-                                    false
+                                when {
+                                    event.type == KeyEventType.KeyDown && event.key == Key.Enter -> {
+                                        submitCurrent()
+                                        true
+                                    }
+                                    event.type == KeyEventType.KeyDown && event.key == Key.Escape -> {
+                                        focusManager.clearFocus()
+                                        true
+                                    }
+                                    else -> false
                                 }
                             },
                     )
@@ -183,104 +214,115 @@ internal fun AiWavePromptBox(
                         }
                     }
                 }
-                FilledTonalIconButton(
-                    onClick = ::submitCurrent,
-                    enabled = prompt.isNotBlank() && !isPlanning && !isVoiceBusy,
-                    modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    if (isPlanning) {
-                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = "Запустить ИИ-волну",
-                            modifier = Modifier.size(18.dp),
-                        )
+                if (showSubmitButton) {
+                    FilledTonalIconButton(
+                        onClick = ::submitCurrent,
+                        enabled = prompt.isNotBlank() && !isPlanning && !isVoiceBusy,
+                        modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
+                    ) {
+                        if (isPlanning) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = "Запустить ИИ-волну",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            if (isVoiceRecording) {
-                val secs = voiceInput.elapsedSeconds.toString().padStart(2, '0')
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+            if (hasVoiceStatus) {
+                Spacer(Modifier.height(6.dp))
+                if (isVoiceRecording) {
+                    val secs = voiceInput.elapsedSeconds.toString().padStart(2, '0')
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(colors.error),
-                        )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.error),
+                            )
+                            Text(
+                                text = "Слушаю… 0:$secs · нажмите ■ чтобы завершить",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
-                            text = "Слушаю… 0:$secs · нажмите ■ чтобы завершить",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.error,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Text(
-                        text = "Отмена",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(role = Role.Button, onClick = voiceInput.onCancel)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-            } else if (isVoiceTranscribing) {
-                Text(
-                    text = "Распознаю речь…",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else if (!voiceInput.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = voiceInput.errorMessage,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                AI_PROMPT_EXAMPLES.forEach { sample ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.surfaceContainerLow,
-                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !isPlanning && !isVoiceBusy, role = Role.Button) {
-                                onPromptChange(sample)
-                                onSubmit(sample)
-                            }
-                            .pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Text(
-                            text = sample,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            text = "Отмена",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(role = Role.Button, onClick = voiceInput.onCancel)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
+                    }
+                } else if (isVoiceTranscribing) {
+                    Text(
+                        text = "Распознаю речь…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (!voiceInput.errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = voiceInput.errorMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showExamples,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    AI_PROMPT_EXAMPLES.forEach { sample ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !isPlanning && !isVoiceBusy, role = Role.Button) {
+                                    onPromptChange(sample)
+                                    onSubmit(sample)
+                                }
+                                .pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Text(
+                                text = sample,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -290,39 +332,92 @@ internal fun AiWavePromptBox(
 
 @Composable
 internal fun AiDailyWaveHeader(
+    expanded: Boolean,
+    count: Int,
     isLoading: Boolean,
+    onToggleExpanded: () -> Unit,
     onRefresh: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    val borderColor = if (expanded) {
+        colors.primary.copy(alpha = 0.45f)
+    } else {
+        colors.outlineVariant.copy(alpha = 0.4f)
+    }
+
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp, start = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp)
+            .clip(shape)
+            .background(colors.surfaceContainerLow)
+            .border(1.dp, borderColor, shape)
+            .clickable(role = Role.Button, onClick = onToggleExpanded)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .heightIn(min = 36.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        Icon(
+            imageVector = Icons.Filled.AutoAwesome,
+            contentDescription = null,
+            tint = colors.primary,
+            modifier = Modifier.size(15.dp),
+        )
         Text(
             text = "ИИ-волны дня",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
         )
-        IconButton(
-            onClick = onRefresh,
-            enabled = !isLoading,
-            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = "Обновить ИИ-волны дня",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
+        if (count > 0) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = colors.primary.copy(alpha = 0.14f),
+            ) {
+                Text(
+                    text = "$count",
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.primary,
+                    maxLines = 1,
                 )
             }
         }
+        Spacer(Modifier.weight(1f))
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = colors.primary,
+            )
+        } else if (expanded) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onRefresh)
+                    .pointerHoverIcon(PointerIcon.Hand),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Обновить ИИ-волны дня",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+        Icon(
+            imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+            contentDescription = if (expanded) "Свернуть ИИ-волны дня" else "Раскрыть ИИ-волны дня",
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
