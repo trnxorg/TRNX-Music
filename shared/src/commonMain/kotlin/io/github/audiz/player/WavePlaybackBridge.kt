@@ -21,6 +21,9 @@ interface WavePlaybackBridge {
     /** Учёт завершения текущего трека Волны без перехода (следующим играет трек из очереди «Далее») */
     fun reportWaveTrackFinished(trackId: String?) {}
 
+    /** Вызывается при достижении порога уверенного прослушивания (65%), чтобы заранее зафиксировать вайб и пересобрать хвост. */
+    fun onWaveTrackListenMilestone(trackId: String, listenedMs: Long, durationMs: Long) {}
+
     fun loadInitialWave(autoPlay: Boolean = false, source: TrackPlaySource = TrackPlaySource.PLAY)
 
     /** Возобновление или запуск текущей/тематической Волны без сброса стиля */

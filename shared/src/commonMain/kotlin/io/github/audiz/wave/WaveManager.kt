@@ -79,6 +79,8 @@ class WaveManager(
         private set
     private val recentAiTimeline = ArrayDeque<AiTimelineEntry>()
     private var outcomesSinceLastAiRecovery: Int = AI_RECOVERY_MIN_GAP
+    private var lastAiRecoveryAtMs: Long = 0L
+    private var preLockedTrackId: String? = null
     private var activeTailRebuildHasAiRecovery: Boolean = false
     private var tailRebuildToken: Long = 0L
 
@@ -130,6 +132,7 @@ class WaveManager(
         private const val MAX_WAVE_PAST_TRACKS = 20
         private const val MAX_AI_TIMELINE_ENTRIES = 12
         private const val AI_RECOVERY_MIN_GAP = 4
+        private const val AI_RECOVERY_COOLDOWN_MS = 50_000L
         val ALL_STYLE_PRESETS: List<ThematicWavePreset> = listOf(
             ThematicWavePreset("Рок", listOf("genre:rock")),
             ThematicWavePreset("Поп", listOf("genre:pop")),
@@ -973,6 +976,8 @@ class WaveManager(
         tailRebuildToken++
         activeTailRebuildHasAiRecovery = false
         outcomesSinceLastAiRecovery = AI_RECOVERY_MIN_GAP
+        lastAiRecoveryAtMs = 0L
+        preLockedTrackId = null
         ourWaveSessionMood.reset()
         ourWaveTraceLogger?.recordSessionStart(
             mode = OurWaveSeeds.modeForSeeds(seeds),
@@ -1116,6 +1121,35 @@ class WaveManager(
         }
     }
 
+    private fun isAiRecoveryReadyByCooldown(): Boolean {
+        val now = currentTimeMillis()
+        return outcomesSinceLastAiRecovery >= AI_RECOVERY_MIN_GAP &&
+            (lastAiRecoveryAtMs == 0L || now - lastAiRecoveryAtMs >= AI_RECOVERY_COOLDOWN_MS) &&
+            aiWaveCoordinator?.isSkipRecoveryReady() == true
+    }
+
+    override fun onWaveTrackListenMilestone(trackId: String, listenedMs: Long, durationMs: Long) {
+        if (!isWaveMode || !isOurWaveActive) return
+        val current = currentWaveTrack ?: return
+        if (!PlaybackQueueManager.isSameTrack(current, trackId)) return
+        if (preLockedTrackId == current.id) return
+        if (ourWaveSessionMood.phase != WaveMoodPhase.EXPLORING) return
+        preLockedTrackId = current.id
+        val moodAction = evaluateOurWaveOutcome(
+            track = current,
+            listenedMs = listenedMs,
+            durationMs = durationMs,
+            completed = false,
+        )
+        if (moodAction.shouldRebuildTail) {
+            rebuildOurWaveTail(
+                triggerTrack = current,
+                currentPlayingTrack = current,
+                reason = moodAction.reason ?: "вайб пойман заранее",
+            )
+        }
+    }
+
     private fun rebuildOurWaveTail(
         triggerTrack: FullTrackInfo?,
         currentPlayingTrack: FullTrackInfo,
@@ -1128,9 +1162,7 @@ class WaveManager(
         var capturedPositiveGen = ourWaveSessionMood.positiveMoodGeneration
         var capturedSnapshot = ourWaveSessionMood.snapshot()
         val effectiveSkipStreak = maxOf(triggeredSkipStreak, ourWaveSessionMood.totalSkipStreak)
-        val shouldTryAiRecovery = effectiveSkipStreak >= 3 &&
-            outcomesSinceLastAiRecovery >= AI_RECOVERY_MIN_GAP &&
-            aiWaveCoordinator?.isSkipRecoveryReady() == true
+        val shouldTryAiRecovery = effectiveSkipStreak >= 3 && isAiRecoveryReadyByCooldown()
         val timelineSnapshot = recentAiTimeline.toList()
         val myToken = ++tailRebuildToken
         activeTailRebuildHasAiRecovery = shouldTryAiRecovery
@@ -1140,9 +1172,11 @@ class WaveManager(
                 var aiRecoverySeeds: List<FullTrackInfo> = emptyList()
                 if (shouldTryAiRecovery) {
                     outcomesSinceLastAiRecovery = 0
+                    lastAiRecoveryAtMs = currentTimeMillis()
                     val recovery = aiWaveCoordinator?.recoverAfterSkipStreak(
                         timeline = timelineSnapshot,
                         aiContext = activeAiWaveContext,
+                        cooledArtists = capturedSnapshot.cooledArtists,
                     )
                     if (recovery != null &&
                         isWaveMode &&
@@ -1734,7 +1768,9 @@ class WaveManager(
             val nextTrack = waveTracks[waveCurrentIndex]
 
             if (isOurWaveActive) {
-                val moodAction = if (oldTrack != null) {
+                val wasPreLocked = oldTrack != null && preLockedTrackId == oldTrack.id
+                preLockedTrackId = null
+                val moodAction = if (oldTrack != null && !wasPreLocked) {
                     evaluateOurWaveOutcome(
                         track = oldTrack,
                         listenedMs = oldListenedMs,
@@ -1751,9 +1787,7 @@ class WaveManager(
                 if (shouldRecoverYouTube) {
                     ourWaveEngine?.clearYouTubeFailureCaches()
                 }
-                val shouldTriggerAiRecovery = moodAction.triggeredSkipStreak >= 3 &&
-                    outcomesSinceLastAiRecovery >= AI_RECOVERY_MIN_GAP &&
-                    aiWaveCoordinator?.isSkipRecoveryReady() == true
+                val shouldTriggerAiRecovery = moodAction.triggeredSkipStreak >= 3 && isAiRecoveryReadyByCooldown()
                 val aiRecoveryInFlight = activeTailRebuildHasAiRecovery && replenishmentJob?.isActive == true
                 if (shouldRecoverYouTube || (!aiRecoveryInFlight && (moodAction.shouldRebuildTail || shouldTriggerAiRecovery))) {
                     rebuildOurWaveTail(
@@ -2000,13 +2034,19 @@ class WaveManager(
             playWaveTrack(nextIndex, TrackPlaySource.PLAY, crossfadeMs)
             val nextTrack = waveTracks[waveCurrentIndex]
             if (isOurWaveActive && current != null) {
+                val wasPreLocked = preLockedTrackId == current.id
+                preLockedTrackId = null
                 val dur = current.durationMs.takeIf { it > 0L } ?: (playbackManager?.durationMs ?: 0L)
-                val moodAction = evaluateOurWaveOutcome(
-                    track = current,
-                    listenedMs = dur,
-                    durationMs = dur,
-                    completed = true,
-                )
+                val moodAction = if (wasPreLocked) {
+                    SessionMoodAction()
+                } else {
+                    evaluateOurWaveOutcome(
+                        track = current,
+                        listenedMs = dur,
+                        durationMs = dur,
+                        completed = true,
+                    )
+                }
                 val shouldRecoverYouTube = isWaveFallback &&
                     OurWaveSeeds.modeForSeeds(currentWaveSeeds) != OurWaveMode.OFFLINE &&
                     canReprobeYouTubeNow?.invoke() == true

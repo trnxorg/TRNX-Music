@@ -192,13 +192,20 @@ internal class OurWaveSessionMood {
                     moodConfidence >= LOCK_CONFIDENCE_THRESHOLD -> 3
                     else -> 2
                 }
+                val normId = normalizeCanonicalTrackId(track.id)
+                val originSeed = trackOriginSeeds[normId]
+                val isUnrelatedInNewlyLocked = moodConfidence >= LOCK_CONFIDENCE_THRESHOLD &&
+                    moodConfidence < STRONG_VIBE_CONFIDENCE &&
+                    originSeed != null &&
+                    normId !in weightedAnchors &&
+                    originSeed !in weightedAnchors
+                val skipPenalty = if (isUnrelatedInNewlyLocked) 0.12f else 0.16f
+
                 decayAll(anchorFactor = SKIP_DECAY, negativeFactor = COOLED_SKIP_DECAY)
                 consecutiveMoodSkips++
                 totalSkipStreak++
-                moodConfidence = (moodConfidence - 0.25f).coerceAtLeast(0f)
+                moodConfidence = (moodConfidence - skipPenalty).coerceAtLeast(0f)
 
-                val normId = normalizeCanonicalTrackId(track.id)
-                val originSeed = trackOriginSeeds[normId]
                 var seedSkips = 0
                 if (originSeed != null) {
                     seedSkips = (seedSkipCounts[originSeed] ?: 0) + 1
@@ -292,7 +299,7 @@ internal class OurWaveSessionMood {
         decayAll(STEP_DECAY)
         consecutiveMoodSkips = 0
         totalSkipStreak = 0
-        moodConfidence = (moodConfidence + if (liked) 0.55f else 0.45f).coerceAtMost(1.0f)
+        moodConfidence = (moodConfidence + if (liked) 0.65f else 0.55f).coerceAtMost(1.0f)
         recordWeightedTrack(
             track = track,
             targetWeight = if (liked) 1.2f else 1.0f,

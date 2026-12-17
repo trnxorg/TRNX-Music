@@ -50,4 +50,26 @@ class AiWaveRerankApplierTest {
         )
         assertEquals(listOf("Enigma — Return to Innocence"), filtered)
     }
+
+    @Test
+    fun filtersAvoidedAndRecentlySkippedArtistsFromRecoverySeeds() {
+        val timeline = listOf(
+            AiTimelineEntry("t1", "Timecop1983", "The Chase", AiTimelineVerdict.SKIP),
+            AiTimelineEntry("t2", "Nightwish", "Sleeping Sun", AiTimelineVerdict.SKIP),
+        )
+        val filtered = AiWaveRerankApplier.filterOutSkippedSeeds(
+            rawSeeds = listOf(
+                "Timecop1983 — Cruise",
+                "Nightwish — Nemo",
+                "Enigma — Return to Innocence",
+                "Schiller — Das Glockenspiel",
+                "Roxette — The Look",
+                "Garbage — Stupid Girl",
+            ),
+            recentTimeline = timeline,
+            oftenSkippedLabels = emptySet(),
+            avoidArtists = setOf("enigma", "schiller"),
+        )
+        assertEquals(listOf("Roxette — The Look", "Garbage — Stupid Girl"), filtered)
+    }
 }

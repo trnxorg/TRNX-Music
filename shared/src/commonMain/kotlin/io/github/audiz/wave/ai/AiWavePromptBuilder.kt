@@ -155,12 +155,13 @@ object AiWavePromptBuilder {
         tasteDigest: String,
         timeline: List<AiTimelineEntry>,
         activePrompt: String?,
+        avoidArtists: Set<String> = emptySet(),
     ): Pair<String, String> {
         val system = """
             You are a music wave recovery agent triggered after consecutive track skips.
             CRITICAL RULE: If the last 3+ SKIP tracks are the SAME genre/vibe as recent DONE tracks, the user is fatigued with that cluster -> you MUST choose SWITCH_CLUSTER to a DIFFERENT cluster from USER TASTE DIGEST.
             Choose CLEAN_CURRENT_CLUSTER ONLY if the skipped tracks are random off-vibe/spam tracks from a different style.
-            NEVER suggest any track from the timeline SKIPs or Often skipped list.
+            NEVER suggest any track OR artist from the timeline SKIPs, Often skipped list, or DO NOT SUGGEST ARTISTS list. Pick genuinely different artists and genres from USER TASTE DIGEST.
             Output STRICT JSON only:
             {"diagnosis":"1 short Russian sentence","strategy":"SWITCH_CLUSTER" or "CLEAN_CURRENT_CLUSTER","targetVibe":"short English vibe","pivotSeeds":["Artist — Track",... (4 real tracks)],"avoidGenres":["..."]}
         """.trimIndent()
@@ -169,6 +170,9 @@ object AiWavePromptBuilder {
             appendLine(tasteDigest)
             if (!activePrompt.isNullOrBlank()) {
                 appendLine("\nACTIVE WAVE REQUEST: ${activePrompt.trim()}")
+            }
+            if (avoidArtists.isNotEmpty()) {
+                appendLine("\nDO NOT SUGGEST ARTISTS (recently skipped or already tried): ${avoidArtists.take(18).joinToString(", ")}")
             }
             appendLine("\nRECENT SESSION TIMELINE (oldest -> newest):")
             for (entry in timeline.takeLast(10)) {

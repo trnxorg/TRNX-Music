@@ -68,6 +68,7 @@ class PlaybackManager(
     private var lastListenTickMs: Long = 0L
     private var confirmedPlayDurationMs: Long = 0L
     private var savedAtListenedThresholdTrackId: String? = null
+    private var wavePreLockNotifiedTrackId: String? = null
 
     fun currentTrackListenedMs(): Long {
         if (confirmedPlayTrackId == null) return positionMs
@@ -178,7 +179,11 @@ class PlaybackManager(
         }
         val bridge = waveBridge
         if (bridge?.isWaveMode == true && !navigator.hasUpNextTransition) {
-            bridge.onWaveTrackFinished(crossfadeMs)
+            if (finished) {
+                bridge.onWaveTrackFinished(crossfadeMs)
+            } else {
+                bridge.playNextWaveTrack(crossfadeMs, TrackPlaySource.PLAY)
+            }
             return
         }
         if (finished && bridge?.isWaveMode == true && !isPlayingUpNextTrack) {
@@ -462,6 +467,7 @@ class PlaybackManager(
                         confirmedPlayTrackId = startedId
                         confirmedListenedMs = 0L
                         savedAtListenedThresholdTrackId = null
+                        wavePreLockNotifiedTrackId = null
                         confirmedPlayStartedAtMs = now
                         lastListenTickMs = now
                         confirmedPlayDurationMs = durationMs
@@ -1411,6 +1417,16 @@ class PlaybackManager(
                         lastListenTickMs = nowTick
                         if (totalDur > confirmedPlayDurationMs) confirmedPlayDurationMs = totalDur
                         val activeId = trackId
+                        if (activeId != null &&
+                            wavePreLockNotifiedTrackId != activeId &&
+                            waveBridge?.isWaveMode == true &&
+                            !isPlayingUpNextTrack &&
+                            confirmedPlayDurationMs >= 30_000L &&
+                            confirmedListenedMs >= (confirmedPlayDurationMs * 0.65).toLong()
+                        ) {
+                            wavePreLockNotifiedTrackId = activeId
+                            waveBridge?.onWaveTrackListenMilestone(activeId, confirmedListenedMs, confirmedPlayDurationMs)
+                        }
                         if (currentPlayingFilePath == null &&
                             isRecordToDisk() &&
                             isRecordOnlyListened() &&

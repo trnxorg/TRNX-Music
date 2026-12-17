@@ -63,8 +63,14 @@ object AiWaveRerankApplier {
         rawSeeds: List<String>,
         recentTimeline: List<AiTimelineEntry>,
         oftenSkippedLabels: Set<String>,
+        avoidArtists: Set<String> = emptySet(),
     ): List<String> {
         val blocked = HashSet<String>(oftenSkippedLabels.size + recentTimeline.size)
+        val blockedArtists = HashSet<String>(avoidArtists.size + recentTimeline.size)
+        for (artist in avoidArtists) {
+            val norm = normalizePrimaryArtist(artist)
+            if (norm.isNotEmpty()) blockedArtists.add(norm)
+        }
         for (label in oftenSkippedLabels) {
             val norm = normalizeSeed(label)
             if (norm.isNotEmpty()) blocked.add(norm)
@@ -75,6 +81,8 @@ object AiWaveRerankApplier {
                 if (norm.isNotEmpty()) blocked.add(norm)
                 val titleOnly = normalizeTrackTastePart(entry.title)
                 if (titleOnly.length >= 4) blocked.add(titleOnly)
+                val skippedArtist = normalizePrimaryArtist(entry.artist)
+                if (skippedArtist.length >= 2) blockedArtists.add(skippedArtist)
             }
         }
         return rawSeeds
@@ -83,10 +91,23 @@ object AiWaveRerankApplier {
             .distinctBy { normalizeSeed(it) }
             .filterNot { seed ->
                 val norm = normalizeSeed(seed)
-                val titlePart = seed.split("—", " - ", " – ").lastOrNull()?.let(::normalizeTrackTastePart).orEmpty()
-                norm in blocked || (titlePart.length >= 4 && titlePart in blocked)
+                val parts = seed.split("—", " - ", " – ")
+                val artistPart = if (parts.size >= 2) normalizePrimaryArtist(parts.first()) else ""
+                val titlePart = parts.lastOrNull()?.let(::normalizeTrackTastePart).orEmpty()
+                norm in blocked ||
+                    (titlePart.length >= 4 && titlePart in blocked) ||
+                    (artistPart.isNotEmpty() && artistPart in blockedArtists)
             }
     }
+
+    private fun normalizePrimaryArtist(raw: String): String =
+        normalizeTrackTastePart(
+            raw.substringBefore(",")
+                .substringBefore("&")
+                .substringBefore(" feat.")
+                .substringBefore(" feat ")
+                .substringBefore(" ft.")
+        )
 
     private fun normalizeSeed(raw: String): String =
         normalizeTrackTastePart(

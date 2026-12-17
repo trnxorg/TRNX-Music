@@ -72,10 +72,12 @@ internal class AiWaveCoordinator(
     var lastAiNotice by mutableStateOf<String?>(null)
         private set
     private var lastRegularSanitizeAtMs: Long = 0L
+    private val recentRecoveryPivotArtists = ArrayDeque<String>()
 
     fun clearCooldowns() {
         router.clearCooldowns()
         lastRegularSanitizeAtMs = 0L
+        recentRecoveryPivotArtists.clear()
     }
 
     fun isReady(): Boolean = getSettings().isReady
@@ -338,16 +340,25 @@ internal class AiWaveCoordinator(
     suspend fun recoverAfterSkipStreak(
         timeline: List<AiTimelineEntry>,
         aiContext: AiWaveSessionContext?,
+        cooledArtists: Set<String> = emptySet(),
     ): AiRecoveryOutcome? {
         val settings = getSettings()
         if (!settings.isReady || !settings.enableSkipRecovery || timeline.size < 3) return null
 
+        val avoidArtists = LinkedHashSet<String>(cooledArtists.size + recentRecoveryPivotArtists.size).apply {
+            for (artist in cooledArtists) {
+                val norm = normalizeTrackTastePart(artist)
+                if (norm.isNotEmpty()) add(norm)
+            }
+            addAll(recentRecoveryPivotArtists)
+        }
         val (likes, stats, _) = loadTasteInputs()
         val digest = AiWavePromptBuilder.buildTasteDigest(likes, stats)
         val (sysPrompt, usrPrompt) = AiWavePromptBuilder.buildSkipRecoveryPrompts(
             tasteDigest = digest,
             timeline = timeline,
             activePrompt = aiContext?.prompt,
+            avoidArtists = avoidArtists,
         )
         val routed = try {
             router.executeStructured(
@@ -374,9 +385,24 @@ internal class AiWaveCoordinator(
             rawSeeds = resp.pivotSeeds,
             recentTimeline = timeline,
             oftenSkippedLabels = buildOftenSkippedLabels(stats),
+            avoidArtists = avoidArtists,
         ).take(4)
 
         val resolvedSeeds = resolveSeedQueries(safeSeedQueries)
+        if (resolvedSeeds.isEmpty()) {
+            AppLogger.i(TAG, "AI skip-recovery (${routed.response.providerLabel}): все предложенные сиды отфильтрованы, используем локальный подбор")
+            return null
+        }
+        for (seed in resolvedSeeds) {
+            val primary = normalizeTrackTastePart(seed.artists.firstOrNull()?.name.orEmpty())
+            if (primary.isNotEmpty()) {
+                recentRecoveryPivotArtists.remove(primary)
+                recentRecoveryPivotArtists.addLast(primary)
+                while (recentRecoveryPivotArtists.size > MAX_RECENT_RECOVERY_ARTISTS) {
+                    recentRecoveryPivotArtists.removeFirst()
+                }
+            }
+        }
         val avoidGenres = resp.avoidGenres
             .map { normalizeTrackTastePart(it) }
             .filter { it.isNotEmpty() }
@@ -635,6 +661,7 @@ internal class AiWaveCoordinator(
         const val DAILY_CACHE_FILE = "ai_daily_waves_cache.json"
         const val DAILY_CACHE_TTL_MS = 24 * 60 * 60_000L
         const val MAX_SANITIZE_CANDIDATES = 35
+        const val MAX_RECENT_RECOVERY_ARTISTS = 12
         const val PLAN_TIMEOUT_MS = 10_000L
         const val SANITIZE_TIMEOUT_MS = 6_000L
         const val REGULAR_SANITIZE_COOLDOWN_MS = 25_000L

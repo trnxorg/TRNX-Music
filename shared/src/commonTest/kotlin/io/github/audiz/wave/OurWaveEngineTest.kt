@@ -386,4 +386,86 @@ class OurWaveEngineTest {
         assertTrue("Roxette" in seedArtists)
         assertTrue("Garbage" in seedArtists)
     }
+
+    @Test
+    fun newlyLockedVibeSurvivesSingleSkipAndResetsAfterThreeSkips() {
+        val mood = OurWaveSessionMood()
+        val roxette = sampleTrack("yt:rox1", "Roxette", "Spending My Time")
+        val staleLeftover = sampleTrack("yt:old1", "Timecop1983", "Moving On")
+        val bad1 = sampleTrack("yt:bad1", "Artist B", "Track B")
+        val bad2 = sampleTrack("yt:bad2", "Artist C", "Track C")
+        mood.registerBatchOrigins(
+            mapOf(
+                staleLeftover.id to "yt:old_seed",
+                bad1.id to roxette.id,
+                bad2.id to roxette.id,
+            )
+        )
+
+        val locked = mood.onTrackOutcome(roxette, listenedMs = 190_000L, durationMs = 240_000L, completed = false)
+        assertEquals(WaveMoodPhase.LOCKED, mood.phase)
+        assertTrue(locked.shouldRebuildTail)
+
+        // 1-й скип (особенно старого трека из прошлого хвоста) НЕ должен сбрасывать LOCKED.
+        val s1 = mood.onTrackOutcome(staleLeftover, listenedMs = 2_000L, durationMs = 240_000L, completed = false)
+        assertEquals(WaveMoodPhase.LOCKED, mood.phase)
+        assertEquals(false, s1.shouldRebuildTail)
+
+        // 2-й скип подряд тоже не ломает только что пойманный вайб.
+        val s2 = mood.onTrackOutcome(bad1, listenedMs = 3_000L, durationMs = 240_000L, completed = false)
+        assertEquals(false, s2.shouldRebuildTail)
+
+        // 3-й скип подряд — чистый выход в EXPLORING и пересборка хвоста.
+        val s3 = mood.onTrackOutcome(bad2, listenedMs = 3_000L, durationMs = 240_000L, completed = false)
+        assertEquals(WaveMoodPhase.EXPLORING, mood.phase)
+        assertTrue(s3.shouldRebuildTail)
+    }
+
+    @Test
+    fun lockedAnchorOriginCandidatesBoostedAboveUnrelatedSeed() {
+        val now = 1_765_000_000_000L
+        val likes = listOf(
+            LikedTrackEntry(key = "marvel83::t1", artist = "Marvel83'", title = "T1", likedAt = now),
+            LikedTrackEntry(key = "marvel83::t2", artist = "Marvel83'", title = "T2", likedAt = now),
+        )
+        val profile = OurWaveRanker.buildTasteProfile(likes, emptyMap(), now)
+        val roxetteAnchor = sampleTrack("yt:rox_seed", "Roxette", "Spending My Time")
+        val onVibeCand = sampleTrack("yt:cand_vibe", "The Cardigans", "Erase / Rewind")
+        val unrelatedCand = sampleTrack("yt:cand_other", "Marvel83'", "Eagle Spirit")
+
+        val ranked = OurWaveRanker.rankAndDiversifyDetailed(
+            candidates = listOf(unrelatedCand, onVibeCand),
+            profile = profile,
+            mode = OurWaveMode.PERSONAL,
+            limit = 2,
+            sessionMood = OurWaveSessionSnapshot(
+                phase = WaveMoodPhase.LOCKED,
+                moodConfidence = 0.55f,
+                positiveAnchors = listOf(roxetteAnchor),
+            ),
+            originSeedsByTrackId = mapOf(
+                "yt:cand_vibe" to "yt:rox_seed",
+                "yt:cand_other" to "yt:other_seed",
+            ),
+            anchorOriginSeedKeys = setOf("yt:rox_seed"),
+            random = Random(1),
+        )
+        assertEquals("yt:cand_vibe", ranked.tracks.first().id)
+        assertTrue(ranked.traceItems.first().moodW >= 1.5f)
+    }
+
+    @Test
+    fun lowQualityUploadFilterBlocksSlowedSpedUpLyricsBootlegAndKeepsRealSongs() {
+        assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:1", "Navjaxx", "Overloaded (Over Slowed)")))
+        assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:2", "VXLLAIN", "Distant Echoes (Sped Up)")))
+        assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:3", "Arrobanosense", "❨𝐒𝐋𝐎𝐖𝐄𝐃❩ CAN'T PRETEND")))
+        assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:4", "7clouds Rock", "Natalie Imbruglia - Torn (Lyrics)")))
+        assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:5", "nineteenluvv", "feel the moment [nineteenluvv bootleg]")))
+        assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:6", "Ava Erhart", "Lil' Drop (128kbit_AAC)")))
+
+        assertTrue(!OurWaveRanker.isLowQualityUpload(sampleTrack("yt:10", "John Mayer", "Slow Dancing in a Burning Room")))
+        assertTrue(!OurWaveRanker.isLowQualityUpload(sampleTrack("yt:11", "Coldplay", "Speed of Sound")))
+        assertTrue(!OurWaveRanker.isLowQualityUpload(sampleTrack("yt:12", "Roxette", "Spending My Time (2021)")))
+        assertTrue(!OurWaveRanker.isLowQualityUpload(sampleTrack("yt:13", "Garbage", "I Think I'm Paranoid")))
+    }
 }
