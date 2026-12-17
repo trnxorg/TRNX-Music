@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -16,8 +17,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.audiz.wave.WaveEngineSource
 import io.github.audiz.wave.ai.AiDailyWaveCard
+import io.github.audiz.wave.ai.AiVoiceInputPhase
+import io.github.audiz.wave.ai.AiVoiceInputState
 
 private val AI_PROMPT_EXAMPLES = listOf(
     "Ночной синтвейв без металла",
@@ -53,16 +58,20 @@ internal fun AiWavePromptBox(
     onPromptChange: (String) -> Unit,
     isPlanning: Boolean,
     requestFocusOnMount: Boolean,
+    voiceInput: AiVoiceInputState = AiVoiceInputState(),
     onSubmit: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val focusRequester = remember { FocusRequester() }
-    val borderColor = if (isFocused || prompt.isNotBlank()) {
-        colors.primary.copy(alpha = 0.72f)
-    } else {
-        colors.primary.copy(alpha = 0.34f)
+    val isVoiceRecording = voiceInput.phase == AiVoiceInputPhase.RECORDING
+    val isVoiceTranscribing = voiceInput.phase == AiVoiceInputPhase.TRANSCRIBING
+    val isVoiceBusy = isVoiceRecording || isVoiceTranscribing
+    val borderColor = when {
+        isVoiceRecording -> colors.error.copy(alpha = 0.78f)
+        isFocused || prompt.isNotBlank() -> colors.primary.copy(alpha = 0.72f)
+        else -> colors.primary.copy(alpha = 0.34f)
     }
 
     LaunchedEffect(requestFocusOnMount) {
@@ -73,7 +82,7 @@ internal fun AiWavePromptBox(
 
     fun submitCurrent() {
         val clean = prompt.trim()
-        if (clean.isNotEmpty() && !isPlanning) {
+        if (clean.isNotEmpty() && !isPlanning && !isVoiceBusy) {
             onSubmit(clean)
         }
     }
@@ -91,7 +100,7 @@ internal fun AiWavePromptBox(
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.AutoAwesome,
@@ -113,6 +122,7 @@ internal fun AiWavePromptBox(
                         value = prompt,
                         onValueChange = onPromptChange,
                         singleLine = true,
+                        enabled = !isVoiceBusy,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
                         cursorBrush = SolidColor(colors.primary),
                         interactionSource = interactionSource,
@@ -131,9 +141,51 @@ internal fun AiWavePromptBox(
                             },
                     )
                 }
+                if (voiceInput.isAvailable) {
+                    val micEnabled = !isPlanning && !isVoiceTranscribing
+                    val micBg = when {
+                        isVoiceRecording -> colors.error.copy(alpha = 0.18f)
+                        else -> colors.surfaceContainerHigh
+                    }
+                    val micTint = when {
+                        isVoiceRecording -> colors.error
+                        else -> colors.onSurfaceVariant
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = micBg,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = micEnabled, role = Role.Button, onClick = voiceInput.onToggle)
+                            .pointerHoverIcon(if (micEnabled) PointerIcon.Hand else PointerIcon.Default),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            when {
+                                isVoiceTranscribing -> CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.primary,
+                                )
+                                isVoiceRecording -> Icon(
+                                    imageVector = Icons.Filled.Stop,
+                                    contentDescription = "Остановить запись голоса",
+                                    tint = micTint,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Filled.Mic,
+                                    contentDescription = "Ввести голосом",
+                                    tint = micTint,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                    }
+                }
                 FilledTonalIconButton(
                     onClick = ::submitCurrent,
-                    enabled = prompt.isNotBlank() && !isPlanning,
+                    enabled = prompt.isNotBlank() && !isPlanning && !isVoiceBusy,
                     modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     if (isPlanning) {
@@ -148,6 +200,61 @@ internal fun AiWavePromptBox(
                 }
             }
 
+            if (isVoiceRecording) {
+                val secs = voiceInput.elapsedSeconds.toString().padStart(2, '0')
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(colors.error),
+                        )
+                        Text(
+                            text = "Слушаю… 0:$secs · нажмите ■ чтобы завершить",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = "Отмена",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(role = Role.Button, onClick = voiceInput.onCancel)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            } else if (isVoiceTranscribing) {
+                Text(
+                    text = "Распознаю речь…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else if (!voiceInput.errorMessage.isNullOrBlank()) {
+                Text(
+                    text = voiceInput.errorMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -160,7 +267,7 @@ internal fun AiWavePromptBox(
                         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !isPlanning, role = Role.Button) {
+                            .clickable(enabled = !isPlanning && !isVoiceBusy, role = Role.Button) {
                                 onPromptChange(sample)
                                 onSubmit(sample)
                             }

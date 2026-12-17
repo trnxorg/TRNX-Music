@@ -311,6 +311,7 @@ internal fun AppDialogsHost(
         )
 
         is AppDialog.WaveThemes -> {
+            var pausedPlaybackForVoice by remember { mutableStateOf(false) }
             val currentTrackCandidate = searchViewModel.currentWaveTrackCandidate
             val recentKey = searchViewModel.recentThematicWaves.map { it.seeds }
             val personalKey = searchViewModel.personalWaveStations.toList()
@@ -342,6 +343,7 @@ internal fun AppDialogsHost(
                     canLoadCatalog = searchViewModel.currentAccessToken.isNotBlank(),
                     genreAffinity = genreAffinity,
                     isAiWaveReady = searchViewModel.isAiWaveReady,
+                    hasAiCloudStt = searchViewModel.hasAiCloudStt,
                     isAiDailyWavesEnabled = searchViewModel.aiWaveSettings.enableDailyWaves,
                     isAiPlanningWave = searchViewModel.isAiPlanningWave,
                     aiDailyWaves = searchViewModel.aiDailyWaves,
@@ -359,6 +361,20 @@ internal fun AppDialogsHost(
                     onOpenAiWaveSettings = {
                         openWaveSectionOnShow = true
                         nav.settingsExpanded = true
+                    },
+                    onTranscribeVoicePrompt = searchViewModel::transcribeVoicePromptWav,
+                    onVoiceRecordingChanged = { recording ->
+                        if (recording) {
+                            if (searchViewModel.playerIsPlaying && !searchViewModel.playerIsPaused) {
+                                searchViewModel.togglePlayPause()
+                                pausedPlaybackForVoice = true
+                            }
+                        } else if (pausedPlaybackForVoice) {
+                            pausedPlaybackForVoice = false
+                            if (searchViewModel.playerIsPlaying && searchViewModel.playerIsPaused) {
+                                searchViewModel.togglePlayPause()
+                            }
+                        }
                     },
                 ),
                 onDismiss = { onDialogChange(null) },

@@ -867,6 +867,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         io.github.audiz.ai.OpenAiCompatibleLlmClient { repository.externalHttpClientHolder.client }
     }
 
+    private val aiSpeechToTextClient: io.github.audiz.ai.AiSpeechToTextClient by lazy {
+        io.github.audiz.ai.AiSpeechToTextClient { repository.externalHttpClientHolder.client }
+    }
+
     private val aiFallbackRouter: io.github.audiz.ai.LlmFallbackRouter by lazy {
         io.github.audiz.ai.LlmFallbackRouter(
             client = aiLlmClient,
@@ -2609,6 +2613,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
 
     val aiWaveSettings: io.github.audiz.ai.AiWaveSettings get() = settingsManager.aiWaveSettings
     val isAiWaveReady: Boolean get() = settingsManager.aiWaveSettings.isReady
+    val hasAiCloudStt: Boolean get() = aiSpeechToTextClient.hasSupportedProvider(settingsManager.aiWaveSettings)
     val testingAiProviderId: String? get() = settingsManager.testingAiProviderId
     val aiProviderTestResults: Map<String, io.github.audiz.ai.AiProviderTestResult> get() = settingsManager.aiProviderTestResults
     val aiDailyWaves: List<io.github.audiz.wave.ai.AiDailyWaveCard> get() = aiWaveCoordinator.dailyWaves
@@ -2668,6 +2673,11 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     fun startAiDailyWave(card: io.github.audiz.wave.ai.AiDailyWaveCard) {
         waveManager.startAiDailyWave(card = card, autoPlay = true)
     }
+
+    suspend fun transcribeVoicePromptWav(wavBytes: ByteArray): Result<String> =
+        withContext(DispatcherIO) {
+            aiSpeechToTextClient.transcribeWav(wavBytes, settingsManager.aiWaveSettings)
+        }
 
     override fun onCleared() {
         super.onCleared()

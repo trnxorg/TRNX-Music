@@ -73,6 +73,7 @@ import io.github.audiz.wave.WaveGenreFamilyGroup
 import io.github.audiz.wave.WaveManager
 import io.github.audiz.wave.WaveTitleFormatter
 import io.github.audiz.wave.ai.AiDailyWaveCard
+import io.github.audiz.wave.ai.rememberAiVoiceInput
 import io.github.audiz.wave.resolveWaveEngineSource
 
 internal data class WaveThemesUiState(
@@ -92,6 +93,7 @@ internal data class WaveThemesUiState(
     val canLoadCatalog: Boolean,
     val genreAffinity: Map<String, Int>,
     val isAiWaveReady: Boolean = false,
+    val hasAiCloudStt: Boolean = false,
     val isAiDailyWavesEnabled: Boolean = true,
     val isAiPlanningWave: Boolean = false,
     val aiDailyWaves: List<AiDailyWaveCard> = emptyList(),
@@ -108,6 +110,8 @@ internal data class WaveThemesActions(
     val onStartAiDailyWave: (card: AiDailyWaveCard) -> Unit = {},
     val onLoadAiDailyWaves: (forceRefresh: Boolean) -> Unit = {},
     val onOpenAiWaveSettings: () -> Unit = {},
+    val onTranscribeVoicePrompt: (suspend (ByteArray) -> Result<String>)? = null,
+    val onVoiceRecordingChanged: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -313,11 +317,23 @@ internal fun WaveThemesDialog(
                     )
                     if (state.isAiWaveReady && !isSearching) {
                         Spacer(Modifier.height(6.dp))
+                        val voiceInput = rememberAiVoiceInput(
+                            hasCloudStt = state.hasAiCloudStt,
+                            transcribeWav = actions.onTranscribeVoicePrompt,
+                            onResult = { recognized ->
+                                val clean = recognized.trim()
+                                if (clean.isNotEmpty()) {
+                                    aiPrompt = if (aiPrompt.isBlank()) clean else "${aiPrompt.trimEnd()} $clean"
+                                }
+                            },
+                            onRecordingStateChanged = actions.onVoiceRecordingChanged,
+                        )
                         AiWavePromptBox(
                             prompt = aiPrompt,
                             onPromptChange = { aiPrompt = it },
                             isPlanning = state.isAiPlanningWave,
                             requestFocusOnMount = state.initialFocusAiPrompt,
+                            voiceInput = voiceInput,
                             onSubmit = { text ->
                                 actions.onStartAiPromptWave(text)
                                 onDismiss()
