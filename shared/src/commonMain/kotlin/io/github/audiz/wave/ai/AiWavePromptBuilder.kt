@@ -101,14 +101,27 @@ object AiWavePromptBuilder {
         vibeNote: String?,
         userPrompt: String?,
     ): Pair<String, String> {
-        val system = """
-            You are a strict music batch reranker & off-vibe sanitizer.
-            Given CURRENT SESSION CONTEXT and numbered candidates (id|artist — title):
-            - pick: 8-12 best track IDs matching the mood & quality, ordered for smooth flow.
-            - drop: ONLY clear off-vibe, wrong-genre, or spam/low-quality upload IDs (0 to 8 IDs; return [] if all fit — DO NOT drop good tracks just to fill a quota! Tracks may remain neutral, in neither pick nor drop).
-            Return ONLY integer IDs present in the list. Output STRICT JSON only:
-            {"pick":[...],"drop":[...],"vibe":"3-5 word summary"}
-        """.trimIndent()
+        val hasTargetVibe = !userPrompt.isNullOrBlank() || !vibeNote.isNullOrBlank()
+        val system = if (hasTargetVibe) {
+            """
+                You are a strict music batch reranker & off-vibe sanitizer.
+                Given TARGET USER PROMPT / VIBE, CURRENT SESSION CONTEXT, and numbered candidates (id|artist — title):
+                - pick: up to 8 best track IDs matching the target prompt & quality, diverse across artists (NEVER pick more than 2 tracks by the same artist).
+                - drop: ONLY clear off-vibe, wrong-genre relative to TARGET, or spam/low-quality upload IDs (0 to 8 IDs; return [] if all fit).
+                Return ONLY integer IDs present in the list. Output STRICT JSON only:
+                {"pick":[...],"drop":[...],"vibe":"3-5 word summary"}
+            """.trimIndent()
+        } else {
+            // In regular multi-genre exploration, never narrow genres or drop legitimate studio tracks.
+            """
+                You are an upload-quality sanitizer for a multi-genre music wave exploring the user's taste.
+                CRITICAL RULE: Multiple different genres (rock, pop, synthwave, jazz, metal, ambient, indie) are INTENTIONAL — NEVER drop real studio songs just because they differ in genre from other candidates!
+                - drop: ONLY obvious spam or low-quality YouTube/SoundCloud uploads: slowed/sped-up/reverb TikTok edits, anime/game rap spam, unrelated drill/trap/phonk meme uploads, amateur covers/karaoke, fan mashups, podcasts, 1-hour mixes (0 to 8 IDs; return [] if all are legitimate songs).
+                - pick: ALWAYS return [] in exploration mode so genre diversity is preserved.
+                Return ONLY integer IDs present in the list. Output STRICT JSON only:
+                {"pick":[],"drop":[...],"vibe":"trash-filter"}
+            """.trimIndent()
+        }
 
         val user = buildString {
             if (!userPrompt.isNullOrBlank()) {
@@ -117,7 +130,7 @@ object AiWavePromptBuilder {
             if (!vibeNote.isNullOrBlank()) {
                 appendLine("TARGET VIBE: ${vibeNote.trim()}")
             }
-            if (timeline.isNotEmpty()) {
+            if (hasTargetVibe && timeline.isNotEmpty()) {
                 appendLine("CURRENT SESSION CONTEXT:")
                 for (entry in timeline.takeLast(8)) {
                     appendLine("${entry.verdict.name} | ${formatTrackLabel(entry.artist, entry.title)}")

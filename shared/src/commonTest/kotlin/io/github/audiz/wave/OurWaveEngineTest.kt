@@ -292,4 +292,98 @@ class OurWaveEngineTest {
         assertEquals(false, action.shouldRebuildTail)
         assertEquals(listOf("yt:soft1"), mood.snapshot().softAttentionAnchors.map { it.id })
     }
+
+    @Test
+    fun aiPickedTracksStillRespectArtistCapAndSpacing() {
+        val now = 1_765_000_000_000L
+        val profile = OurWaveRanker.buildTasteProfile(emptyList(), emptyMap(), now)
+        val candidates = buildList {
+            repeat(5) { i -> add(sampleTrack("yt:nw$i", "Nightwish", "Epic Song $i")) }
+            repeat(10) { i -> add(sampleTrack("yt:other$i", "Other Band $i", "Track $i")) }
+        }
+        val allNightwishPicked = (0 until 5).mapTo(HashSet()) { "yt:nw$it" }
+
+        for (mode in listOf(OurWaveMode.AI_PROMPT, OurWaveMode.PERSONAL)) {
+            val ranked = OurWaveRanker.rankAndDiversify(
+                candidates = candidates,
+                profile = profile,
+                mode = mode,
+                limit = 12,
+                aiPickedTrackIds = allNightwishPicked,
+                random = Random(13),
+            )
+            val nwIndices = ranked.mapIndexedNotNull { idx, t -> idx.takeIf { t.artists.first().name == "Nightwish" } }
+            assertTrue(nwIndices.size <= 2, "mode=$mode: не больше 2 треков одного артиста даже при AI pick: $nwIndices")
+            if (nwIndices.size == 2) {
+                assertTrue(nwIndices[1] - nwIndices[0] >= 6, "mode=$mode: интервал между повторами >= 6: $nwIndices")
+            }
+        }
+    }
+
+    @Test
+    fun skipStreakPersistsAcrossExploringShiftsAndKeepsSkippedArtistsCooled() {
+        val mood = OurWaveSessionMood()
+        val initialPositiveGen = mood.positiveMoodGeneration
+
+        val s1 = mood.onTrackOutcome(sampleTrack("yt:s1", "Schiller", "Track 1"), 10_000L, 210_000L, completed = false)
+        assertEquals(1, s1.triggeredSkipStreak)
+        assertEquals(1, mood.totalSkipStreak)
+
+        // 2-й скип в EXPLORING запускает rebuild, но непрерывная серия скипов сохраняется для порога AI recovery (>= 3).
+        val s2 = mood.onTrackOutcome(sampleTrack("yt:s2", "Nightwish", "Track 2"), 12_000L, 210_000L, completed = false)
+        assertTrue(s2.shouldRebuildTail)
+        assertEquals(2, s2.triggeredSkipStreak)
+        assertEquals(2, mood.totalSkipStreak)
+
+        val s3 = mood.onTrackOutcome(sampleTrack("yt:s3", "Timecop1983", "Track 3"), 8_000L, 210_000L, completed = false)
+        assertEquals(3, s3.triggeredSkipStreak)
+        assertEquals(3, mood.totalSkipStreak)
+
+        val s4 = mood.onTrackOutcome(sampleTrack("yt:s4", "Marvel83", "Track 4"), 9_000L, 210_000L, completed = false)
+        assertTrue(s4.shouldRebuildTail)
+        assertEquals(4, s4.triggeredSkipStreak)
+
+        val s5 = mood.onTrackOutcome(sampleTrack("yt:s5", "Gunship", "Track 5"), 7_000L, 210_000L, completed = false)
+        assertEquals(5, s5.triggeredSkipStreak)
+        assertEquals(initialPositiveGen, mood.positiveMoodGeneration)
+        assertTrue(
+            "schiller" in mood.snapshot().cooledArtists,
+            "Скипнутый артист должен оставаться охлаждённым минимум 5 скипов: ${mood.snapshot().cooledArtists}",
+        )
+
+        mood.applyAiRecovery(avoidGenres = setOf("synthwave"), switchCluster = true)
+        assertEquals(0, mood.totalSkipStreak)
+        assertTrue(mood.positiveMoodGeneration > initialPositiveGen)
+    }
+
+    @Test
+    fun selectDiverseSeedsSkipsSoftLikeWhenDisabledAndAvoidsCooledArtists() {
+        val now = 1_765_000_000_000L
+        val twoYearsMs = 730L * 86_400_000L
+        val likes = listOf(
+            LikedTrackEntry(key = "schiller::t1", artist = "Schiller", title = "Fresh 1", genre = "electronic", likedAt = now),
+            LikedTrackEntry(key = "roxette::t1", artist = "Roxette", title = "Classic 1", genre = "poprock", likedAt = now - twoYearsMs),
+            LikedTrackEntry(key = "garbage::t1", artist = "Garbage", title = "Classic 2", genre = "rock", likedAt = now - twoYearsMs),
+            LikedTrackEntry(key = "miles::t1", artist = "Miles Davis", title = "Classic 3", genre = "jazz", likedAt = now - twoYearsMs),
+        )
+        val softLike = sampleTrack("yt:soft_ksia", "Keep Shelly in Athens", "In Love With Dusk")
+
+        val seeds = OurWaveRanker.selectDiverseSeeds(
+            likes = likes,
+            historyFallback = emptyList(),
+            maxSeeds = 3,
+            nowMs = now,
+            avoidArtists = setOf("schiller"),
+            preferDistinctGenres = true,
+            softLikeSeeds = listOf(softLike),
+            allowSoftLikeSeed = false,
+            random = Random(42),
+        )
+        assertEquals(3, seeds.size)
+        val seedArtists = seeds.map { it.artists.first().name }.toSet()
+        assertTrue("Keep Shelly in Athens" !in seedArtists)
+        assertTrue("Schiller" !in seedArtists, "Охлаждённый артист не должен пробиваться в сиды: $seedArtists")
+        assertTrue("Roxette" in seedArtists)
+        assertTrue("Garbage" in seedArtists)
+    }
 }

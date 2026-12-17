@@ -20,6 +20,7 @@ data class SessionMoodAction(
     val shouldRebuildTail: Boolean = false,
     val dropOriginSeedId: String? = null,
     val reason: String? = null,
+    val triggeredSkipStreak: Int = 0,
 )
 
 data class OurWaveSessionSnapshot(
@@ -75,7 +76,13 @@ internal class OurWaveSessionMood {
         private set
     var consecutiveMoodSkips: Int = 0
         private set
+    // Непрерывная серия скипов до первого положительного/нейтрального трека (не сбрасывается на промежуточных rebuild).
+    var totalSkipStreak: Int = 0
+        private set
     var generation: Long = 0L
+        private set
+    // Меняется только при сбросе, AI-recovery или позитивном/нейтральном отклике — не инвалидирует rebuild на очередном скипе.
+    var positiveMoodGeneration: Long = 0L
         private set
 
     val phase: WaveMoodPhase
@@ -95,8 +102,10 @@ internal class OurWaveSessionMood {
 
     fun reset() {
         generation++
+        positiveMoodGeneration++
         moodConfidence = 0f
         consecutiveMoodSkips = 0
+        totalSkipStreak = 0
         weightedAnchors.clear()
         genreWeights.clear()
         cooledArtistWeights.clear()
@@ -108,7 +117,9 @@ internal class OurWaveSessionMood {
 
     fun applyAiRecovery(avoidGenres: Set<String>, switchCluster: Boolean) {
         generation++
+        positiveMoodGeneration++
         consecutiveMoodSkips = 0
+        totalSkipStreak = 0
         if (switchCluster) {
             moodConfidence = 0f
             weightedAnchors.clear()
@@ -165,8 +176,10 @@ internal class OurWaveSessionMood {
             }
             TrackListenVerdict.NEUTRAL -> {
                 generation++
+                positiveMoodGeneration++
                 decayAll(NEUTRAL_DECAY)
                 consecutiveMoodSkips = 0
+                totalSkipStreak = 0
                 moodConfidence = (moodConfidence + 0.12f).coerceAtMost(1.0f)
                 recordWeightedTrack(track, targetWeight = 0.52f, genreDelta = 0.45f, yearWeight = 0.50f)
                 SessionMoodAction()
@@ -179,8 +192,9 @@ internal class OurWaveSessionMood {
                     moodConfidence >= LOCK_CONFIDENCE_THRESHOLD -> 3
                     else -> 2
                 }
-                decayAll(SKIP_DECAY)
+                decayAll(anchorFactor = SKIP_DECAY, negativeFactor = COOLED_SKIP_DECAY)
                 consecutiveMoodSkips++
+                totalSkipStreak++
                 moodConfidence = (moodConfidence - 0.25f).coerceAtLeast(0f)
 
                 val normId = normalizeCanonicalTrackId(track.id)
@@ -204,6 +218,7 @@ internal class OurWaveSessionMood {
 
                 if (consecutiveMoodSkips >= requiredSkipsForShift) {
                     val skippedCount = consecutiveMoodSkips
+                    val streakSnapshot = totalSkipStreak
                     for ((anchorId, _) in weightedAnchors) {
                         addRejectedSeed(anchorId)
                         trackOriginSeeds[anchorId]?.let(::addRejectedSeed)
@@ -218,15 +233,17 @@ internal class OurWaveSessionMood {
                         shouldRebuildTail = true,
                         dropOriginSeedId = originSeed,
                         reason = "смена настроения после $skippedCount скипов",
+                        triggeredSkipStreak = streakSnapshot,
                     )
                 } else if (originSeed != null && seedSkips >= 2) {
                     SessionMoodAction(
                         shouldRebuildTail = false,
                         dropOriginSeedId = originSeed,
                         reason = "убран кластер после 2 скипов",
+                        triggeredSkipStreak = totalSkipStreak,
                     )
                 } else {
-                    SessionMoodAction()
+                    SessionMoodAction(triggeredSkipStreak = totalSkipStreak)
                 }
             }
         }
@@ -270,9 +287,11 @@ internal class OurWaveSessionMood {
 
     private fun applyPositiveVibe(track: FullTrackInfo, liked: Boolean, reason: String): SessionMoodAction {
         generation++
+        positiveMoodGeneration++
         val wasLocked = phase == WaveMoodPhase.LOCKED
         decayAll(STEP_DECAY)
         consecutiveMoodSkips = 0
+        totalSkipStreak = 0
         moodConfidence = (moodConfidence + if (liked) 0.55f else 0.45f).coerceAtMost(1.0f)
         recordWeightedTrack(
             track = track,
@@ -324,11 +343,11 @@ internal class OurWaveSessionMood {
         }
     }
 
-    private fun decayAll(factor: Float) {
+    private fun decayAll(anchorFactor: Float, negativeFactor: Float = anchorFactor) {
         val anchorIt = weightedAnchors.entries.iterator()
         while (anchorIt.hasNext()) {
             val entry = anchorIt.next()
-            entry.value.weight *= factor
+            entry.value.weight *= anchorFactor
             if (entry.value.weight < MIN_WEIGHT_CUTOFF) {
                 anchorIt.remove()
             }
@@ -336,6 +355,7 @@ internal class OurWaveSessionMood {
         val genreIt = genreWeights.entries.iterator()
         while (genreIt.hasNext()) {
             val entry = genreIt.next()
+            val factor = if (entry.value < 0f) negativeFactor else anchorFactor
             entry.setValue(entry.value * factor)
             if (abs(entry.value) < MIN_WEIGHT_CUTOFF) {
                 genreIt.remove()
@@ -344,7 +364,7 @@ internal class OurWaveSessionMood {
         val cooledIt = cooledArtistWeights.entries.iterator()
         while (cooledIt.hasNext()) {
             val entry = cooledIt.next()
-            entry.setValue(entry.value * factor)
+            entry.setValue(entry.value * negativeFactor)
             if (entry.value < MIN_WEIGHT_CUTOFF) {
                 cooledIt.remove()
             }
@@ -352,7 +372,7 @@ internal class OurWaveSessionMood {
         val yearIt = weightedYears.iterator()
         while (yearIt.hasNext()) {
             val item = yearIt.next()
-            item.weight *= factor
+            item.weight *= anchorFactor
             if (item.weight < MIN_WEIGHT_CUTOFF) {
                 yearIt.remove()
             }
@@ -380,6 +400,7 @@ internal class OurWaveSessionMood {
         const val STEP_DECAY = 0.78f
         const val NEUTRAL_DECAY = 0.82f
         const val SKIP_DECAY = 0.65f
+        const val COOLED_SKIP_DECAY = 0.85f
         const val MIN_WEIGHT_CUTOFF = 0.12f
         const val STRONG_ANCHOR_THRESHOLD = 0.60f
         const val ACTIVE_GENRE_THRESHOLD = 0.25f

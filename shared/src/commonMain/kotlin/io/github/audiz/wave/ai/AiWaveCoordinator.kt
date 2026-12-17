@@ -12,6 +12,7 @@ import io.github.audiz.ai.LlmFallbackRouter
 import io.github.audiz.ai.LlmTaskProfile
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.currentTimeMillis
+import io.github.audiz.external.normalizeCanonicalTrackId
 import io.github.audiz.likes.LikedTracksStore
 import io.github.audiz.likes.normalizeTrackTastePart
 import io.github.audiz.localTimezoneOffsetMs
@@ -70,10 +71,16 @@ internal class AiWaveCoordinator(
         private set
     var lastAiNotice by mutableStateOf<String?>(null)
         private set
+    private var lastRegularSanitizeAtMs: Long = 0L
 
-    fun clearCooldowns() = router.clearCooldowns()
+    fun clearCooldowns() {
+        router.clearCooldowns()
+        lastRegularSanitizeAtMs = 0L
+    }
 
     fun isReady(): Boolean = getSettings().isReady
+
+    fun isSkipRecoveryReady(): Boolean = getSettings().let { it.isReady && it.enableSkipRecovery }
 
     suspend fun planWaveFromPrompt(userPrompt: String): Result<AiWaveSessionContext> {
         val cleanPrompt = userPrompt.trim()
@@ -242,6 +249,14 @@ internal class AiWaveCoordinator(
         if (!shouldRun) {
             return AiSanitizeOutcome(candidates, droppedCount = 0, pickedCount = 0, applied = false)
         }
+        // Throttle trash-filter calls in regular wave so rapid skipping never exhausts provider RPM limits.
+        val now = nowMs()
+        if (aiContext == null && lastRegularSanitizeAtMs > 0L && (now - lastRegularSanitizeAtMs) < REGULAR_SANITIZE_COOLDOWN_MS) {
+            return AiSanitizeOutcome(candidates, droppedCount = 0, pickedCount = 0, applied = false)
+        }
+        if (aiContext == null) {
+            lastRegularSanitizeAtMs = now
+        }
 
         val cappedCandidates = candidates.take(MAX_SANITIZE_CANDIDATES)
         val overflowCandidates = if (candidates.size > MAX_SANITIZE_CANDIDATES) {
@@ -276,11 +291,15 @@ internal class AiWaveCoordinator(
             null
         } ?: return AiSanitizeOutcome(candidates, droppedCount = 0, pickedCount = 0, applied = false)
 
+        // Only allow AI picks to bias ranking in explicit AI waves; in regular exploration keep pure trash-filter.
+        val effectiveResponse = if (aiContext == null) routed.value.copy(pick = emptyList()) else routed.value
         val applied = AiWaveRerankApplier.apply(
             candidates = cappedCandidates,
-            response = routed.value,
-            promotePickedToFront = aiContext != null || sessionMood.phase == WaveMoodPhase.EXPLORING,
+            response = effectiveResponse,
+            promotePickedToFront = false,
         )
+        val pickedIds = applied.pickedTracks
+            .mapTo(HashSet()) { normalizeCanonicalTrackId(it.id) }
         traceLogger?.recordAiSanitize(
             AiSanitizeTrace(
                 ts = nowMs(),
@@ -295,7 +314,7 @@ internal class AiWaveCoordinator(
                 inputCount = cappedCandidates.size,
                 pickedCount = applied.pickedCount,
                 droppedCount = applied.droppedCount,
-                vibe = routed.value.vibe?.takeIf { it.isNotBlank() },
+                vibe = effectiveResponse.vibe?.takeIf { it.isNotBlank() },
                 picked = applied.pickedTracks.take(8).map(::formatTrackLabel),
                 dropped = applied.droppedTracks.take(8).map(::formatTrackLabel),
             )
@@ -303,13 +322,14 @@ internal class AiWaveCoordinator(
         AppLogger.i(
             TAG,
             "AI-санитар (${routed.response.providerLabel}): pick=${applied.pickedCount}, drop=${applied.droppedCount} " +
-                "из ${cappedCandidates.size}${routed.value.vibe?.let { ", vibe='$it'" }.orEmpty()}",
+                "из ${cappedCandidates.size}${effectiveResponse.vibe?.let { ", vibe='$it'" }.orEmpty()}",
         )
         return AiSanitizeOutcome(
             tracks = applied.tracks + overflowCandidates,
             droppedCount = applied.droppedCount,
             pickedCount = applied.pickedCount,
-            vibe = routed.value.vibe,
+            pickedTrackIds = pickedIds,
+            vibe = effectiveResponse.vibe,
             providerLabel = routed.response.providerLabel,
             applied = true,
         )
@@ -617,6 +637,7 @@ internal class AiWaveCoordinator(
         const val MAX_SANITIZE_CANDIDATES = 35
         const val PLAN_TIMEOUT_MS = 10_000L
         const val SANITIZE_TIMEOUT_MS = 6_000L
+        const val REGULAR_SANITIZE_COOLDOWN_MS = 25_000L
         const val RECOVERY_TIMEOUT_MS = 7_000L
         const val DAILY_WAVES_TIMEOUT_MS = 14_000L
         val EXPLICIT_NEGATION_REGEX = Regex("(^|\\s)(без|кроме|исключи|убери|without|except|no\\s)", RegexOption.IGNORE_CASE)

@@ -100,6 +100,7 @@ data class AiSanitizeOutcome(
     val tracks: List<FullTrackInfo>,
     val droppedCount: Int,
     val pickedCount: Int,
+    val pickedTrackIds: Set<String> = emptySet(),
     val vibe: String? = null,
     val providerLabel: String? = null,
     val applied: Boolean = false,

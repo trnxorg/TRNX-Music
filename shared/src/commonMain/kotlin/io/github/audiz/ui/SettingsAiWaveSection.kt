@@ -182,7 +182,7 @@ internal fun WaveAiSettings(state: SettingsState, actions: SettingsActions) {
             )
             AiFeatureToggleRow(
                 title = "AI-санитар пула",
-                description = "Отсеивает явный оффтоп и мусор из YouTube в ИИ-волне и фазе подбора",
+                description = "Отсеивает мусор из YouTube/SoundCloud (каверы, slowed, спам) и подбирает треки под запрос в ИИ-волне",
                 checked = ai.enableBatchSanitizer,
                 onCheckedChange = actions.onToggleAiBatchSanitizer,
             )

@@ -1,6 +1,8 @@
 package io.github.audiz.wave.ai
 
 import io.github.audiz.likes.LikedTrackEntry
+import io.github.audiz.models.FullArtistInfo
+import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.player.TrackPlayStatEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -59,5 +61,36 @@ class AiWavePromptBuilderTest {
         assertTrue(digest.contains("Neon Nox & Shades of Thunder — Into the Storm"))
         assertFalse(digest.contains("Neon Nox, Shades of Thunder - Into the Storm"))
         assertTrue(digest.contains("Often skipped: Roxette — Listen To Your Heart"))
+    }
+
+    @Test
+    fun batchSanitizerPromptSplitsTrashFilterAndTargetVibeModes() {
+        val timeline = listOf(
+            AiTimelineEntry("yt:1", "Nightwish", "Nemo", AiTimelineVerdict.SKIP),
+        )
+        val candidates = listOf(
+            FullTrackInfo(id = "yt:a", title = "The Look", artists = listOf(FullArtistInfo(0L, "Roxette"))),
+            FullTrackInfo(id = "yt:b", title = "Naruto Rap (Slowed + Reverb)", artists = listOf(FullArtistInfo(0L, "AnimeTrap"))),
+        )
+
+        val (exploreSys, exploreUsr) = AiWavePromptBuilder.buildBatchSanitizerPrompts(
+            timeline = timeline,
+            candidates = candidates,
+            vibeNote = null,
+            userPrompt = null,
+        )
+        assertTrue(exploreSys.contains("NEVER drop real studio songs"))
+        assertTrue(exploreSys.contains("\"pick\":[]"))
+        assertFalse(exploreUsr.contains("CURRENT SESSION CONTEXT"))
+
+        val (aiSys, aiUsr) = AiWavePromptBuilder.buildBatchSanitizerPrompts(
+            timeline = timeline,
+            candidates = candidates,
+            vibeNote = "nostalgic 90s pop rock",
+            userPrompt = "Поп-рок 90-х для дороги",
+        )
+        assertTrue(aiSys.contains("NEVER pick more than 2 tracks by the same artist"))
+        assertTrue(aiUsr.contains("TARGET USER PROMPT: Поп-рок 90-х для дороги"))
+        assertTrue(aiUsr.contains("CURRENT SESSION CONTEXT"))
     }
 }
