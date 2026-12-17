@@ -9,6 +9,8 @@ object AiWaveRerankApplier {
         val tracks: List<FullTrackInfo>,
         val droppedCount: Int,
         val pickedCount: Int,
+        val pickedTracks: List<FullTrackInfo> = emptyList(),
+        val droppedTracks: List<FullTrackInfo> = emptyList(),
     )
 
     fun apply(
@@ -23,11 +25,8 @@ object AiWaveRerankApplier {
         // Never allow a track to be both picked and dropped, and guard against models dropping the whole pool.
         val rawDrops = response.drop.filter { it in 1..size && it !in pickSet }.distinct()
         val maxAllowedDrops = ((size * 0.65f).toInt()).coerceAtLeast(1).coerceAtMost(size - 1)
-        val dropSet = if (rawDrops.size <= maxAllowedDrops) {
-            rawDrops.toHashSet()
-        } else {
-            rawDrops.take(maxAllowedDrops).toHashSet()
-        }
+        val dropList = if (rawDrops.size <= maxAllowedDrops) rawDrops else rawDrops.take(maxAllowedDrops)
+        val dropSet = dropList.toHashSet()
 
         val ordered = ArrayList<FullTrackInfo>(size)
         if (promotePickedToFront && validPicks.isNotEmpty()) {
@@ -48,10 +47,15 @@ object AiWaveRerankApplier {
             }
         }
 
+        val droppedItems = if (ordered.isEmpty()) emptyList() else dropList.map { candidates[it - 1] }
+        val pickedItems = validPicks.map { candidates[it - 1] }
+
         return AppliedResult(
             tracks = ordered.ifEmpty { candidates },
-            droppedCount = if (ordered.isEmpty()) 0 else dropSet.size,
-            pickedCount = validPicks.size,
+            droppedCount = droppedItems.size,
+            pickedCount = pickedItems.size,
+            pickedTracks = pickedItems,
+            droppedTracks = droppedItems,
         )
     }
 

@@ -85,6 +85,89 @@ internal data class WaveOutcomeTrace(
     val cooledArtists: List<String> = emptyList(),
 )
 
+@Serializable
+internal data class AiPlanTrace(
+    val event: String = "ai_plan",
+    val ts: Long,
+    val source: String,
+    val prompt: String,
+    val title: String,
+    val provider: String,
+    val model: String = "",
+    val latencyMs: Long = 0L,
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val fallbackAttempts: Int = 0,
+    val historyWindow: String? = null,
+    val historyResolvedCount: Int = 0,
+    val vibeNote: String? = null,
+    val seedQueries: List<String> = emptyList(),
+    val resolvedSeeds: List<String> = emptyList(),
+    val avoidGenres: List<String> = emptyList(),
+)
+
+@Serializable
+internal data class AiSanitizeTrace(
+    val event: String = "ai_sanitize",
+    val ts: Long,
+    val mode: String,
+    val phase: String,
+    val provider: String,
+    val model: String = "",
+    val latencyMs: Long = 0L,
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val fallbackAttempts: Int = 0,
+    val inputCount: Int = 0,
+    val pickedCount: Int = 0,
+    val droppedCount: Int = 0,
+    val vibe: String? = null,
+    val picked: List<String> = emptyList(),
+    val dropped: List<String> = emptyList(),
+)
+
+@Serializable
+internal data class AiRecoveryTrace(
+    val event: String = "ai_recovery",
+    val ts: Long,
+    val provider: String,
+    val model: String = "",
+    val latencyMs: Long = 0L,
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val fallbackAttempts: Int = 0,
+    val strategy: String,
+    val diagnosis: String = "",
+    val targetVibe: String? = null,
+    val pivotSeeds: List<String> = emptyList(),
+    val resolvedSeeds: List<String> = emptyList(),
+    val avoidGenres: List<String> = emptyList(),
+)
+
+@Serializable
+internal data class AiDailyWavesTrace(
+    val event: String = "ai_daily",
+    val ts: Long,
+    val provider: String,
+    val model: String = "",
+    val latencyMs: Long = 0L,
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val fallbackAttempts: Int = 0,
+    val cardTitles: List<String> = emptyList(),
+)
+
+@Serializable
+internal data class AiErrorTrace(
+    val event: String = "ai_error",
+    val ts: Long,
+    val task: String,
+    val provider: String,
+    val model: String = "",
+    val httpStatus: Int? = null,
+    val reason: String,
+)
+
 internal class OurWaveTraceLogger(
     private val scope: CoroutineScope,
     private val getMusicStoragePath: () -> String,
@@ -133,6 +216,26 @@ internal class OurWaveTraceLogger(
 
     fun recordOutcome(trace: WaveOutcomeTrace) {
         enqueueLine(compactJson.encodeToString(WaveOutcomeTrace.serializer(), trace))
+    }
+
+    fun recordAiPlan(trace: AiPlanTrace) {
+        enqueueLine(compactJson.encodeToString(AiPlanTrace.serializer(), trace))
+    }
+
+    fun recordAiSanitize(trace: AiSanitizeTrace) {
+        enqueueLine(compactJson.encodeToString(AiSanitizeTrace.serializer(), trace))
+    }
+
+    fun recordAiRecovery(trace: AiRecoveryTrace) {
+        enqueueLine(compactJson.encodeToString(AiRecoveryTrace.serializer(), trace))
+    }
+
+    fun recordAiDailyWaves(trace: AiDailyWavesTrace) {
+        enqueueLine(compactJson.encodeToString(AiDailyWavesTrace.serializer(), trace))
+    }
+
+    fun recordAiError(trace: AiErrorTrace) {
+        enqueueLine(compactJson.encodeToString(AiErrorTrace.serializer(), trace))
     }
 
     private fun enqueueLine(jsonLine: String) {
@@ -199,7 +302,7 @@ internal class OurWaveTraceLogger(
     companion object {
         private const val TAG = "OurWaveTraceLogger"
         private const val FILE_NAME = "ourwave_trace.jsonl"
-        internal const val MAX_LINES = 1_500
+        internal const val MAX_LINES = 2_000
 
         private val compactJson = Json {
             ignoreUnknownKeys = true

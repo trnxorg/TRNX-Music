@@ -169,6 +169,14 @@ internal fun TasteStatisticsContent(
             }
         }
 
+        // 2б. ИИ-волна в цифрах (телеметрия из общего трейса)
+        if (data.aiTelemetry.hasAnyActivity) {
+            AiWaveTelemetryCard(
+                ai = data.aiTelemetry,
+                accent = accent,
+            )
+        }
+
         // 3. Эпохи (Десятилетия)
         if (data.decades.size >= 2) {
             StatsCardContainer(title = "Эпохи", icon = Icons.Filled.History) {
@@ -322,7 +330,7 @@ internal fun TasteStatisticsContent(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Выгружает граф схожести, статистику треков и последние события Нашей Волны в один JSON-файл (без токенов и путей к файлам) — удобно для анализа подбора треков.",
+                    text = "Выгружает граф схожести, статистику треков, события Нашей Волны и телеметрию ИИ-волны в один JSON-файл (без ключей и путей к файлам) — удобно для анализа подбора треков.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -438,11 +446,120 @@ private fun StatPillBadge(text: String) {
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
             .padding(horizontal = 8.dp, vertical = 4.dp),
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiWaveTelemetryCard(
+    ai: AiWaveTelemetrySummary,
+    accent: Color,
+) {
+    val colors = MaterialTheme.colorScheme
+    StatsCardContainer(title = "ИИ-волна в цифрах", icon = Icons.Filled.AutoAwesome) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val hitRateBars = buildList {
+                ai.aiWaveHitRatePercent?.let { add(Triple("ИИ-волна", it, accent)) }
+                ai.postSanitizeHitRatePercent?.let { add(Triple("После санитара", it, accent.copy(alpha = 0.72f))) }
+                ai.postRecoveryHitRatePercent?.let { add(Triple("После 3 скипов", it, colors.secondary)) }
+            }
+            if (hitRateBars.isNotEmpty()) {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    if (maxWidth < 340.dp && hitRateBars.size >= 3) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            hitRateBars.forEach { (label, pct, barColor) ->
+                                WavePhaseMiniBar(
+                                    label = label,
+                                    percent = pct,
+                                    barColor = barColor,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            hitRateBars.forEach { (label, pct, barColor) ->
+                                WavePhaseMiniBar(
+                                    label = label,
+                                    percent = pct,
+                                    barColor = barColor,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (ai.totalCalls > 0) StatPillBadge("Запросов: ${ai.totalCalls}")
+                if (ai.totalTokens > 0) StatPillBadge("Токены: ${formatCompactTokens(ai.totalTokens)}")
+                if (ai.avgLatencyMs > 0L) StatPillBadge("Отклик: ~${ai.avgLatencyMs}\u00A0мс")
+                if (ai.totalDroppedTracks > 0) StatPillBadge("Отсеяно: ${ai.totalDroppedTracks}")
+                if (ai.totalPickedTracks > 0) StatPillBadge("Поднято: ${ai.totalPickedTracks}")
+                if (ai.recoveryCalls > 0) StatPillBadge("Смен кластера: ${ai.recoveryCalls}")
+                if (ai.dailyCardLaunches > 0) StatPillBadge("Волн дня: ${ai.dailyCardLaunches}")
+                if (ai.fallbackSwitches > 0) StatPillBadge("Fallback: ${ai.fallbackSwitches}")
+                if (ai.errorCount > 0) StatPillBadge("Ошибок: ${ai.errorCount}")
+            }
+
+            if (ai.providers.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ai.providers.forEach { p ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.surfaceVariant.copy(alpha = 0.45f))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = p.provider,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            Text(
+                                text = buildString {
+                                    append("${p.calls}\u00A0зап.")
+                                    if (p.avgLatencyMs > 0L) append(" · ${p.avgLatencyMs}\u00A0мс")
+                                    if (p.totalTokens > 0) append(" · ${formatCompactTokens(p.totalTokens)}")
+                                    if (p.errors > 0) append(" · ${p.errors}\u00A0ош.")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (p.errors > 0 && p.calls == 0) colors.error else colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatCompactTokens(tokens: Int): String = when {
+    tokens >= 1_000_000 -> "${((tokens / 100_000.0).toInt()) / 10.0}M"
+    tokens >= 10_000 -> "${tokens / 1_000}k"
+    tokens >= 1_000 -> "${((tokens / 100.0).toInt()) / 10.0}k"
+    else -> "$tokens"
 }
 
 @Composable

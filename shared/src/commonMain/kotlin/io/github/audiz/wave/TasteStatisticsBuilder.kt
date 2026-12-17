@@ -55,6 +55,41 @@ data class TasteSourceStat(
     val share: Float,
 )
 
+@Serializable
+data class AiProviderTelemetryStat(
+    val provider: String,
+    val calls: Int = 0,
+    val errors: Int = 0,
+    val totalTokens: Int = 0,
+    val avgLatencyMs: Long = 0L,
+)
+
+@Serializable
+data class AiWaveTelemetrySummary(
+    val totalCalls: Int = 0,
+    val planCalls: Int = 0,
+    val sanitizeCalls: Int = 0,
+    val recoveryCalls: Int = 0,
+    val dailyCalls: Int = 0,
+    val dailyCardLaunches: Int = 0,
+    val fallbackSwitches: Int = 0,
+    val errorCount: Int = 0,
+    val totalTokens: Int = 0,
+    val avgLatencyMs: Long = 0L,
+    val totalPickedTracks: Int = 0,
+    val totalDroppedTracks: Int = 0,
+    val aiWaveHitRatePercent: Int? = null,
+    val aiWaveEvaluatedTracks: Int = 0,
+    val postSanitizeHitRatePercent: Int? = null,
+    val postSanitizeEvaluatedTracks: Int = 0,
+    val postRecoveryHitRatePercent: Int? = null,
+    val postRecoveryEvaluatedTracks: Int = 0,
+    val providers: List<AiProviderTelemetryStat> = emptyList(),
+) {
+    val hasAnyActivity: Boolean
+        get() = totalCalls > 0 || dailyCardLaunches > 0 || errorCount > 0 || aiWaveEvaluatedTracks > 0
+}
+
 data class TasteStatisticsSnapshot(
     val totalTrackedTracks: Int = 0,
     val totalCompletedPlays: Int = 0,
@@ -77,6 +112,7 @@ data class TasteStatisticsSnapshot(
     val topArtists: List<TasteArtistStat> = emptyList(),
     val topTracks: List<TasteTrackStat> = emptyList(),
     val topSoftLikedTracks: List<TasteTrackStat> = emptyList(),
+    val aiTelemetry: AiWaveTelemetrySummary = AiWaveTelemetrySummary(),
 )
 
 @Serializable
@@ -117,8 +153,9 @@ data class OurWaveSanitizedTrackStat(
 
 @Serializable
 data class OurWaveDiagnosticExport(
-    val version: Int = 1,
+    val version: Int = 2,
     val summary: OurWaveDiagnosticSummary,
+    val aiSummary: AiWaveTelemetrySummary? = null,
     val similarityEdges: Map<String, Map<String, Float>> = emptyMap(),
     val trackStats: List<OurWaveSanitizedTrackStat> = emptyList(),
     val traceEvents: List<String> = emptyList(),
@@ -375,7 +412,7 @@ object TasteStatisticsBuilder {
             )
         }
 
-        // Метрики Нашей Волны из трейса (EXPLORING vs LOCKED + Time-to-Vibe)
+        // Метрики Нашей Волны и ИИ-волны из единого трейса (EXPLORING vs LOCKED + Time-to-Vibe + AI telemetry)
         var lockedTotal = 0
         var lockedPositive = 0
         var exploringTotal = 0
@@ -385,9 +422,58 @@ object TasteStatisticsBuilder {
         var currentSessionSkips = 0
         var sessionHitFound = false
         var lastEventTs = 0L
+        var currentSessionMode: String? = null
+
+        var aiPlanCalls = 0
+        var aiSanitizeCalls = 0
+        var aiRecoveryCalls = 0
+        var aiDailyCalls = 0
+        var aiDailyCardLaunches = 0
+        var aiFallbackSwitches = 0
+        var aiErrorCount = 0
+        var aiTotalTokens = 0
+        var aiTotalLatencyMs = 0L
+        var aiLatencySamples = 0
+        var aiTotalPicked = 0
+        var aiTotalDropped = 0
+        var aiWaveTotal = 0
+        var aiWavePositive = 0
+        var postSanitizeWindow = 0
+        var postSanitizeTotal = 0
+        var postSanitizePositive = 0
+        var postRecoveryWindow = 0
+        var postRecoveryTotal = 0
+        var postRecoveryPositive = 0
+
+        data class ProviderAcc(
+            var calls: Int = 0,
+            var errors: Int = 0,
+            var totalTokens: Int = 0,
+            var totalLatencyMs: Long = 0L,
+            var latencySamples: Int = 0,
+        )
+        val providerAccs = LinkedHashMap<String, ProviderAcc>()
+
+        fun recordAiCall(provider: String, latencyMs: Long, tokens: Int, fallbacks: Int) {
+            aiTotalTokens += tokens.coerceAtLeast(0)
+            aiFallbackSwitches += fallbacks.coerceAtLeast(0)
+            if (latencyMs > 0L) {
+                aiTotalLatencyMs += latencyMs
+                aiLatencySamples++
+            }
+            if (provider.isNotBlank() && provider != "daily_cache") {
+                val acc = providerAccs.getOrPut(provider) { ProviderAcc() }
+                acc.calls++
+                acc.totalTokens += tokens.coerceAtLeast(0)
+                if (latencyMs > 0L) {
+                    acc.totalLatencyMs += latencyMs
+                    acc.latencySamples++
+                }
+            }
+        }
 
         for (line in traceLines) {
-            if (!line.contains("\"event\":\"session_start\"") && !line.contains("\"event\":\"outcome\"")) continue
+            if (!line.contains("\"event\":\"")) continue
             try {
                 val obj = compactJson.parseToJsonElement(line).jsonObject
                 val event = obj["event"]?.jsonPrimitive?.content ?: continue
@@ -396,27 +482,103 @@ object TasteStatisticsBuilder {
                 if (isNewSession) {
                     currentSessionSkips = 0
                     sessionHitFound = false
+                    postSanitizeWindow = 0
+                    postRecoveryWindow = 0
+                    if (event == "session_start") {
+                        currentSessionMode = obj["mode"]?.jsonPrimitive?.content
+                    } else {
+                        currentSessionMode = null
+                    }
                 }
                 if (ts > 0L) lastEventTs = ts
-                if (event != "outcome") continue
 
-                totalOutcomes++
-                val phaseBefore = obj["phaseBefore"]?.jsonPrimitive?.content
-                val verdict = obj["verdict"]?.jsonPrimitive?.content
-                val isPositive = verdict == "POSITIVE_VIBE" || verdict == "LIKED"
-                if (phaseBefore == "LOCKED") {
-                    lockedTotal++
-                    if (isPositive) lockedPositive++
-                } else if (phaseBefore == "EXPLORING") {
-                    exploringTotal++
-                    if (isPositive) exploringPositive++
-                }
-                if (!sessionHitFound) {
-                    if (isPositive) {
-                        ttvValues.add(currentSessionSkips)
-                        sessionHitFound = true
-                    } else if (verdict == "SKIP_NOT_IN_MOOD") {
-                        currentSessionSkips++
+                when (event) {
+                    "outcome" -> {
+                        totalOutcomes++
+                        val phaseBefore = obj["phaseBefore"]?.jsonPrimitive?.content
+                        val verdict = obj["verdict"]?.jsonPrimitive?.content
+                        val isPositive = verdict == "POSITIVE_VIBE" || verdict == "LIKED"
+                        if (phaseBefore == "LOCKED") {
+                            lockedTotal++
+                            if (isPositive) lockedPositive++
+                        } else if (phaseBefore == "EXPLORING") {
+                            exploringTotal++
+                            if (isPositive) exploringPositive++
+                        }
+                        if (currentSessionMode == "AI_PROMPT") {
+                            aiWaveTotal++
+                            if (isPositive) aiWavePositive++
+                        }
+                        if (postSanitizeWindow > 0) {
+                            postSanitizeWindow--
+                            postSanitizeTotal++
+                            if (isPositive) postSanitizePositive++
+                        }
+                        if (postRecoveryWindow > 0) {
+                            postRecoveryWindow--
+                            postRecoveryTotal++
+                            if (isPositive) postRecoveryPositive++
+                        }
+                        if (!sessionHitFound) {
+                            if (isPositive) {
+                                ttvValues.add(currentSessionSkips)
+                                sessionHitFound = true
+                            } else if (verdict == "SKIP_NOT_IN_MOOD") {
+                                currentSessionSkips++
+                            }
+                        }
+                    }
+                    "ai_plan" -> {
+                        val source = obj["source"]?.jsonPrimitive?.content.orEmpty()
+                        val provider = obj["provider"]?.jsonPrimitive?.content.orEmpty()
+                        if (source == "daily_card" || provider == "daily_cache") {
+                            aiDailyCardLaunches++
+                        } else {
+                            aiPlanCalls++
+                            val latency = obj["latencyMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                            val pTok = obj["promptTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                            val cTok = obj["completionTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                            val fb = obj["fallbackAttempts"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                            recordAiCall(provider, latency, pTok + cTok, fb)
+                        }
+                    }
+                    "ai_sanitize" -> {
+                        aiSanitizeCalls++
+                        postSanitizeWindow = 3
+                        val provider = obj["provider"]?.jsonPrimitive?.content.orEmpty()
+                        val latency = obj["latencyMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                        val pTok = obj["promptTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        val cTok = obj["completionTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        val fb = obj["fallbackAttempts"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        aiTotalPicked += obj["pickedCount"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        aiTotalDropped += obj["droppedCount"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        recordAiCall(provider, latency, pTok + cTok, fb)
+                    }
+                    "ai_recovery" -> {
+                        aiRecoveryCalls++
+                        postRecoveryWindow = 3
+                        val provider = obj["provider"]?.jsonPrimitive?.content.orEmpty()
+                        val latency = obj["latencyMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                        val pTok = obj["promptTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        val cTok = obj["completionTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        val fb = obj["fallbackAttempts"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        recordAiCall(provider, latency, pTok + cTok, fb)
+                    }
+                    "ai_daily" -> {
+                        aiDailyCalls++
+                        val provider = obj["provider"]?.jsonPrimitive?.content.orEmpty()
+                        val latency = obj["latencyMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                        val pTok = obj["promptTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        val cTok = obj["completionTokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        val fb = obj["fallbackAttempts"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        recordAiCall(provider, latency, pTok + cTok, fb)
+                    }
+                    "ai_error" -> {
+                        aiErrorCount++
+                        val provider = obj["provider"]?.jsonPrimitive?.content.orEmpty()
+                        if (provider.isNotBlank()) {
+                            providerAccs.getOrPut(provider) { ProviderAcc() }.errors++
+                        }
                     }
                 }
             } catch (_: Throwable) {
@@ -439,6 +601,44 @@ object TasteStatisticsBuilder {
         } else {
             null
         }
+        val aiTotalCalls = aiPlanCalls + aiSanitizeCalls + aiRecoveryCalls + aiDailyCalls
+        val aiTelemetry = AiWaveTelemetrySummary(
+            totalCalls = aiTotalCalls,
+            planCalls = aiPlanCalls,
+            sanitizeCalls = aiSanitizeCalls,
+            recoveryCalls = aiRecoveryCalls,
+            dailyCalls = aiDailyCalls,
+            dailyCardLaunches = aiDailyCardLaunches,
+            fallbackSwitches = aiFallbackSwitches,
+            errorCount = aiErrorCount,
+            totalTokens = aiTotalTokens,
+            avgLatencyMs = if (aiLatencySamples > 0) aiTotalLatencyMs / aiLatencySamples else 0L,
+            totalPickedTracks = aiTotalPicked,
+            totalDroppedTracks = aiTotalDropped,
+            aiWaveHitRatePercent = if (aiWaveTotal >= 3) {
+                ((aiWavePositive.toDouble() / aiWaveTotal.toDouble()) * 100.0).roundToInt()
+            } else null,
+            aiWaveEvaluatedTracks = aiWaveTotal,
+            postSanitizeHitRatePercent = if (postSanitizeTotal >= 3) {
+                ((postSanitizePositive.toDouble() / postSanitizeTotal.toDouble()) * 100.0).roundToInt()
+            } else null,
+            postSanitizeEvaluatedTracks = postSanitizeTotal,
+            postRecoveryHitRatePercent = if (postRecoveryTotal >= 3) {
+                ((postRecoveryPositive.toDouble() / postRecoveryTotal.toDouble()) * 100.0).roundToInt()
+            } else null,
+            postRecoveryEvaluatedTracks = postRecoveryTotal,
+            providers = providerAccs.entries
+                .sortedByDescending { it.value.calls }
+                .map { (name, acc) ->
+                    AiProviderTelemetryStat(
+                        provider = name,
+                        calls = acc.calls,
+                        errors = acc.errors,
+                        totalTokens = acc.totalTokens,
+                        avgLatencyMs = if (acc.latencySamples > 0) acc.totalLatencyMs / acc.latencySamples else 0L,
+                    )
+                },
+        )
 
         return TasteStatisticsSnapshot(
             totalTrackedTracks = trackStats.size,
@@ -462,6 +662,7 @@ object TasteStatisticsBuilder {
             topArtists = topArtists,
             topTracks = topTracksList,
             topSoftLikedTracks = softLikedList.take(50),
+            aiTelemetry = aiTelemetry,
         )
     }
 
@@ -492,7 +693,7 @@ object TasteStatisticsBuilder {
             )
         }
         val payload = OurWaveDiagnosticExport(
-            version = 1,
+            version = 2,
             summary = OurWaveDiagnosticSummary(
                 exportedAtMs = exportedAtMs,
                 totalTrackedTracks = snapshot.totalTrackedTracks,
@@ -508,9 +709,10 @@ object TasteStatisticsBuilder {
                 waveExploringHitRatePercent = snapshot.waveExploringHitRatePercent,
                 waveEvaluatedTracks = snapshot.waveEvaluatedTracks,
             ),
+            aiSummary = snapshot.aiTelemetry.takeIf { it.hasAnyActivity },
             similarityEdges = graphEdges,
             trackStats = sanitizedStats,
-            traceEvents = traceLines.takeLast(500),
+            traceEvents = traceLines.takeLast(800),
         )
         return prettyJson.encodeToString(OurWaveDiagnosticExport.serializer(), payload)
     }

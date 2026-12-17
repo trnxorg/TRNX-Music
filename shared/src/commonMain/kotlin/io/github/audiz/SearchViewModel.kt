@@ -890,6 +890,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             isYouTubeEnabled = { settingsManager.isYouTubeEnabled },
             hasYandexAccessToken = { settingsManager.currentAccessToken.isNotBlank() },
             getMusicStoragePath = { settingsManager.musicStoragePath },
+            traceLogger = ourWaveTraceLogger,
         )
     }
 

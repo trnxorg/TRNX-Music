@@ -7,6 +7,7 @@ import io.github.audiz.DispatcherIO
 import io.github.audiz.ai.AiTokenUsageStats
 import io.github.audiz.ai.AiWaveSettings
 import io.github.audiz.ai.LlmCompletionRequest
+import io.github.audiz.ai.LlmFailedAttempt
 import io.github.audiz.ai.LlmFallbackRouter
 import io.github.audiz.ai.LlmTaskProfile
 import io.github.audiz.api.MusicRepository
@@ -19,7 +20,14 @@ import io.github.audiz.player.RecentPlaybackHistory
 import io.github.audiz.player.TrackPlayStatsStore
 import io.github.audiz.readTextFile
 import io.github.audiz.util.AppLogger
+import io.github.audiz.wave.AiDailyWavesTrace
+import io.github.audiz.wave.AiErrorTrace
+import io.github.audiz.wave.AiPlanTrace
+import io.github.audiz.wave.AiRecoveryTrace
+import io.github.audiz.wave.AiSanitizeTrace
+import io.github.audiz.wave.OurWaveMode
 import io.github.audiz.wave.OurWaveSessionSnapshot
+import io.github.audiz.wave.OurWaveTraceLogger
 import io.github.audiz.wave.WaveMoodPhase
 import io.github.audiz.writeTextFileAtomic
 import kotlinx.coroutines.CancellationException
@@ -40,6 +48,7 @@ internal class AiWaveCoordinator(
     private val isYouTubeEnabled: () -> Boolean,
     private val hasYandexAccessToken: () -> Boolean,
     private val getMusicStoragePath: () -> String,
+    private val traceLogger: OurWaveTraceLogger? = null,
     private val nowMs: () -> Long = ::currentTimeMillis,
     private val tzOffsetMs: () -> Long = ::localTimezoneOffsetMs,
 ) {
@@ -96,6 +105,7 @@ internal class AiWaveCoordinator(
                     taskProfile = LlmTaskProfile.CREATIVE,
                 ),
                 parse = { raw -> decodeJson(raw, AiWavePlan.serializer()) },
+                onFailure = { recordFailure("plan", it) },
             ) ?: return Result.failure(IllegalStateException("Не удалось получить ответ от ИИ-провайдеров"))
 
             val rawPlan = routed.value
@@ -132,6 +142,29 @@ internal class AiWaveCoordinator(
             val resolvedTitle = effectivePlan.title.trim().ifEmpty { cleanPrompt.take(32) }
             lastAiNotice = "ИИ (${routed.response.providerLabel}): «$resolvedTitle»"
 
+            traceLogger?.recordAiPlan(
+                AiPlanTrace(
+                    ts = nowMs(),
+                    source = "prompt",
+                    prompt = cleanPrompt.take(200),
+                    title = resolvedTitle,
+                    provider = routed.response.providerLabel,
+                    model = routed.response.model,
+                    latencyMs = routed.response.latencyMs,
+                    promptTokens = routed.response.promptTokens,
+                    completionTokens = routed.response.completionTokens,
+                    fallbackAttempts = routed.fallbackAttempts,
+                    historyWindow = effectivePlan.useHistoryWindow?.let {
+                        "${it.startDate}..${it.endDate} ${it.hourStart}-${it.hourEnd}h"
+                    },
+                    historyResolvedCount = historySeeds.size,
+                    vibeNote = effectivePlan.vibeNote.takeIf { it.isNotBlank() },
+                    seedQueries = cleanSeedQueries,
+                    resolvedSeeds = combinedSeeds.map(::formatTrackLabel),
+                    avoidGenres = effectivePlan.avoidGenres,
+                )
+            )
+
             Result.success(
                 AiWaveSessionContext(
                     prompt = cleanPrompt,
@@ -162,6 +195,18 @@ internal class AiWaveCoordinator(
                 vibeNote = card.mood,
                 discovery = 0.55f,
             )
+            traceLogger?.recordAiPlan(
+                AiPlanTrace(
+                    ts = nowMs(),
+                    source = "daily_card",
+                    prompt = card.subtitle.ifBlank { card.title }.take(200),
+                    title = card.title,
+                    provider = "daily_cache",
+                    vibeNote = card.mood.takeIf { it.isNotBlank() },
+                    seedQueries = card.seeds.take(4),
+                    resolvedSeeds = resolvedSeeds.map(::formatTrackLabel),
+                )
+            )
             Result.success(
                 AiWaveSessionContext(
                     prompt = card.subtitle.ifBlank { card.title },
@@ -186,6 +231,7 @@ internal class AiWaveCoordinator(
         timeline: List<AiTimelineEntry>,
         sessionMood: OurWaveSessionSnapshot,
         aiContext: AiWaveSessionContext?,
+        mode: OurWaveMode = OurWaveMode.PERSONAL,
     ): AiSanitizeOutcome {
         val settings = getSettings()
         if (!settings.isReady || !settings.enableBatchSanitizer || candidates.size < 6) {
@@ -221,6 +267,7 @@ internal class AiWaveCoordinator(
                     taskProfile = LlmTaskProfile.FAST_STRUCTURED,
                 ),
                 parse = { raw -> decodeJson(raw, AiBatchRerankResponse.serializer()) },
+                onFailure = { recordFailure("sanitize", it) },
             )
         } catch (e: CancellationException) {
             throw e
@@ -233,6 +280,25 @@ internal class AiWaveCoordinator(
             candidates = cappedCandidates,
             response = routed.value,
             promotePickedToFront = aiContext != null || sessionMood.phase == WaveMoodPhase.EXPLORING,
+        )
+        traceLogger?.recordAiSanitize(
+            AiSanitizeTrace(
+                ts = nowMs(),
+                mode = mode.name,
+                phase = sessionMood.phase.name,
+                provider = routed.response.providerLabel,
+                model = routed.response.model,
+                latencyMs = routed.response.latencyMs,
+                promptTokens = routed.response.promptTokens,
+                completionTokens = routed.response.completionTokens,
+                fallbackAttempts = routed.fallbackAttempts,
+                inputCount = cappedCandidates.size,
+                pickedCount = applied.pickedCount,
+                droppedCount = applied.droppedCount,
+                vibe = routed.value.vibe?.takeIf { it.isNotBlank() },
+                picked = applied.pickedTracks.take(8).map(::formatTrackLabel),
+                dropped = applied.droppedTracks.take(8).map(::formatTrackLabel),
+            )
         )
         AppLogger.i(
             TAG,
@@ -274,6 +340,7 @@ internal class AiWaveCoordinator(
                     taskProfile = LlmTaskProfile.FAST_STRUCTURED,
                 ),
                 parse = { raw -> decodeJson(raw, AiSkipRecoveryResponse.serializer()) },
+                onFailure = { recordFailure("recovery", it) },
             )
         } catch (e: CancellationException) {
             throw e
@@ -296,6 +363,23 @@ internal class AiWaveCoordinator(
             .toSet()
         val strategy = resp.parsedStrategy()
 
+        traceLogger?.recordAiRecovery(
+            AiRecoveryTrace(
+                ts = nowMs(),
+                provider = routed.response.providerLabel,
+                model = routed.response.model,
+                latencyMs = routed.response.latencyMs,
+                promptTokens = routed.response.promptTokens,
+                completionTokens = routed.response.completionTokens,
+                fallbackAttempts = routed.fallbackAttempts,
+                strategy = strategy.name,
+                diagnosis = resp.diagnosis.take(180),
+                targetVibe = resp.targetVibe.takeIf { it.isNotBlank() },
+                pivotSeeds = safeSeedQueries,
+                resolvedSeeds = resolvedSeeds.map(::formatTrackLabel),
+                avoidGenres = avoidGenres.toList(),
+            )
+        )
         if (resp.diagnosis.isNotBlank()) {
             lastAiNotice = "ИИ (${routed.response.providerLabel}): ${resp.diagnosis}"
         }
@@ -354,6 +438,7 @@ internal class AiWaveCoordinator(
                     taskProfile = LlmTaskProfile.CREATIVE,
                 ),
                 parse = { raw -> decodeJson(raw, AiDailyWavesResponse.serializer()) },
+                onFailure = { recordFailure("daily", it) },
             )
             val generated = routed?.value?.waves
                 ?.filter { it.title.isNotBlank() && it.seeds.isNotEmpty() }
@@ -364,6 +449,20 @@ internal class AiWaveCoordinator(
                 .orEmpty()
 
             if (generated.isNotEmpty()) {
+                if (routed != null) {
+                    traceLogger?.recordAiDailyWaves(
+                        AiDailyWavesTrace(
+                            ts = nowMs(),
+                            provider = routed.response.providerLabel,
+                            model = routed.response.model,
+                            latencyMs = routed.response.latencyMs,
+                            promptTokens = routed.response.promptTokens,
+                            completionTokens = routed.response.completionTokens,
+                            fallbackAttempts = routed.fallbackAttempts,
+                            cardTitles = generated.map { it.title },
+                        )
+                    )
+                }
                 dailyWaves = generated
                 dailyWavesError = null
                 if (cachePath != null) {
@@ -387,6 +486,24 @@ internal class AiWaveCoordinator(
         } finally {
             isDailyWavesLoading = false
         }
+    }
+
+    private fun recordFailure(task: String, attempt: LlmFailedAttempt) {
+        traceLogger?.recordAiError(
+            AiErrorTrace(
+                ts = nowMs(),
+                task = task,
+                provider = attempt.providerLabel,
+                model = attempt.model,
+                httpStatus = attempt.httpStatus,
+                reason = attempt.reason,
+            )
+        )
+    }
+
+    private fun formatTrackLabel(track: FullTrackInfo): String {
+        val artist = track.artists.joinToString(", ") { it.name }.trim()
+        return if (artist.isNotEmpty()) "$artist — ${track.title}" else track.title
     }
 
     private suspend fun resolveSeedQueries(queries: List<String>): List<FullTrackInfo> {

@@ -1013,6 +1013,7 @@ class OurWaveEngine internal constructor(
             timeline = recentOutcomeTimeline,
             sessionMood = effectiveSessionMood,
             aiContext = aiContext,
+            mode = mode,
         )
         val filtered = sanitizeOutcome?.tracks?.takeIf { it.isNotEmpty() } ?: modeFiltered
         val recentArtists = recentPastTracks.mapNotNull { it.artists.firstOrNull()?.name } +

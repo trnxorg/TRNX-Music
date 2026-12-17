@@ -7,9 +7,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+data class LlmFailedAttempt(
+    val providerLabel: String,
+    val model: String,
+    val httpStatus: Int? = null,
+    val reason: String,
+)
+
 data class LlmRoutedResult<T>(
     val value: T,
     val response: LlmCompletionResponse,
+    val fallbackAttempts: Int = 0,
+    val failedAttempts: List<LlmFailedAttempt> = emptyList(),
 )
 
 class LlmFallbackRouter(
@@ -35,6 +44,7 @@ class LlmFallbackRouter(
 
     suspend fun <T> executeStructured(
         request: LlmCompletionRequest,
+        onFailure: ((LlmFailedAttempt) -> Unit)? = null,
         parse: (String) -> T?,
     ): LlmRoutedResult<T>? {
         val settings = getSettings()
@@ -49,6 +59,7 @@ class LlmFallbackRouter(
             listOf(candidates.minBy { cooldownUntilMs[it.id] ?: 0L })
         }
 
+        val failures = ArrayList<LlmFailedAttempt>()
         for (provider in orderedToTry) {
             val callResult = try {
                 client.complete(provider, request)
@@ -76,10 +87,23 @@ class LlmFallbackRouter(
                             "AI OK via ${resp.providerLabel} (${resp.model}) in ${resp.latencyMs}ms " +
                                 "[${resp.promptTokens}+${resp.completionTokens} tok]",
                         )
-                        return LlmRoutedResult(value = parsed, response = resp)
+                        return LlmRoutedResult(
+                            value = parsed,
+                            response = resp,
+                            fallbackAttempts = failures.size,
+                            failedAttempts = failures.toList(),
+                        )
                     }
                     CoreLogger.w(TAG, "AI parse failed for ${resp.providerLabel} (${resp.model}), falling back")
                     cooldownUntilMs[provider.id] = nowMs() + PARSE_ERROR_COOLDOWN_MS
+                    val parseFailure = LlmFailedAttempt(
+                        providerLabel = resp.providerLabel,
+                        model = resp.model,
+                        httpStatus = null,
+                        reason = "invalid_json",
+                    )
+                    failures.add(parseFailure)
+                    onFailure?.invoke(parseFailure)
                 }
                 is LlmCallResult.Failure -> {
                     val cooldownMs = computeCooldownMs(callResult)
@@ -89,6 +113,14 @@ class LlmFallbackRouter(
                         "AI provider ${provider.label} failed (status=${callResult.httpStatus}), " +
                             "cooldown=${cooldownMs / 1000}s: ${callResult.message}",
                     )
+                    val failure = LlmFailedAttempt(
+                        providerLabel = provider.label,
+                        model = provider.model,
+                        httpStatus = callResult.httpStatus,
+                        reason = callResult.message.take(120),
+                    )
+                    failures.add(failure)
+                    onFailure?.invoke(failure)
                 }
             }
         }
