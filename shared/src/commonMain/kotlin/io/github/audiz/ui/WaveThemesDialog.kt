@@ -72,6 +72,7 @@ import io.github.audiz.wave.WaveEngineSource
 import io.github.audiz.wave.WaveGenreFamilyGroup
 import io.github.audiz.wave.WaveManager
 import io.github.audiz.wave.WaveTitleFormatter
+import io.github.audiz.wave.ai.AiDailyWaveCard
 import io.github.audiz.wave.resolveWaveEngineSource
 
 internal data class WaveThemesUiState(
@@ -90,12 +91,23 @@ internal data class WaveThemesUiState(
     val isWaveCatalogLoading: Boolean,
     val canLoadCatalog: Boolean,
     val genreAffinity: Map<String, Int>,
+    val isAiWaveReady: Boolean = false,
+    val isAiDailyWavesEnabled: Boolean = true,
+    val isAiPlanningWave: Boolean = false,
+    val aiDailyWaves: List<AiDailyWaveCard> = emptyList(),
+    val isAiDailyWavesLoading: Boolean = false,
+    val aiDailyWavesError: String? = null,
+    val initialFocusAiPrompt: Boolean = false,
 )
 
 internal data class WaveThemesActions(
     val onLoadCatalog: (forceRefresh: Boolean) -> Unit,
     val onStartThematicWave: (title: String, seeds: List<String>) -> Unit,
     val onSelectWaveTheme: (ThematicWavePreset?) -> Unit,
+    val onStartAiPromptWave: (prompt: String) -> Unit = {},
+    val onStartAiDailyWave: (card: AiDailyWaveCard) -> Unit = {},
+    val onLoadAiDailyWaves: (forceRefresh: Boolean) -> Unit = {},
+    val onOpenAiWaveSettings: () -> Unit = {},
 )
 
 @Composable
@@ -113,6 +125,7 @@ internal fun WaveThemesDialog(
     val listState = rememberLazyListState()
 
     var searchQuery by remember { mutableStateOf("") }
+    var aiPrompt by remember { mutableStateOf("") }
     var showAllGenres by remember { mutableStateOf(false) }
     var selectedGenreFamilyId by remember { mutableStateOf<String?>(null) }
 
@@ -120,6 +133,11 @@ internal fun WaveThemesDialog(
     LaunchedEffect(Unit) {
         if (state.personalWaveStations.isEmpty() && state.canLoadCatalog) {
             actions.onLoadCatalog(false)
+        }
+    }
+    LaunchedEffect(state.isAiWaveReady, state.isAiDailyWavesEnabled) {
+        if (state.isAiWaveReady && state.isAiDailyWavesEnabled && state.aiDailyWaves.isEmpty()) {
+            actions.onLoadAiDailyWaves(false)
         }
     }
     LaunchedEffect(state.currentWaveSeeds, categories) {
@@ -293,6 +311,19 @@ internal fun WaveThemesDialog(
                         onQueryChange = { searchQuery = it },
                         onClear = { searchQuery = "" }
                     )
+                    if (state.isAiWaveReady && !isSearching) {
+                        Spacer(Modifier.height(6.dp))
+                        AiWavePromptBox(
+                            prompt = aiPrompt,
+                            onPromptChange = { aiPrompt = it },
+                            isPlanning = state.isAiPlanningWave,
+                            requestFocusOnMount = state.initialFocusAiPrompt,
+                            onSubmit = { text ->
+                                actions.onStartAiPromptWave(text)
+                                onDismiss()
+                            },
+                        )
+                    }
                     Spacer(Modifier.height(6.dp))
 
                     Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -309,6 +340,40 @@ internal fun WaveThemesDialog(
                                     )
                                 }
                             } else {
+                                if (!isSearching && state.isAiWaveReady && state.isAiDailyWavesEnabled) {
+                                    item(key = "ai_daily_header") {
+                                        AiDailyWaveHeader(
+                                            isLoading = state.isAiDailyWavesLoading,
+                                            onRefresh = { actions.onLoadAiDailyWaves(true) },
+                                        )
+                                    }
+                                    if (state.aiDailyWaves.isNotEmpty()) {
+                                        items(state.aiDailyWaves, key = { "ai_daily_${it.id}_${it.title}" }) { card ->
+                                            val isCardActive = state.isWaveMode &&
+                                                state.activeWaveSource == WaveEngineSource.OUR_AI &&
+                                                state.currentWaveTitle == card.title
+                                            AiDailyWaveRow(
+                                                card = card,
+                                                isActive = isCardActive,
+                                                compact = compact,
+                                                onSelect = {
+                                                    actions.onStartAiDailyWave(card)
+                                                    onDismiss()
+                                                },
+                                            )
+                                        }
+                                    } else if (!state.isAiDailyWavesLoading && !state.aiDailyWavesError.isNullOrBlank()) {
+                                        item(key = "ai_daily_err") {
+                                            Text(
+                                                text = state.aiDailyWavesError,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
                                 if (visibleOurWaveOptions.isNotEmpty()) {
                                     item(key = "our_wave_header") {
                                         WaveThemesHeading(
@@ -333,6 +398,16 @@ internal fun WaveThemesDialog(
                                                 onDismiss()
                                             },
                                         )
+                                    }
+                                    if (!isSearching && !state.isAiWaveReady) {
+                                        item(key = "ai_setup_hint") {
+                                            AiWaveSetupHintRow(
+                                                onOpenSettings = {
+                                                    onDismiss()
+                                                    actions.onOpenAiWaveSettings()
+                                                },
+                                            )
+                                        }
                                     }
                                 }
 

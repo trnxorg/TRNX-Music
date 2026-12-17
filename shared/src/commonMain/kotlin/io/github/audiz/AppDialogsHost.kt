@@ -17,7 +17,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -74,8 +78,12 @@ internal fun AppDialogsHost(
         onResult = searchViewModel.wallpaperCoordinator::setCustomWallpaper,
         onUnavailable = searchViewModel.wallpaperCoordinator::showWallpaperPickerUnavailable,
     )
+    val aiTokenUsage by searchViewModel.aiTokenUsageStatsFlow.collectAsState()
+    var openWaveSectionOnShow by remember { mutableStateOf(false) }
+
     SettingsDialog(
         visible = nav.settingsExpanded,
+        openWaveSectionOnShow = openWaveSectionOnShow,
         state = SettingsState(
             isRecordToDiskActive = searchViewModel.isRecordToDiskActive,
             isRecordOnlyListenedActive = searchViewModel.isRecordOnlyListenedActive,
@@ -126,9 +134,16 @@ internal fun AppDialogsHost(
             isTasteExporting = searchViewModel.isTasteExporting,
             tasteExportPath = searchViewModel.tasteExportPath,
             tasteExportMessage = searchViewModel.tasteExportMessage,
+            aiWaveSettings = searchViewModel.aiWaveSettings,
+            aiTokenUsageStats = aiTokenUsage,
+            testingAiProviderId = searchViewModel.testingAiProviderId,
+            aiProviderTestResults = searchViewModel.aiProviderTestResults,
         ),
         actions = SettingsActions(
-            onClose = { nav.settingsExpanded = false },
+            onClose = {
+                nav.settingsExpanded = false
+                openWaveSectionOnShow = false
+            },
             onToggleRecordToDisk = { searchViewModel.toggleRecordToDisk(it) },
             onToggleRecordOnlyListened = { searchViewModel.toggleRecordOnlyListened(it) },
             onSaveQuality = { searchViewModel.saveQuality(it) },
@@ -183,6 +198,15 @@ internal fun AppDialogsHost(
                 searchViewModel.playStatisticsTrackList(tracks, startTrack)
             },
             onToggleTasteTrackLike = searchViewModel::toggleLikeTrack,
+            onToggleAiWaveEnabled = searchViewModel::toggleAiWaveEnabled,
+            onToggleAiBatchSanitizer = searchViewModel::toggleAiBatchSanitizer,
+            onToggleAiSkipRecovery = searchViewModel::toggleAiSkipRecovery,
+            onToggleAiDailyWaves = searchViewModel::toggleAiDailyWaves,
+            onUpsertAiProvider = searchViewModel::upsertAiProvider,
+            onRemoveAiProvider = searchViewModel::removeAiProvider,
+            onToggleAiProviderEnabled = searchViewModel::toggleAiProviderEnabled,
+            onMoveAiProvider = searchViewModel::moveAiProvider,
+            onTestAiProvider = searchViewModel::testAiProviderConnection,
         )
     )
 
@@ -286,7 +310,7 @@ internal fun AppDialogsHost(
             onDismiss = { onDialogChange(null) }
         )
 
-        AppDialog.WaveThemes -> {
+        is AppDialog.WaveThemes -> {
             val currentTrackCandidate = searchViewModel.currentWaveTrackCandidate
             val recentKey = searchViewModel.recentThematicWaves.map { it.seeds }
             val personalKey = searchViewModel.personalWaveStations.toList()
@@ -317,11 +341,25 @@ internal fun AppDialogsHost(
                     isWaveCatalogLoading = searchViewModel.isWaveCatalogLoading,
                     canLoadCatalog = searchViewModel.currentAccessToken.isNotBlank(),
                     genreAffinity = genreAffinity,
+                    isAiWaveReady = searchViewModel.isAiWaveReady,
+                    isAiDailyWavesEnabled = searchViewModel.aiWaveSettings.enableDailyWaves,
+                    isAiPlanningWave = searchViewModel.isAiPlanningWave,
+                    aiDailyWaves = searchViewModel.aiDailyWaves,
+                    isAiDailyWavesLoading = searchViewModel.isAiDailyWavesLoading,
+                    aiDailyWavesError = searchViewModel.aiDailyWavesError,
+                    initialFocusAiPrompt = current.focusAiPrompt,
                 ),
                 actions = WaveThemesActions(
                     onLoadCatalog = { forceRefresh -> searchViewModel.loadWaveCatalog(forceRefresh = forceRefresh) },
                     onStartThematicWave = { title, seeds -> searchViewModel.startThematicWave(title, seeds) },
                     onSelectWaveTheme = searchViewModel::selectWaveTheme,
+                    onStartAiPromptWave = searchViewModel::startAiPromptWave,
+                    onStartAiDailyWave = searchViewModel::startAiDailyWave,
+                    onLoadAiDailyWaves = { forceRefresh -> searchViewModel.loadAiDailyWaves(forceRefresh = forceRefresh) },
+                    onOpenAiWaveSettings = {
+                        openWaveSectionOnShow = true
+                        nav.settingsExpanded = true
+                    },
                 ),
                 onDismiss = { onDialogChange(null) },
             )

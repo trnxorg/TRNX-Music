@@ -66,6 +66,7 @@ internal enum class SettingsBlock {
     WaveConnection,
     WaveLoopProtection,
     WaveSoundCloud,
+    WaveAi,
     Storage,
     Support,
     Logs,
@@ -101,6 +102,7 @@ internal enum class SettingsBlock {
             WaveConnection -> WaveConnectionSettings(state, actions)
             WaveLoopProtection -> WaveLoopProtectionSettings(state, actions)
             WaveSoundCloud -> WaveSoundCloudSettings(state, actions)
+            WaveAi -> WaveAiSettings(state, actions)
             Storage -> StorageSettings(state, actions)
             Support -> SupportSettings(actions)
             Logs -> LogsSettings(state, actions)

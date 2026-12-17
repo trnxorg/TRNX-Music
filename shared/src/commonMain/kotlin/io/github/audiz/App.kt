@@ -364,7 +364,7 @@ fun App() {
                 } else null,
                 onExpandMobilePlayer = { nav.updateMobilePlayerExpanded(true) },
                 onResetWave = { searchViewModel.resetToDefaultWave() },
-                onOpenWaveThemes = { dialog = AppDialog.WaveThemes },
+                onOpenWaveThemes = { dialog = AppDialog.WaveThemes() },
                 onMobilePlayerDrag = { top ->
                     nav.isDraggingMobilePlayerOpen = true
                     nav.mobilePlayerDragTop = top?.minus(appTopInRoot)
@@ -541,6 +541,7 @@ fun App() {
                                                 isWaveFallback = searchViewModel.isWaveFallback,
                                                 currentWaveDisplay = searchViewModel.currentWaveDisplay,
                                                 currentWaveTitle = searchViewModel.currentWaveTitle,
+                                                isAiWaveReady = searchViewModel.isAiWaveReady,
                                                 yamSyncConnectionState = searchViewModel.yamSyncManager.connectionState,
                                                 customMediaSources = searchViewModel.customMediaSources,
                                                 localPlaylists = searchViewModel.localPlaylists,
@@ -578,7 +579,8 @@ fun App() {
                                                 dialog = AppDialog.MediaLibrary
                                             },
                                             onOpenDevices = { showYamSyncDialog = true },
-                                            onOpenWaveThemes = { dialog = AppDialog.WaveThemes },
+                                            onOpenWaveThemes = { dialog = AppDialog.WaveThemes() },
+                                            onOpenAiWave = { dialog = AppDialog.WaveThemes(focusAiPrompt = true) },
                                             onOpenCollections = {
                                                 nav.showCollections = true
                                                 if (searchViewModel.editorialCharts.isEmpty() &&

@@ -40,7 +40,7 @@ sealed interface AppDialog {
     ) : AppDialog
 
     /** Конструктор тем и фильтров «Моей волны». */
-    data object WaveThemes : AppDialog
+    data class WaveThemes(val focusAiPrompt: Boolean = false) : AppDialog
 
     /** Текст текущего трека (синхронизированный LRC или обычный). */
     data object Lyrics : AppDialog

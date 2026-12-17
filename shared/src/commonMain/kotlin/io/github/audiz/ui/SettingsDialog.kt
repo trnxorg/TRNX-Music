@@ -34,6 +34,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import io.github.audiz.addons.AiFilterMode
+import io.github.audiz.ai.AiProviderConfig
+import io.github.audiz.ai.AiProviderTestResult
+import io.github.audiz.ai.AiTokenUsageStats
+import io.github.audiz.ai.AiWaveSettings
 import io.github.audiz.network.ProxyScope
 import io.github.audiz.network.ProxySettings
 import io.github.audiz.network.ProxyTestResult
@@ -92,6 +96,10 @@ data class SettingsState(
     val isTasteExporting: Boolean = false,
     val tasteExportPath: String? = null,
     val tasteExportMessage: String? = null,
+    val aiWaveSettings: AiWaveSettings = AiWaveSettings(),
+    val aiTokenUsageStats: AiTokenUsageStats = AiTokenUsageStats(),
+    val testingAiProviderId: String? = null,
+    val aiProviderTestResults: Map<String, AiProviderTestResult> = emptyMap(),
 )
 
 data class SettingsActions(
@@ -140,6 +148,15 @@ data class SettingsActions(
     val onExportWaveDiagnostics: () -> Unit = {},
     val onPlayTasteTrackList: (tracks: List<io.github.audiz.models.FullTrackInfo>, startTrack: io.github.audiz.models.FullTrackInfo?) -> Unit = { _, _ -> },
     val onToggleTasteTrackLike: (io.github.audiz.models.FullTrackInfo) -> Unit = {},
+    val onToggleAiWaveEnabled: (Boolean) -> Unit = {},
+    val onToggleAiBatchSanitizer: (Boolean) -> Unit = {},
+    val onToggleAiSkipRecovery: (Boolean) -> Unit = {},
+    val onToggleAiDailyWaves: (Boolean) -> Unit = {},
+    val onUpsertAiProvider: (AiProviderConfig) -> Unit = {},
+    val onRemoveAiProvider: (String) -> Unit = {},
+    val onToggleAiProviderEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    val onMoveAiProvider: (String, Int) -> Unit = { _, _ -> },
+    val onTestAiProvider: (AiProviderConfig) -> Unit = {},
 )
 
 @Composable
@@ -147,6 +164,7 @@ fun SettingsDialog(
     visible: Boolean,
     state: SettingsState,
     actions: SettingsActions,
+    openWaveSectionOnShow: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -170,9 +188,13 @@ fun SettingsDialog(
         }
     }
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, openWaveSectionOnShow) {
         if (visible) {
             clearFocus()
+            if (openWaveSectionOnShow) {
+                selectedSection = SettingsSection.MyWave
+                selectedAddon = null
+            }
         } else {
             selectedSection = null
             selectedAddon = null
@@ -308,7 +330,7 @@ private enum class SettingsSection(
     MyWave(
         "Настройки волны",
         Icons.Filled.Waves,
-        listOf(SettingsBlock.WaveLoopProtection, SettingsBlock.WaveSoundCloud, SettingsBlock.WaveConnection)
+        listOf(SettingsBlock.WaveAi, SettingsBlock.WaveLoopProtection, SettingsBlock.WaveSoundCloud, SettingsBlock.WaveConnection)
     ),
     Statistics("Статистика и вкус", Icons.Filled.Insights, listOf(SettingsBlock.TasteStatistics)),
     Addons("Дополнения", Icons.Filled.Extension, emptyList()),
@@ -340,9 +362,10 @@ private enum class SettingsSection(
             if (state.proxySettings.isConfigured) "$sourcesLabel · Прокси" else sourcesLabel
         }
         MyWave -> buildList {
+            if (state.aiWaveSettings.isReady) add("ИИ-волна")
             if (state.waveLoopProtectionEnabled) add("Анти-повтор")
             if (state.isSoundCloudEnabled && state.waveSoundCloudEnabled) add("SoundCloud")
-        }.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "Защита от повторов, источники и сессия"
+        }.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "ИИ-волна, защита от повторов и источники"
         Statistics -> state.tasteStatistics?.let { s ->
             "Граф: ${s.graphArtistCount} артистов · дослушиваний: ${s.totalCompletedPlays}"
         } ?: "Граф вкуса, топ артистов и экспорт"
