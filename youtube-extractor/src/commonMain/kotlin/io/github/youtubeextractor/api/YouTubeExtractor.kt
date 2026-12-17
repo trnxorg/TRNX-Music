@@ -14,6 +14,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
+import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,6 +28,7 @@ interface YouTubeExtractor {
     suspend fun resolveBestAudioStream(
         videoId: String,
         excludeClients: Set<String> = emptySet(),
+        minProbeOffset: Long = 0L,
     ): AudioStream
 
     suspend fun downloadRange(
@@ -41,6 +43,8 @@ interface YouTubeExtractor {
 
     suspend fun reportClientFailure(clientName: String)
 
+    suspend fun resetClientPenalties()
+
     fun close()
 
     companion object {
@@ -51,6 +55,7 @@ interface YouTubeExtractor {
 
 internal class DefaultYouTubeExtractor(
     private val config: YouTubeExtractorConfig,
+    private val nowMs: () -> Long = ::getTimeMillis,
 ) : YouTubeExtractor {
 
     private val ownHttpClient: HttpClient? = if (config.httpClientProvider == null) {
@@ -73,21 +78,22 @@ internal class DefaultYouTubeExtractor(
     private val streamDownloader = YouTubeStreamDownloader(::getHttpClient, config.logger)
 
     private val stateMutex = Mutex()
-    private val deprioritizedClients = LinkedHashSet<String>()
+    private val deprioritizedUntilMs = HashMap<String, Long>()
 
     override suspend fun extract(
         videoId: String,
         excludeClients: Set<String>,
     ): ExtractedVideo {
-        val result = extractFirstPlayable(videoId, excludeClients, verifyStream = false)
+        val result = extractFirstPlayable(videoId, excludeClients, verifyStream = false, minProbeOffset = 0L)
         return result.video
     }
 
     override suspend fun resolveBestAudioStream(
         videoId: String,
         excludeClients: Set<String>,
+        minProbeOffset: Long,
     ): AudioStream {
-        val result = extractFirstPlayable(videoId, excludeClients, verifyStream = true)
+        val result = extractFirstPlayable(videoId, excludeClients, verifyStream = true, minProbeOffset = minProbeOffset)
         return result.bestStream
     }
 
@@ -107,7 +113,7 @@ internal class DefaultYouTubeExtractor(
         return if (stream.protocol == StreamProtocol.HLS) {
             streamDownloader.downloadHlsAudio(stream)
         } else {
-            streamDownloader.downloadHttpsAudio(stream) { null }
+            streamDownloader.downloadHttpsAudio(stream) { _, _ -> null }
         }
     }
 
@@ -117,11 +123,15 @@ internal class DefaultYouTubeExtractor(
             streamDownloader.downloadHlsAudio(best)
         } else {
             val failedClients = LinkedHashSet<String>()
-            streamDownloader.downloadHttpsAudio(best) { failed ->
-                markDeprioritized(failed.clientName)
+            streamDownloader.downloadHttpsAudio(best) { failed, failedOffset ->
+                markDeprioritized(failed.clientName, FAILURE_COOLDOWN_MS)
                 failedClients.add(failed.clientName)
                 runCatching {
-                    resolveBestAudioStream(videoId, excludeClients = failedClients)
+                    resolveBestAudioStream(
+                        videoId = videoId,
+                        excludeClients = failedClients,
+                        minProbeOffset = failedOffset,
+                    )
                 }.getOrNull()
             }
         }
@@ -129,7 +139,13 @@ internal class DefaultYouTubeExtractor(
 
     override suspend fun reportClientFailure(clientName: String) {
         if (clientName.isNotBlank()) {
-            markDeprioritized(clientName)
+            markDeprioritized(clientName, FAILURE_COOLDOWN_MS)
+        }
+    }
+
+    override suspend fun resetClientPenalties() {
+        stateMutex.withLock {
+            deprioritizedUntilMs.clear()
         }
     }
 
@@ -147,6 +163,7 @@ internal class DefaultYouTubeExtractor(
         videoId: String,
         excludeClients: Set<String>,
         verifyStream: Boolean,
+        minProbeOffset: Long,
     ): ExtractionOutcome {
         val profiles = orderedProfiles(excludeClients)
         if (profiles.isEmpty()) {
@@ -187,19 +204,21 @@ internal class DefaultYouTubeExtractor(
                 )
 
                 if (streams.isEmpty()) {
+                    markDeprioritized(profile.id, EMPTY_STREAMS_COOLDOWN_MS)
                     lastError = "${profile.id}: нет доступных аудиопотоков"
                     config.logger?.log(YouTubeLogger.Level.WARN, TAG, lastError)
                     continue
                 }
 
-                val selected = pickBestStream(streams, verifyStream)
+                val selected = pickBestStream(streams, verifyStream, minProbeOffset)
                 if (selected == null) {
-                    markDeprioritized(profile.id)
+                    markDeprioritized(profile.id, FAILURE_COOLDOWN_MS)
                     lastError = "${profile.id}: потоки недоступны при проверке"
                     config.logger?.log(YouTubeLogger.Level.WARN, TAG, lastError)
                     continue
                 }
 
+                clearDeprioritized(profile.id)
                 val updatedStreams = streams.map { stream ->
                     if (stream == selected.original) selected.verified else stream
                 }
@@ -239,6 +258,7 @@ internal class DefaultYouTubeExtractor(
     private suspend fun pickBestStream(
         streams: List<AudioStream>,
         verifyStream: Boolean,
+        minProbeOffset: Long,
     ): SelectedPair? {
         val ranked = streams.sortedWith(
             compareBy<AudioStream>(
@@ -256,7 +276,7 @@ internal class DefaultYouTubeExtractor(
         for (candidate in ranked) {
             if (candidate.protocol == StreamProtocol.HTTPS) {
                 if (httpsForbiddenForProfile) continue
-                when (val probe = streamDownloader.probeHttpsStream(candidate)) {
+                when (val probe = streamDownloader.probeHttpsStream(candidate, minProbeOffset = minProbeOffset)) {
                     is YouTubeStreamDownloader.ProbeResult.Ready -> {
                         if (probe.contentLengthBytes > 0L) {
                             return SelectedPair(
@@ -292,19 +312,36 @@ internal class DefaultYouTubeExtractor(
     }
 
     private suspend fun orderedProfiles(excludeClients: Set<String>): List<YouTubeClientProfile> {
-        val deprioritized = stateMutex.withLock { deprioritizedClients.toSet() }
+        val now = nowMs()
+        val deprioritized = stateMutex.withLock {
+            val it = deprioritizedUntilMs.entries.iterator()
+            while (it.hasNext()) {
+                if (it.next().value <= now) it.remove()
+            }
+            deprioritizedUntilMs.keys.toSet()
+        }
         return YouTubeClientProfiles.resolve(config.clientOrder)
             .filterNot { it.id in excludeClients }
             .sortedBy { if (it.id in deprioritized) 1 else 0 }
     }
 
-    private suspend fun markDeprioritized(clientName: String) {
+    private suspend fun markDeprioritized(clientName: String, cooldownMs: Long) {
+        val until = nowMs() + cooldownMs
         stateMutex.withLock {
-            deprioritizedClients.add(clientName)
+            val existing = deprioritizedUntilMs[clientName] ?: 0L
+            deprioritizedUntilMs[clientName] = maxOf(existing, until)
+        }
+    }
+
+    private suspend fun clearDeprioritized(clientName: String) {
+        stateMutex.withLock {
+            deprioritizedUntilMs.remove(clientName)
         }
     }
 
     private companion object {
         const val TAG = "YouTubeExtractor"
+        const val FAILURE_COOLDOWN_MS = 2 * 60_000L
+        const val EMPTY_STREAMS_COOLDOWN_MS = 5 * 60_000L
     }
 }

@@ -23,4 +23,6 @@ expect object LocalStreamProxy {
     fun isRunning(): Boolean
     suspend fun preloadTrack(trackId: String, quality: String): String
     fun onTrackCompleted(trackId: String, quality: String)
+    fun invalidateSession(trackId: String)
+    fun invalidateAllSessions()
 }

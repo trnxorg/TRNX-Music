@@ -353,6 +353,7 @@ class SettingsManager(
         proxyTestResult = null
         saveAppConfig(AppConfigKeys.PROXY_SETTINGS, settingsJson.encodeToString(normalized))
         repository.updateProxy(normalized)
+        io.github.audiz.stream.LocalStreamProxy.invalidateAllSessions()
     }
 
     fun toggleYouTubeEnabled(enabled: Boolean) {

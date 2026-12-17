@@ -217,6 +217,7 @@ class MediaStreamClient(
             else -> 1
         }
 
+        var didFullReset = false
         for (attempt in 1..maxAttempts) {
             if (currentBaseUrl.startsWith(YouTubeMusicClient.HLS_URL_PREFIX)) {
                 return youTubeClient.readHlsRange(currentBaseUrl, startByte, endByte)
@@ -253,7 +254,12 @@ class MediaStreamClient(
                         "Range request failed (attempt $attempt/$maxAttempts) with HTTP ${response.status.value} for bytes=$startByte-$endByte"
                     )
                     if (isGoogleVideo && response.status == HttpStatusCode.Forbidden && attempt < maxAttempts) {
-                        val refreshed = youTubeClient.refreshStreamUrl(currentBaseUrl)
+                        val refreshed = youTubeClient.refreshStreamUrl(
+                            failedUrl = currentBaseUrl,
+                            failedOffset = startByte,
+                            allowFullReset = !didFullReset,
+                            onFullReset = { didFullReset = true },
+                        )
                         if (refreshed != null) {
                             currentBaseUrl = refreshed
                             continue

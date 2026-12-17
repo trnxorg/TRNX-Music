@@ -83,17 +83,62 @@ class YouTubeMusicClient(
         val durationMs: Long? = null,
     )
 
+    private data class UrlLookupSnapshot(
+        val userAgents: Map<String, String> = emptyMap(),
+        val urlToVideoId: Map<String, String> = emptyMap(),
+        val activeUrlByVideoId: Map<String, String> = emptyMap(),
+    )
+
     private var cachedVisitorData: String? = null
     private val stateMutex = Mutex()
     private val refreshMutex = Mutex()
-    private val urlUserAgents = mutableMapOf<String, String>()
-    private val urlToVideoId = mutableMapOf<String, String>()
-    private val urlToClientName = mutableMapOf<String, String>()
-    private val activeUrlByVideoId = mutableMapOf<String, String>()
-    private val failedClientsByVideoId = mutableMapOf<String, MutableSet<String>>()
+    private val urlUserAgents = LinkedHashMap<String, String>()
+    private val urlToVideoId = LinkedHashMap<String, String>()
+    private val urlToClientName = LinkedHashMap<String, String>()
+    private val activeUrlByVideoId = HashMap<String, String>()
+    private val failedClientsByVideoId = HashMap<String, MutableSet<String>>()
     private val hlsAudioCache = LinkedHashMap<String, CachedHlsAudio>()
+    @kotlin.concurrent.Volatile
+    private var urlLookup = UrlLookupSnapshot()
+    @kotlin.concurrent.Volatile
+    private var pendingResetGeneration: Long = 0L
+    private var appliedResetGeneration: Long = 0L
 
-    fun userAgentForUrl(url: String): String = urlUserAgents[url] ?: DEFAULT_STREAM_USER_AGENT
+    fun onProxyChanged() {
+        pendingResetGeneration++
+        urlLookup = UrlLookupSnapshot()
+    }
+
+    private suspend fun applyPendingResetIfNeeded() {
+        val target = pendingResetGeneration
+        var shouldResetExtractor = false
+        stateMutex.withLock {
+            if (appliedResetGeneration != target) {
+                urlUserAgents.clear()
+                urlToVideoId.clear()
+                urlToClientName.clear()
+                activeUrlByVideoId.clear()
+                failedClientsByVideoId.clear()
+                hlsAudioCache.clear()
+                urlLookup = UrlLookupSnapshot()
+                appliedResetGeneration = target
+                shouldResetExtractor = true
+            }
+        }
+        if (shouldResetExtractor) {
+            extractor.resetClientPenalties()
+        }
+    }
+
+    private fun publishUrlLookupLocked() {
+        urlLookup = UrlLookupSnapshot(
+            userAgents = urlUserAgents.toMap(),
+            urlToVideoId = urlToVideoId.toMap(),
+            activeUrlByVideoId = activeUrlByVideoId.toMap(),
+        )
+    }
+
+    fun userAgentForUrl(url: String): String = urlLookup.userAgents[url] ?: DEFAULT_STREAM_USER_AGENT
 
     fun readHlsRange(hlsUrl: String, startByte: Long, endByte: Long): ByteArray {
         val videoId = hlsUrl.removePrefix(HLS_URL_PREFIX)
@@ -104,11 +149,18 @@ class YouTubeMusicClient(
     }
 
     fun resolveCurrentUrl(originalUrl: String): String {
-        val videoId = urlToVideoId[originalUrl] ?: return originalUrl
-        return activeUrlByVideoId[videoId] ?: originalUrl
+        val snap = urlLookup
+        val videoId = snap.urlToVideoId[originalUrl] ?: return originalUrl
+        return snap.activeUrlByVideoId[videoId] ?: originalUrl
     }
 
-    suspend fun refreshStreamUrl(failedUrl: String): String? {
+    suspend fun refreshStreamUrl(
+        failedUrl: String,
+        failedOffset: Long = 0L,
+        allowFullReset: Boolean = false,
+        onFullReset: () -> Unit = {},
+    ): String? {
+        applyPendingResetIfNeeded()
         val videoId = stateMutex.withLock { urlToVideoId[failedUrl] } ?: return null
         // Отдельный refreshMutex исключает deadlock с registerStream(), который берет stateMutex.
         return refreshMutex.withLock {
@@ -127,19 +179,47 @@ class YouTubeMusicClient(
             if (latest != null && latest != failedUrl) {
                 return@withLock latest
             }
-            val meta = try {
-                getTrackStreamMeta(videoId, excludeProfiles = excludedClients)
+            var meta = try {
+                getTrackStreamMeta(
+                    videoId = videoId,
+                    excludeProfiles = excludedClients,
+                    minProbeOffset = failedOffset,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
-            } ?: return@withLock null
-            if (meta.directUrl.startsWith(HLS_URL_PREFIX)) {
+            }
+            if (meta == null) {
+                // Все неисключённые профили исчерпаны: очищаем историю отказов видео, чтобы трек не залипал навсегда.
                 stateMutex.withLock {
-                    activeUrlByVideoId[videoId] = meta.directUrl
+                    failedClientsByVideoId.remove(videoId)
+                    activeUrlByVideoId.remove(videoId)
+                    publishUrlLookupLocked()
+                }
+                if (allowFullReset && excludedClients.isNotEmpty()) {
+                    onFullReset()
+                    meta = try {
+                        getTrackStreamMeta(
+                            videoId = videoId,
+                            excludeProfiles = emptySet(),
+                            minProbeOffset = failedOffset,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
             }
-            meta.directUrl
+            val resolved = meta ?: return@withLock null
+            if (resolved.directUrl.startsWith(HLS_URL_PREFIX)) {
+                stateMutex.withLock {
+                    activeUrlByVideoId[videoId] = resolved.directUrl
+                    publishUrlLookupLocked()
+                }
+            }
+            resolved.directUrl
         }
     }
 
@@ -1100,7 +1180,9 @@ class YouTubeMusicClient(
     suspend fun getTrackStreamMeta(
         videoId: String,
         excludeProfiles: Set<String> = emptySet(),
+        minProbeOffset: Long = 0L,
     ): TrackStreamMeta {
+        applyPendingResetIfNeeded()
         if (excludeProfiles.isEmpty()) {
             stateMutex.withLock {
                 failedClientsByVideoId.remove(videoId)
@@ -1120,7 +1202,11 @@ class YouTubeMusicClient(
         }
 
         val stream = try {
-            extractor.resolveBestAudioStream(videoId, excludeClients = excludeProfiles)
+            extractor.resolveBestAudioStream(
+                videoId = videoId,
+                excludeClients = excludeProfiles,
+                minProbeOffset = minProbeOffset,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1184,15 +1270,17 @@ class YouTubeMusicClient(
 
     private suspend fun registerStream(videoId: String, stream: AudioStream) {
         stateMutex.withLock {
-            if (urlUserAgents.size >= 64) {
-                urlUserAgents.clear()
-                urlToVideoId.clear()
-                urlToClientName.clear()
+            while (urlUserAgents.size >= MAX_TRACKED_STREAM_URLS) {
+                val oldestUrl = urlUserAgents.keys.firstOrNull() ?: break
+                urlUserAgents.remove(oldestUrl)
+                urlToVideoId.remove(oldestUrl)
+                urlToClientName.remove(oldestUrl)
             }
             urlUserAgents[stream.url] = stream.userAgent
             urlToVideoId[stream.url] = videoId
             urlToClientName[stream.url] = stream.clientName
             activeUrlByVideoId[videoId] = stream.url
+            publishUrlLookupLocked()
         }
     }
 
@@ -1211,6 +1299,7 @@ class YouTubeMusicClient(
         private const val SEARCH_ARTISTS_PARAMS = "EgWKAQIgAWoKEAkQChADEAUQBA%3D%3D"
         private val RELEASE_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
         const val HLS_URL_PREFIX = "yt-hls:"
+        private const val MAX_TRACKED_STREAM_URLS = 64
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
         private const val DEFAULT_STREAM_USER_AGENT =

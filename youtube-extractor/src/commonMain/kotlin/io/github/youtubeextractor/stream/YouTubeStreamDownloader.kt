@@ -32,15 +32,31 @@ internal class YouTubeStreamDownloader(
         data object Failed : ProbeResult
     }
 
-    suspend fun probeHttpsStream(stream: AudioStream): ProbeResult {
-        // YouTube CDN часто отдаёт первый 1 MiB для ограниченных клиентов и возвращает HTTP 403 ровно с байта 1048576.
-        // Проба сразу за границей 1 MiB отсекает такие потоки до старта воспроизведения.
-        val initialOffset = if (stream.contentLengthBytes > PROBE_PAST_1MB_OFFSET) PROBE_PAST_1MB_OFFSET else 0L
-        val initialResult = probeRangeByte(stream, initialOffset)
-        if (initialResult !is ProbeResult.Ready) return initialResult
+    suspend fun probeHttpsStream(
+        stream: AudioStream,
+        minProbeOffset: Long = 0L,
+    ): ProbeResult {
+        // YouTube CDN может отдавать 1-байтовую пробу 1048576-1048576 со статусом 200,
+        // а реальный чанк за 1 MiB (1048576-1310719) отклонять HTTP 403 — поэтому проверяем окно строго за 1 MiB.
+        val knownLength = stream.contentLengthBytes
+        if (knownLength > ONE_MIB) {
+            val start = minOf(maxOf(PROBE_PAST_1MB_OFFSET, minProbeOffset), knownLength - 1L)
+            val end = minOf(start + PROBE_WINDOW_BYTES - 1L, knownLength - 1L)
+            return probeRange(stream, start, end)
+        }
+        if (knownLength > 0L) {
+            val start = minOf(minProbeOffset.coerceAtLeast(0L), knownLength - 1L)
+            val end = minOf(start + PROBE_WINDOW_BYTES - 1L, knownLength - 1L)
+            return probeRange(stream, start, end)
+        }
 
-        if (initialOffset == 0L && initialResult.contentLengthBytes > PROBE_PAST_1MB_OFFSET) {
-            return when (probeRangeByte(stream, PROBE_PAST_1MB_OFFSET)) {
+        val initialResult = probeRange(stream, 0L, 0L)
+        if (initialResult !is ProbeResult.Ready) return initialResult
+        if (initialResult.contentLengthBytes > ONE_MIB) {
+            val total = initialResult.contentLengthBytes
+            val start = minOf(maxOf(PROBE_PAST_1MB_OFFSET, minProbeOffset), total - 1L)
+            val end = minOf(start + PROBE_WINDOW_BYTES - 1L, total - 1L)
+            return when (probeRange(stream, start, end)) {
                 is ProbeResult.Ready -> initialResult
                 ProbeResult.Forbidden -> ProbeResult.Forbidden
                 ProbeResult.Failed -> ProbeResult.Failed
@@ -49,8 +65,8 @@ internal class YouTubeStreamDownloader(
         return initialResult
     }
 
-    private suspend fun probeRangeByte(stream: AudioStream, offset: Long): ProbeResult {
-        val probeUrl = UrlQueryUtils.upsertQueryParam(stream.url, "range", "$offset-$offset")
+    private suspend fun probeRange(stream: AudioStream, start: Long, end: Long): ProbeResult {
+        val probeUrl = UrlQueryUtils.upsertQueryParam(stream.url, "range", "$start-$end")
         val response = getHttpClient().get(probeUrl) {
             header(HttpHeaders.UserAgent, stream.userAgent)
         }
@@ -58,7 +74,7 @@ internal class YouTubeStreamDownloader(
             logger?.log(
                 YouTubeLogger.Level.WARN,
                 TAG,
-                "Проверка потока ${stream.clientName} (itag=${stream.itag}, offset=$offset) вернула HTTP 403",
+                "Проверка потока ${stream.clientName} (itag=${stream.itag}, range=$start-$end) вернула HTTP 403",
             )
             return ProbeResult.Forbidden
         }
@@ -66,7 +82,7 @@ internal class YouTubeStreamDownloader(
             logger?.log(
                 YouTubeLogger.Level.WARN,
                 TAG,
-                "Проверка потока ${stream.clientName} (itag=${stream.itag}, offset=$offset) вернула HTTP ${response.status.value}",
+                "Проверка потока ${stream.clientName} (itag=${stream.itag}, range=$start-$end) вернула HTTP ${response.status.value}",
             )
             return ProbeResult.Failed
         }
@@ -179,7 +195,7 @@ internal class YouTubeStreamDownloader(
 
     suspend fun downloadHttpsAudio(
         initialStream: AudioStream,
-        onRefreshOnForbidden: suspend (AudioStream) -> AudioStream?,
+        onRefreshOnForbidden: suspend (AudioStream, Long) -> AudioStream?,
     ): DownloadedAudio {
         var currentStream = initialStream
         var total = currentStream.contentLengthBytes.takeIf { it > 0L }
@@ -203,7 +219,7 @@ internal class YouTubeStreamDownloader(
                     throw e
                 } catch (e: HttpRangeException) {
                     if (e.statusCode == 403 && attempt < 4) {
-                        val refreshed = onRefreshOnForbidden(currentStream)
+                        val refreshed = onRefreshOnForbidden(currentStream, offset)
                         if (refreshed != null) {
                             if (refreshed.protocol == StreamProtocol.HLS) {
                                 return downloadHlsAudio(refreshed)
@@ -289,8 +305,10 @@ internal class YouTubeStreamDownloader(
 
     companion object {
         private const val TAG = "StreamDownloader"
+        private const val ONE_MIB = 1024L * 1024L
         private const val CHUNK_BYTES = 1024L * 1024L
-        private const val PROBE_PAST_1MB_OFFSET = 1024L * 1024L
+        private const val PROBE_PAST_1MB_OFFSET = ONE_MIB + 64L * 1024L
+        private const val PROBE_WINDOW_BYTES = 4096L
         private val HLS_URI_ATTR_REGEX = Regex("""URI="([^"]+)"""")
         private val EXT_X_MAP_URI_REGEX = Regex("""#EXT-X-MAP:[^\n]*URI="([^"]+)"""")
     }

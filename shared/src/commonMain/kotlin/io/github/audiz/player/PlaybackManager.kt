@@ -1073,6 +1073,9 @@ class PlaybackManager(
                     currentPlayingFilePath = null
                     currentPlayingSizeBytes = null
 
+                    if (lastStreamWarningTrackId == effectiveTrackId) {
+                        LocalStreamProxy.invalidateSession(effectiveTrackId)
+                    }
                     val streamUrl = LocalStreamProxy.getStreamUrl(
                         trackId = effectiveTrackId,
                         quality = selectedQuality,
@@ -1256,6 +1259,9 @@ class PlaybackManager(
                     currentPlayingFilePath = null
                     currentPlayingSizeBytes = null
 
+                    if (lastStreamWarningTrackId == targetTrackId) {
+                        LocalStreamProxy.invalidateSession(targetTrackId)
+                    }
                     val streamUrl = LocalStreamProxy.getStreamUrl(
                         trackId = targetTrackId,
                         quality = "1",
@@ -1630,12 +1636,26 @@ class PlaybackManager(
             val prevId = trackId
             val prevTitle = trackTitle
             val prevArtist = artistName
+            val prevPositionMs = positionMs
+            val prevDurationMs = durationMs
+            val interruptedByStreamFailure = isNaturalCompletion &&
+                currentPlayingFilePath == null &&
+                prevId != null &&
+                lastStreamWarningTrackId == prevId &&
+                lastStreamWarningAt?.elapsedNow()?.let { it < 20.seconds } == true &&
+                prevDurationMs > 15_000L &&
+                prevPositionMs < prevDurationMs - 12_000L
             isPlaying = false
             trackId = null
-            positionMs = durationMs
+            if (!interruptedByStreamFailure) {
+                positionMs = durationMs
+            }
 
             if (prevId != null) {
-                if (isNaturalCompletion) {
+                if (interruptedByStreamFailure) {
+                    LocalStreamProxy.invalidateSession(prevId)
+                    advanceAfterTrackEnd(prevId, 0L, finished = false)
+                } else if (isNaturalCompletion) {
                     val allowCompleteSave = !isRecordOnlyListened() ||
                         savedAtListenedThresholdTrackId == prevId ||
                         (confirmedPlayDurationMs > 0L && confirmedListenedMs >= (confirmedPlayDurationMs * 0.80).toLong())

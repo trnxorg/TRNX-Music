@@ -113,6 +113,25 @@ actual object LocalStreamProxy {
         triggerBackgroundSave(pending.meta, cleanTrackId, quality, pending.title, pending.artist)
     }
 
+    actual fun invalidateSession(trackId: String) {
+        val prefix = "${trackId.removePrefix("local:")}:"
+        stateLock.lock()
+        try {
+            recentMetaByKey.keys.filter { it.startsWith(prefix) }.forEach { recentMetaByKey.remove(it) }
+        } finally {
+            stateLock.unlock()
+        }
+    }
+
+    actual fun invalidateAllSessions() {
+        stateLock.lock()
+        try {
+            recentMetaByKey.clear()
+        } finally {
+            stateLock.unlock()
+        }
+    }
+
     actual fun getStreamUrl(trackId: String, quality: String, title: String, artist: String): String {
         val cleanTrackId = trackId.removePrefix("local:")
         val ext = if (quality == "2" && !io.github.audiz.external.isExternalTrackId(cleanTrackId)) "flac" else "m4a"

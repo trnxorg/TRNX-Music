@@ -50,6 +50,8 @@ actual object LocalStreamProxy {
 
     private val proxyScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
+    private const val MAX_SESSION_AGE_MS = 20L * 60_000L
+
     private val sessions = ConcurrentHashMap<String, TrackStreamSession>()
     private val sessionCreationLocks = ConcurrentHashMap<String, Any>()
 
@@ -57,18 +59,26 @@ actual object LocalStreamProxy {
         val trackId: String,
         val quality: String,
         val meta: TrackStreamMeta,
-        private val repository: MusicRepository
+        private val repository: MusicRepository,
+        private val onChunkFailed: (TrackStreamSession) -> Unit = {},
     ) {
         val totalSize: Long = meta.totalSizeBytes
         val chunkSize: Long = 256 * 1024L
         val totalChunks: Int = if (totalSize > 0) ((totalSize + chunkSize - 1L) / chunkSize).toInt() else 0
         val chunkCache = ConcurrentHashMap<Int, ByteArray>()
         private val inFlightChunks = ConcurrentHashMap<Int, CompletableDeferred<ByteArray?>>()
+        val createdAtMs: Long = System.currentTimeMillis()
 
         @Volatile var title: String = ""
         @Volatile var artist: String = ""
         @Volatile var isClosed: Boolean = false
+        @Volatile var hasFailed: Boolean = false
         @Volatile var lastAccessTime: Long = System.currentTimeMillis()
+
+        val isExpired: Boolean
+            get() = System.currentTimeMillis() - createdAtMs > MAX_SESSION_AGE_MS
+
+        fun isReusable(): Boolean = !isClosed && !hasFailed && !isExpired
 
         fun getChunk(chunkIndex: Int): ByteArray? {
             if (isClosed || chunkIndex < 0 || chunkIndex >= totalChunks) return null
@@ -96,6 +106,10 @@ actual object LocalStreamProxy {
                     repository.fetchEncryptedRange(meta.directUrl, startByte, endByte)
                 }
                 if (encrypted.isEmpty() || isClosed) {
+                    if (!isClosed) {
+                        hasFailed = true
+                        onChunkFailed(this)
+                    }
                     deferred.complete(null)
                     null
                 } else {
@@ -113,6 +127,8 @@ actual object LocalStreamProxy {
                 }
             } catch (e: Exception) {
                 if (!isClosed) {
+                    hasFailed = true
+                    onChunkFailed(this)
                     AppLogger.e("LocalStreamProxy", "⚡ [StreamProxy] Ошибка загрузки чанка $chunkIndex: ${e.message}", e)
                 }
                 deferred.complete(null)
@@ -142,11 +158,19 @@ actual object LocalStreamProxy {
                         chunkCache[nextChunkIndex] = decrypted
                         deferred.complete(decrypted)
                     } else {
+                        if (!isClosed) {
+                            hasFailed = true
+                            onChunkFailed(this@TrackStreamSession)
+                        }
                         deferred.complete(null)
                     }
                 } catch (e: Exception) {
                     deferred.complete(null)
                     if (e is CancellationException) throw e
+                    if (!isClosed) {
+                        hasFailed = true
+                        onChunkFailed(this@TrackStreamSession)
+                    }
                 } finally {
                     inFlightChunks.remove(nextChunkIndex)
                 }
@@ -232,10 +256,13 @@ actual object LocalStreamProxy {
         val sessionKey = "$cleanTrackId:$quality"
         return try {
             val session = withContext(Dispatchers.IO) {
-                sessions[sessionKey] ?: run {
+                sessions[sessionKey]?.takeIf { it.isReusable() } ?: run {
+                    sessions.remove(sessionKey)?.close()
                     val meta = repo.getTrackStreamMeta(cleanTrackId, quality)
                     onStreamMetaResolvedCallback?.invoke(cleanTrackId, meta)
-                    val newSession = TrackStreamSession(cleanTrackId, quality, meta, repo)
+                    val newSession = TrackStreamSession(cleanTrackId, quality, meta, repo) { failed ->
+                        evictFailedSession(sessionKey, failed)
+                    }
                     evictOldSessions()
                     sessions[sessionKey] = newSession
                     newSession
@@ -244,12 +271,43 @@ actual object LocalStreamProxy {
             val firstChunk = withContext(Dispatchers.IO) {
                 session.getChunk(0)
             }
-            if (firstChunk != null) getStreamUrl(cleanTrackId, quality, "", "") else ""
+            if (firstChunk != null) {
+                getStreamUrl(cleanTrackId, quality, "", "")
+            } else {
+                if (sessions.remove(sessionKey, session)) {
+                    session.close()
+                }
+                ""
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             AppLogger.e("LocalStreamProxy", "⚡ [StreamProxy] Ошибка предзагрузки 0-го чанка для $trackId: ${e.message}", e)
             ""
+        }
+    }
+
+    actual fun invalidateSession(trackId: String) {
+        val cleanTrackId = trackId.removePrefix("local:")
+        val prefix = "$cleanTrackId:"
+        val keys = sessions.keys.filter { it.startsWith(prefix) }
+        for (key in keys) {
+            sessions.remove(key)?.close()
+        }
+    }
+
+    actual fun invalidateAllSessions() {
+        val entries = sessions.entries.toList()
+        for ((key, session) in entries) {
+            if (sessions.remove(key, session)) {
+                session.close()
+            }
+        }
+    }
+
+    private fun evictFailedSession(sessionKey: String, session: TrackStreamSession) {
+        if (sessions.remove(sessionKey, session)) {
+            AppLogger.d("LocalStreamProxy", "♻️ [StreamProxy] Сброшена повреждённая сессия $sessionKey")
         }
     }
 
@@ -299,17 +357,29 @@ actual object LocalStreamProxy {
     private fun getOrCreateSession(trackId: String, quality: String): TrackStreamSession? {
         val repo = repository ?: return null
         val sessionKey = "$trackId:$quality"
-        sessions[sessionKey]?.let { return it }
+        sessions[sessionKey]?.let { existing ->
+            if (existing.isReusable()) return existing
+            if (sessions.remove(sessionKey, existing)) {
+                existing.close()
+            }
+        }
 
         val lock = sessionCreationLocks.computeIfAbsent(sessionKey) { Any() }
         return synchronized(lock) {
-            sessions[sessionKey]?.let { return it }
+            sessions[sessionKey]?.let { existing ->
+                if (existing.isReusable()) return existing
+                if (sessions.remove(sessionKey, existing)) {
+                    existing.close()
+                }
+            }
             try {
                 val meta = runBlocking(Dispatchers.IO) {
                     repo.getTrackStreamMeta(trackId, quality)
                 }
                 onStreamMetaResolvedCallback?.invoke(trackId, meta)
-                val newSession = TrackStreamSession(trackId, quality, meta, repo)
+                val newSession = TrackStreamSession(trackId, quality, meta, repo) { failed ->
+                    evictFailedSession(sessionKey, failed)
+                }
                 evictOldSessions()
                 sessions[sessionKey] = newSession
                 newSession
@@ -472,6 +542,7 @@ actual object LocalStreamProxy {
                 val offsetInChunk = (currentPos % chunkSize).toInt()
                 val chunk = session.getChunk(chunkIndex)
                 if (chunk == null || chunk.size <= offsetInChunk) {
+                    evictFailedSession("${session.trackId}:${session.quality}", session)
                     if (!session.isClosed) onStreamReadFailedCallback?.invoke(session.trackId)
                     break
                 }
