@@ -52,6 +52,9 @@ actual fun getPlatform(): Platform = AndroidPlatform()
 
 actual fun currentTimeMillis(): Long = System.currentTimeMillis()
 
+actual fun localTimezoneOffsetMs(): Long =
+    java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
+
 actual val DispatcherIO: CoroutineDispatcher = Dispatchers.IO
 
 actual inline fun <R> synchronized(lock: Any, block: () -> R): R = kotlin.synchronized(lock, block)

@@ -1,0 +1,507 @@
+package io.github.audiz.wave.ai
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.audiz.DispatcherIO
+import io.github.audiz.ai.AiTokenUsageStats
+import io.github.audiz.ai.AiWaveSettings
+import io.github.audiz.ai.LlmCompletionRequest
+import io.github.audiz.ai.LlmFallbackRouter
+import io.github.audiz.ai.LlmTaskProfile
+import io.github.audiz.api.MusicRepository
+import io.github.audiz.currentTimeMillis
+import io.github.audiz.likes.LikedTracksStore
+import io.github.audiz.likes.normalizeTrackTastePart
+import io.github.audiz.localTimezoneOffsetMs
+import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.player.RecentPlaybackHistory
+import io.github.audiz.player.TrackPlayStatsStore
+import io.github.audiz.readTextFile
+import io.github.audiz.util.AppLogger
+import io.github.audiz.wave.OurWaveSessionSnapshot
+import io.github.audiz.wave.WaveMoodPhase
+import io.github.audiz.writeTextFileAtomic
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+
+internal class AiWaveCoordinator(
+    private val router: LlmFallbackRouter,
+    private val repository: MusicRepository,
+    private val likedTracksStore: LikedTracksStore,
+    private val recentPlaybackHistory: RecentPlaybackHistory,
+    private val trackPlayStatsStore: TrackPlayStatsStore,
+    private val getSettings: () -> AiWaveSettings,
+    private val isYouTubeEnabled: () -> Boolean,
+    private val hasYandexAccessToken: () -> Boolean,
+    private val getMusicStoragePath: () -> String,
+    private val nowMs: () -> Long = ::currentTimeMillis,
+    private val tzOffsetMs: () -> Long = ::localTimezoneOffsetMs,
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
+    val usageStats: StateFlow<AiTokenUsageStats> get() = router.usageStats
+
+    var dailyWaves by mutableStateOf<List<AiDailyWaveCard>>(emptyList())
+        private set
+    var isDailyWavesLoading by mutableStateOf(false)
+        private set
+    var dailyWavesError by mutableStateOf<String?>(null)
+        private set
+    var isPlanningWave by mutableStateOf(false)
+        private set
+    var lastAiNotice by mutableStateOf<String?>(null)
+        private set
+
+    fun clearCooldowns() = router.clearCooldowns()
+
+    fun isReady(): Boolean = getSettings().isReady
+
+    suspend fun planWaveFromPrompt(userPrompt: String): Result<AiWaveSessionContext> {
+        val cleanPrompt = userPrompt.trim()
+        if (cleanPrompt.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Введите описание волны"))
+        }
+        val settings = getSettings()
+        if (!settings.isReady) {
+            return Result.failure(IllegalStateException("ИИ-волна не настроена: добавьте провайдера в Настройках волны"))
+        }
+
+        isPlanningWave = true
+        return try {
+            val (likes, stats, history) = loadTasteInputs()
+            val digest = AiWavePromptBuilder.buildTasteDigest(likes, stats)
+            val (sysPrompt, usrPrompt) = AiWavePromptBuilder.buildWavePlanPrompts(
+                tasteDigest = digest,
+                userRequest = cleanPrompt,
+                nowMs = nowMs(),
+                tzOffsetMs = tzOffsetMs(),
+            )
+            val routed = router.executeStructured(
+                request = LlmCompletionRequest(
+                    systemPrompt = sysPrompt,
+                    userPrompt = usrPrompt,
+                    maxTokens = 480,
+                    temperature = 0.25,
+                    timeoutMs = PLAN_TIMEOUT_MS,
+                    taskProfile = LlmTaskProfile.CREATIVE,
+                ),
+                parse = { raw -> decodeJson(raw, AiWavePlan.serializer()) },
+            ) ?: return Result.failure(IllegalStateException("Не удалось получить ответ от ИИ-провайдеров"))
+
+            val rawPlan = routed.value
+            val explicitNegation = EXPLICIT_NEGATION_REGEX.containsMatchIn(cleanPrompt)
+            val effectivePlan = if (rawPlan.useHistoryWindow != null && !explicitNegation) {
+                rawPlan.copy(avoidGenres = emptyList())
+            } else {
+                rawPlan
+            }
+
+            val historySeeds = effectivePlan.useHistoryWindow?.let { hw ->
+                AiWaveHistoryResolver.resolveWindow(
+                    entries = history,
+                    window = hw,
+                    tzOffsetMs = tzOffsetMs(),
+                    limit = 5,
+                )
+            }.orEmpty()
+
+            val oftenSkipped = buildOftenSkippedLabels(stats)
+            val cleanSeedQueries = AiWaveRerankApplier.filterOutSkippedSeeds(
+                rawSeeds = effectivePlan.seedTracks,
+                recentTimeline = emptyList(),
+                oftenSkippedLabels = oftenSkipped,
+            ).take(5)
+
+            val searchedSeeds = if (historySeeds.size < 4 && cleanSeedQueries.isNotEmpty()) {
+                resolveSeedQueries(cleanSeedQueries.take(5 - historySeeds.size.coerceAtMost(3)))
+            } else {
+                emptyList()
+            }
+
+            val combinedSeeds = deduplicateTracks(historySeeds + searchedSeeds).take(5)
+            val resolvedTitle = effectivePlan.title.trim().ifEmpty { cleanPrompt.take(32) }
+            lastAiNotice = "ИИ (${routed.response.providerLabel}): «$resolvedTitle»"
+
+            Result.success(
+                AiWaveSessionContext(
+                    prompt = cleanPrompt,
+                    title = resolvedTitle,
+                    plan = effectivePlan,
+                    resolvedSeeds = combinedSeeds,
+                    providerLabel = routed.response.providerLabel,
+                    createdAtMs = nowMs(),
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            AppLogger.w(TAG, "Ошибка планирования ИИ-волны: ${e.message}")
+            Result.failure(e)
+        } finally {
+            isPlanningWave = false
+        }
+    }
+
+    suspend fun buildDailyCardSession(card: AiDailyWaveCard): Result<AiWaveSessionContext> {
+        isPlanningWave = true
+        return try {
+            val resolvedSeeds = resolveSeedQueries(card.seeds.take(4))
+            val plan = AiWavePlan(
+                title = card.title,
+                seedTracks = card.seeds,
+                vibeNote = card.mood,
+                discovery = 0.55f,
+            )
+            Result.success(
+                AiWaveSessionContext(
+                    prompt = card.subtitle.ifBlank { card.title },
+                    title = card.title,
+                    plan = plan,
+                    resolvedSeeds = resolvedSeeds,
+                    providerLabel = "ИИ-волна дня",
+                    createdAtMs = nowMs(),
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        } finally {
+            isPlanningWave = false
+        }
+    }
+
+    suspend fun sanitizeBatch(
+        candidates: List<FullTrackInfo>,
+        timeline: List<AiTimelineEntry>,
+        sessionMood: OurWaveSessionSnapshot,
+        aiContext: AiWaveSessionContext?,
+    ): AiSanitizeOutcome {
+        val settings = getSettings()
+        if (!settings.isReady || !settings.enableBatchSanitizer || candidates.size < 6) {
+            return AiSanitizeOutcome(candidates, droppedCount = 0, pickedCount = 0, applied = false)
+        }
+        // Save tokens when a regular OurWave session is already LOCKED and playing smoothly.
+        val shouldRun = aiContext != null || sessionMood.phase == WaveMoodPhase.EXPLORING
+        if (!shouldRun) {
+            return AiSanitizeOutcome(candidates, droppedCount = 0, pickedCount = 0, applied = false)
+        }
+
+        val cappedCandidates = candidates.take(MAX_SANITIZE_CANDIDATES)
+        val overflowCandidates = if (candidates.size > MAX_SANITIZE_CANDIDATES) {
+            candidates.drop(MAX_SANITIZE_CANDIDATES)
+        } else {
+            emptyList()
+        }
+        val (sysPrompt, usrPrompt) = AiWavePromptBuilder.buildBatchSanitizerPrompts(
+            timeline = timeline,
+            candidates = cappedCandidates,
+            vibeNote = aiContext?.plan?.vibeNote,
+            userPrompt = aiContext?.prompt,
+        )
+
+        val routed = try {
+            router.executeStructured(
+                request = LlmCompletionRequest(
+                    systemPrompt = sysPrompt,
+                    userPrompt = usrPrompt,
+                    maxTokens = 320,
+                    temperature = 0.15,
+                    timeoutMs = SANITIZE_TIMEOUT_MS,
+                    taskProfile = LlmTaskProfile.FAST_STRUCTURED,
+                ),
+                parse = { raw -> decodeJson(raw, AiBatchRerankResponse.serializer()) },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            AppLogger.w(TAG, "AI-санитар пропущен: ${e.message}")
+            null
+        } ?: return AiSanitizeOutcome(candidates, droppedCount = 0, pickedCount = 0, applied = false)
+
+        val applied = AiWaveRerankApplier.apply(
+            candidates = cappedCandidates,
+            response = routed.value,
+            promotePickedToFront = aiContext != null || sessionMood.phase == WaveMoodPhase.EXPLORING,
+        )
+        AppLogger.i(
+            TAG,
+            "AI-санитар (${routed.response.providerLabel}): pick=${applied.pickedCount}, drop=${applied.droppedCount} " +
+                "из ${cappedCandidates.size}${routed.value.vibe?.let { ", vibe='$it'" }.orEmpty()}",
+        )
+        return AiSanitizeOutcome(
+            tracks = applied.tracks + overflowCandidates,
+            droppedCount = applied.droppedCount,
+            pickedCount = applied.pickedCount,
+            vibe = routed.value.vibe,
+            providerLabel = routed.response.providerLabel,
+            applied = true,
+        )
+    }
+
+    suspend fun recoverAfterSkipStreak(
+        timeline: List<AiTimelineEntry>,
+        aiContext: AiWaveSessionContext?,
+    ): AiRecoveryOutcome? {
+        val settings = getSettings()
+        if (!settings.isReady || !settings.enableSkipRecovery || timeline.size < 3) return null
+
+        val (likes, stats, _) = loadTasteInputs()
+        val digest = AiWavePromptBuilder.buildTasteDigest(likes, stats)
+        val (sysPrompt, usrPrompt) = AiWavePromptBuilder.buildSkipRecoveryPrompts(
+            tasteDigest = digest,
+            timeline = timeline,
+            activePrompt = aiContext?.prompt,
+        )
+        val routed = try {
+            router.executeStructured(
+                request = LlmCompletionRequest(
+                    systemPrompt = sysPrompt,
+                    userPrompt = usrPrompt,
+                    maxTokens = 420,
+                    temperature = 0.25,
+                    timeoutMs = RECOVERY_TIMEOUT_MS,
+                    taskProfile = LlmTaskProfile.FAST_STRUCTURED,
+                ),
+                parse = { raw -> decodeJson(raw, AiSkipRecoveryResponse.serializer()) },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            AppLogger.w(TAG, "AI skip-recovery пропущен: ${e.message}")
+            null
+        } ?: return null
+
+        val resp = routed.value
+        val safeSeedQueries = AiWaveRerankApplier.filterOutSkippedSeeds(
+            rawSeeds = resp.pivotSeeds,
+            recentTimeline = timeline,
+            oftenSkippedLabels = buildOftenSkippedLabels(stats),
+        ).take(4)
+
+        val resolvedSeeds = resolveSeedQueries(safeSeedQueries)
+        val avoidGenres = resp.avoidGenres
+            .map { normalizeTrackTastePart(it) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val strategy = resp.parsedStrategy()
+
+        if (resp.diagnosis.isNotBlank()) {
+            lastAiNotice = "ИИ (${routed.response.providerLabel}): ${resp.diagnosis}"
+        }
+        AppLogger.i(
+            TAG,
+            "AI skip-recovery (${routed.response.providerLabel}): strategy=$strategy, seeds=${resolvedSeeds.size}, diag='${resp.diagnosis}'",
+        )
+        return AiRecoveryOutcome(
+            diagnosis = resp.diagnosis,
+            strategy = strategy,
+            targetVibe = resp.targetVibe,
+            resolvedSeeds = resolvedSeeds,
+            avoidGenres = avoidGenres,
+            providerLabel = routed.response.providerLabel,
+        )
+    }
+
+    suspend fun loadDailyWaves(forceRefresh: Boolean = false) {
+        val settings = getSettings()
+        if (!settings.isReady || !settings.enableDailyWaves) {
+            dailyWaves = emptyList()
+            dailyWavesError = null
+            return
+        }
+        if (isDailyWavesLoading) return
+
+        val (likes, stats, _) = loadTasteInputs()
+        val signature = "${likes.size}:${stats.size}:${likes.firstOrNull()?.key.orEmpty()}"
+        val cachePath = dailyWavesCachePath()
+        val now = nowMs()
+
+        if (!forceRefresh && cachePath != null) {
+            val cached = readDailyCache(cachePath)
+            if (cached != null &&
+                cached.waves.isNotEmpty() &&
+                (now - cached.generatedAtMs) < DAILY_CACHE_TTL_MS
+            ) {
+                dailyWaves = cached.waves
+                dailyWavesError = null
+                return
+            }
+        }
+
+        isDailyWavesLoading = true
+        dailyWavesError = null
+        try {
+            val digest = AiWavePromptBuilder.buildTasteDigest(likes, stats)
+            val (sysPrompt, usrPrompt) = AiWavePromptBuilder.buildDailyWavesPrompts(digest)
+            val routed = router.executeStructured(
+                request = LlmCompletionRequest(
+                    systemPrompt = sysPrompt,
+                    userPrompt = usrPrompt,
+                    maxTokens = 650,
+                    temperature = 0.35,
+                    timeoutMs = DAILY_WAVES_TIMEOUT_MS,
+                    taskProfile = LlmTaskProfile.CREATIVE,
+                ),
+                parse = { raw -> decodeJson(raw, AiDailyWavesResponse.serializer()) },
+            )
+            val generated = routed?.value?.waves
+                ?.filter { it.title.isNotBlank() && it.seeds.isNotEmpty() }
+                ?.take(4)
+                ?.mapIndexed { idx, card ->
+                    card.copy(id = card.id.ifBlank { "daily_${now}_$idx" })
+                }
+                .orEmpty()
+
+            if (generated.isNotEmpty()) {
+                dailyWaves = generated
+                dailyWavesError = null
+                if (cachePath != null) {
+                    writeDailyCache(
+                        cachePath,
+                        AiDailyWavesCache(
+                            generatedAtMs = now,
+                            tasteSignature = signature,
+                            waves = generated,
+                        ),
+                    )
+                }
+            } else {
+                dailyWavesError = "Не удалось обновить ИИ-волны дня"
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            AppLogger.w(TAG, "Ошибка генерации ИИ-волн дня: ${e.message}")
+            dailyWavesError = e.message ?: "Ошибка ИИ"
+        } finally {
+            isDailyWavesLoading = false
+        }
+    }
+
+    private suspend fun resolveSeedQueries(queries: List<String>): List<FullTrackInfo> {
+        if (queries.isEmpty()) return emptyList()
+        return coroutineScope {
+            queries.map { query ->
+                async(DispatcherIO) { resolveSingleSeed(query) }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    private suspend fun resolveSingleSeed(rawQuery: String): FullTrackInfo? {
+        val cleanQuery = rawQuery.replace("—", "-").trim()
+        if (cleanQuery.isEmpty()) return null
+        val artistOnly = rawQuery.split("—", " - ", " – ").firstOrNull()?.trim().orEmpty()
+
+        suspend fun searchTrack(q: String): FullTrackInfo? {
+            if (isYouTubeEnabled()) {
+                try {
+                    val yt = repository.searchYouTubeTracks(q, limit = 5).firstOrNull()
+                    if (yt != null) return yt.toFullTrackInfo()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
+            if (hasYandexAccessToken()) {
+                try {
+                    val ym = repository.searchInstant(q).items.firstNotNullOfOrNull { it.track }
+                    if (ym != null) return ym.toFullTrackInfo()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
+            return null
+        }
+
+        return searchTrack(cleanQuery)
+            ?: artistOnly.takeIf { it.length >= 2 && !it.equals(cleanQuery, ignoreCase = true) }?.let { searchTrack(it) }
+    }
+
+    private suspend fun loadTasteInputs() = Triple(
+        run {
+            likedTracksStore.awaitLoaded()
+            likedTracksStore.allEntriesSortedNewestFirst()
+        },
+        run {
+            trackPlayStatsStore.awaitLoaded()
+            trackPlayStatsStore.exportEntries()
+        },
+        run {
+            recentPlaybackHistory.awaitLoaded()
+            recentPlaybackHistory.allEntriesSnapshot()
+        },
+    )
+
+    private fun buildOftenSkippedLabels(stats: List<io.github.audiz.player.TrackPlayStatEntry>): Set<String> =
+        stats.filter { it.skipCount >= 2 && it.completedCount == 0 }
+            .mapTo(HashSet()) { "${it.artist} ${it.title}" }
+
+    private fun deduplicateTracks(tracks: List<FullTrackInfo>): List<FullTrackInfo> {
+        val seen = HashSet<String>(tracks.size * 2)
+        return tracks.filter { t ->
+            val key = "${normalizeTrackTastePart(t.artists.firstOrNull()?.name.orEmpty())}|${normalizeTrackTastePart(t.title)}"
+            t.id.isNotBlank() && seen.add(t.id) && (key == "|" || seen.add(key))
+        }
+    }
+
+    private fun <T> decodeJson(raw: String, serializer: kotlinx.serialization.KSerializer<T>): T? {
+        val extracted = AiWavePromptBuilder.extractJsonObject(raw) ?: return null
+        return try {
+            json.decodeFromString(serializer, extracted)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun dailyWavesCachePath(): String? {
+        val base = getMusicStoragePath().trim()
+        if (base.isEmpty()) return null
+        return "${base.trimEnd('/', '\\')}/playlists/$DAILY_CACHE_FILE"
+    }
+
+    private suspend fun readDailyCache(path: String): AiDailyWavesCache? = withContext(DispatcherIO) {
+        try {
+            readTextFile(path)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                json.decodeFromString(AiDailyWavesCache.serializer(), it)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private suspend fun writeDailyCache(path: String, cache: AiDailyWavesCache) = withContext(DispatcherIO) {
+        try {
+            writeTextFileAtomic(path, json.encodeToString(AiDailyWavesCache.serializer(), cache))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            AppLogger.w(TAG, "Не удалось сохранить кэш ИИ-волн дня: ${e.message}")
+        }
+    }
+
+    private companion object {
+        const val TAG = "AiWaveCoordinator"
+        const val DAILY_CACHE_FILE = "ai_daily_waves_cache.json"
+        const val DAILY_CACHE_TTL_MS = 24 * 60 * 60_000L
+        const val MAX_SANITIZE_CANDIDATES = 35
+        const val PLAN_TIMEOUT_MS = 10_000L
+        const val SANITIZE_TIMEOUT_MS = 6_000L
+        const val RECOVERY_TIMEOUT_MS = 7_000L
+        const val DAILY_WAVES_TIMEOUT_MS = 14_000L
+        val EXPLICIT_NEGATION_REGEX = Regex("(^|\\s)(без|кроме|исключи|убери|without|except|no\\s)", RegexOption.IGNORE_CASE)
+    }
+}

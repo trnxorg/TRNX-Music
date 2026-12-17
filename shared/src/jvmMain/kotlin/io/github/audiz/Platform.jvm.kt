@@ -9,6 +9,9 @@ actual fun getPlatform(): Platform = JVMPlatform()
 
 actual fun currentTimeMillis(): Long = System.currentTimeMillis()
 
+actual fun localTimezoneOffsetMs(): Long =
+    java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
+
 actual val DispatcherIO: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO
 
 actual inline fun <R> synchronized(lock: Any, block: () -> R): R = kotlin.synchronized(lock, block)

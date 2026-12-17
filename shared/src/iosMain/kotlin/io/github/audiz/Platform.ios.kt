@@ -16,6 +16,9 @@ actual fun getPlatform(): Platform = IOSPlatform()
 
 actual fun currentTimeMillis(): Long = io.ktor.util.date.getTimeMillis()
 
+actual fun localTimezoneOffsetMs(): Long =
+    platform.Foundation.NSTimeZone.localTimeZone.secondsFromGMT * 1000L
+
 actual val DispatcherIO: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO
 
 actual inline fun <R> synchronized(lock: Any, block: () -> R): R = block()

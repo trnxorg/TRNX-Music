@@ -11,6 +11,8 @@ expect fun getPlatform(): Platform
 
 expect fun currentTimeMillis(): Long
 
+expect fun localTimezoneOffsetMs(): Long
+
 expect val DispatcherIO: CoroutineDispatcher
 
 expect inline fun <R> synchronized(lock: Any, block: () -> R): R
