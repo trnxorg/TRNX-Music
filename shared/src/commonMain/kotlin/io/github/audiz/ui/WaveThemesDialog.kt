@@ -250,15 +250,34 @@ internal fun WaveThemesDialog(
         selectedOptions.joinToString(" • ") { it.title }
     }
 
+    val hasYandexCatalogSearch = categories.isNotEmpty() || personalStations.isNotEmpty() || artistWaves.isNotEmpty() || isSearching
+    val voiceInput = rememberAiVoiceInput(
+        hasCloudStt = state.hasAiCloudStt,
+        transcribeWav = actions.onTranscribeVoicePrompt,
+        onResult = { recognized ->
+            val clean = recognized.trim()
+            if (clean.isNotEmpty()) {
+                aiPrompt = if (aiPrompt.isBlank()) clean else "${aiPrompt.trimEnd()} $clean"
+            }
+        },
+        onRecordingStateChanged = actions.onVoiceRecordingChanged,
+    )
+
     BackHandler(onBack = onDismiss)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val compact = maxWidth < 540.dp
+            val isShortWindow = maxHeight < 520.dp
             Card(
-                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = 700.dp).fillMaxHeight(0.92f),
+                modifier = Modifier
+                    .padding(if (isShortWindow) 6.dp else 10.dp)
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = 700.dp)
+                    .fillMaxHeight(if (isShortWindow) 0.98f else 0.92f),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Column(Modifier.fillMaxSize().padding(if (compact) 10.dp else 14.dp)) {
+                Column(Modifier.fillMaxSize().padding(if (compact || isShortWindow) 10.dp else 14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "Настройка волны",
@@ -280,85 +299,73 @@ internal fun WaveThemesDialog(
                                 Icon(Icons.Filled.Refresh, "Обновить подборки волны", modifier = Modifier.size(20.dp))
                             }
                         }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp).pointerHoverIcon(PointerIcon.Hand)) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand)) {
                             Icon(Icons.Filled.Close, "Закрыть")
                         }
                     }
-                    Text(
-                        "Запустите готовый поток или соберите свой из фильтров",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (state.isWaveMode) {
-                        val activeWaveName = remember(state.currentWaveTitle, state.currentWaveSeeds, categories) {
-                            if (state.currentWaveSeeds.isEmpty()) {
-                                "Персональная"
-                            } else {
-                                WaveTitleFormatter.format(state.currentWaveTitle, state.currentWaveSeeds, categories)
-                                    .compactTitle
-                                    .ifBlank { state.currentWaveTitle?.takeIf { it.isNotBlank() } ?: "Персональная" }
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        ActiveWaveBanner(
-                            title = activeWaveName,
-                            source = state.activeWaveSource,
-                            isFallback = state.isWaveFallback,
-                            isLoading = state.isWaveLoading,
-                            compact = compact,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-
-                    WaveThemesSearchBar(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        onClear = { searchQuery = "" }
-                    )
-                    if (state.isAiWaveReady && !isSearching) {
-                        Spacer(Modifier.height(6.dp))
-                        val voiceInput = rememberAiVoiceInput(
-                            hasCloudStt = state.hasAiCloudStt,
-                            transcribeWav = actions.onTranscribeVoicePrompt,
-                            onResult = { recognized ->
-                                val clean = recognized.trim()
-                                if (clean.isNotEmpty()) {
-                                    aiPrompt = if (aiPrompt.isBlank()) clean else "${aiPrompt.trimEnd()} $clean"
-                                }
-                            },
-                            onRecordingStateChanged = actions.onVoiceRecordingChanged,
-                        )
-                        AiWavePromptBox(
-                            prompt = aiPrompt,
-                            onPromptChange = { aiPrompt = it },
-                            isPlanning = state.isAiPlanningWave,
-                            requestFocusOnMount = state.initialFocusAiPrompt,
-                            voiceInput = voiceInput,
-                            onSubmit = { text ->
-                                actions.onStartAiPromptWave(text)
-                                onDismiss()
-                            },
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
 
                     Box(Modifier.fillMaxWidth().weight(1f)) {
                         LazyColumn(
                             Modifier.fillMaxSize().padding(end = 6.dp),
                             state = listState,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            if (!hasAnySearchResult) {
-                                item(key = "empty_search") {
-                                    WaveEmptySearchState(
-                                        query = trimmedQuery,
-                                        onReset = { searchQuery = "" }
+                            if (isSearching) {
+                                item(key = "yandex_search_bar", contentType = "search_bar") {
+                                    WaveThemesSearchBar(
+                                        query = searchQuery,
+                                        onQueryChange = { searchQuery = it },
+                                        onClear = { searchQuery = "" },
+                                        modifier = Modifier.padding(top = 0.dp),
                                     )
                                 }
                             } else {
-                                if (!isSearching && state.isAiWaveReady && state.isAiDailyWavesEnabled) {
+                                item(key = "subtitle") {
+                                    Text(
+                                        "Запустите готовый поток или соберите свой из фильтров",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (state.isWaveMode) {
+                                    item(key = "active_wave") {
+                                        val activeWaveName = remember(state.currentWaveTitle, state.currentWaveSeeds, categories) {
+                                            if (state.currentWaveSeeds.isEmpty()) {
+                                                "Персональная"
+                                            } else {
+                                                WaveTitleFormatter.format(state.currentWaveTitle, state.currentWaveSeeds, categories)
+                                                    .compactTitle
+                                                    .ifBlank { state.currentWaveTitle?.takeIf { it.isNotBlank() } ?: "Персональная" }
+                                            }
+                                        }
+                                        ActiveWaveBanner(
+                                            title = activeWaveName,
+                                            source = state.activeWaveSource,
+                                            isFallback = state.isWaveFallback,
+                                            isLoading = state.isWaveLoading,
+                                            compact = compact,
+                                        )
+                                    }
+                                }
+                                if (state.isAiWaveReady) {
+                                    item(key = "ai_prompt") {
+                                        AiWavePromptBox(
+                                            prompt = aiPrompt,
+                                            onPromptChange = { aiPrompt = it },
+                                            isPlanning = state.isAiPlanningWave,
+                                            requestFocusOnMount = state.initialFocusAiPrompt,
+                                            voiceInput = voiceInput,
+                                            onSubmit = { text ->
+                                                actions.onStartAiPromptWave(text)
+                                                onDismiss()
+                                            },
+                                        )
+                                    }
+                                }
+                                if (state.isAiWaveReady && state.isAiDailyWavesEnabled) {
                                     item(key = "ai_daily_header") {
                                         AiDailyWaveHeader(
                                             expanded = isAiDailyWavesExpanded,
@@ -408,6 +415,16 @@ internal fun WaveThemesDialog(
                                         }
                                     }
                                 }
+                            }
+
+                            if (!hasAnySearchResult) {
+                                item(key = "empty_search") {
+                                    WaveEmptySearchState(
+                                        query = trimmedQuery,
+                                        onReset = { searchQuery = "" }
+                                    )
+                                }
+                            } else {
 
                                 if (visibleOurWaveOptions.isNotEmpty()) {
                                     item(key = "our_wave_header") {
@@ -514,6 +531,17 @@ internal fun WaveThemesDialog(
                                                 actions.onSelectWaveTheme(theme)
                                                 onDismiss()
                                             },
+                                        )
+                                    }
+                                }
+
+                                if (!isSearching && hasYandexCatalogSearch) {
+                                    item(key = "yandex_search_bar", contentType = "search_bar") {
+                                        WaveThemesSearchBar(
+                                            query = searchQuery,
+                                            onQueryChange = { searchQuery = it },
+                                            onClear = { searchQuery = "" },
+                                            modifier = Modifier.padding(top = 6.dp),
                                         )
                                     }
                                 }
@@ -946,7 +974,8 @@ private fun LazyListScope.waveGenreSection(
 private fun WaveThemesSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -956,7 +985,7 @@ private fun WaveThemesSearchBar(
     val borderColor = if (isFocused || query.isNotEmpty()) colors.primary.copy(alpha = 0.7f) else colors.outlineVariant.copy(alpha = 0.55f)
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
             .background(colors.surfaceContainerLow, RoundedCornerShape(12.dp))
