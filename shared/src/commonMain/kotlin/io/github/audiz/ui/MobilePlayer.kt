@@ -52,6 +52,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.font.FontWeight
@@ -724,24 +725,28 @@ private fun MobileFullPlayerPage(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
-                    val waveHeaderModifier = if (state.isWave && actions.onOpenWaveThemes != null) {
-                        Modifier.weight(1f, fill = false)
-                            .clip(RoundedCornerShape(8.dp))
-                            .then(controlModifier)
-                            .clickable(onClick = { actions.onOpenWaveThemes.invoke() })
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    } else {
-                        Modifier.weight(1f, fill = false)
-                    }
+                    // Надпись волны не должна перехватывать клики и свайп вниз под верхней ручкой; кликабелен только значок слева.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = waveHeaderModifier
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
                         if (state.isWave) {
+                            val badgeModifier = if (actions.onOpenWaveThemes != null) {
+                                Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .then(controlModifier)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = { actions.onOpenWaveThemes.invoke() }
+                                    )
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                            } else {
+                                Modifier
+                            }
                             WaveSourcePill(
                                 source = state.waveSource,
+                                modifier = badgeModifier,
                                 emphasized = true,
                                 compact = true,
                                 isFallback = state.isWaveFallback,

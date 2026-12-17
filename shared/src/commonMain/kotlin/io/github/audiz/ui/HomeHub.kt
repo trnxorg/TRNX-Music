@@ -427,34 +427,41 @@ private fun HomeWaveSection(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    WaveEqualizerIcon(
-                        color = accent,
-                        shadow = textShadow,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = eyebrowText,
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 0.9.sp,
-                            fontSize = 11.sp,
+                    // Отдельный контейнер с weight(1f), чтобы eyebrowText не делил свободное место пополам со Spacer.
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        WaveEqualizerIcon(
+                            color = accent,
                             shadow = textShadow,
-                        ),
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    WaveSourcePill(
-                        source = state.activeWaveSource,
-                        emphasized = state.isWaveMode || state.isWaveLoading,
-                        isFallback = state.isWaveMode && state.isWaveFallback,
-                    )
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = eyebrowText,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                letterSpacing = 0.9.sp,
+                                fontSize = 11.sp,
+                                shadow = textShadow,
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        WaveSourcePill(
+                            source = state.activeWaveSource,
+                            emphasized = state.isWaveMode || state.isWaveLoading,
+                            isFallback = state.isWaveMode && state.isWaveFallback,
+                        )
+                    }
                     if (state.isAiWaveReady) {
-                        Spacer(Modifier.weight(1f))
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = accent.copy(alpha = if (hasHeroCover) 0.22f else 0.14f),
