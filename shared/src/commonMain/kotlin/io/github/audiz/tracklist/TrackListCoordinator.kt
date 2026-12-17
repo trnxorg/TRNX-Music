@@ -1343,8 +1343,9 @@ class TrackListCoordinator(
         waveTitle: String? = null
     ) {
         if (isWaveMode && waveTracks.isNotEmpty()) {
+            // Очередь Волны отображается напрямую из waveTracks через displayedTracks;
+            // не копируем её в loadedTracks, чтобы при выходе из Волны не остался статичный клон.
             loadedTracks.clear()
-            loadedTracks.addAll(waveTracks)
             chartTrackPositions = emptyMap()
             currentScreenTitle = if (!waveTitle.isNullOrBlank()) {
                 waveTitle

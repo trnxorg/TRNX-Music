@@ -1,6 +1,7 @@
 package io.github.audiz.wave
 
 import io.github.audiz.likes.LikedTrackEntry
+import io.github.audiz.models.FullAlbumInfo
 import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
 import kotlin.random.Random
@@ -99,10 +100,11 @@ class OurWaveEngineTest {
         assertEquals(3, largeSeeds.map { it.artists.first().name }.distinct().size)
     }
 
-    private fun sampleTrack(id: String, artist: String, title: String) = FullTrackInfo(
+    private fun sampleTrack(id: String, artist: String, title: String, genre: String? = null) = FullTrackInfo(
         id = id,
         title = title,
         artists = listOf(FullArtistInfo(0L, artist)),
+        albums = genre?.let { listOf(FullAlbumInfo(id = 0L, title = "", genre = it)) }.orEmpty(),
     )
 
     @Test
@@ -325,35 +327,77 @@ class OurWaveEngineTest {
         val mood = OurWaveSessionMood()
         val initialPositiveGen = mood.positiveMoodGeneration
 
-        val s1 = mood.onTrackOutcome(sampleTrack("yt:s1", "Schiller", "Track 1"), 10_000L, 210_000L, completed = false)
+        val s1 = mood.onTrackOutcome(sampleTrack("yt:s1", "Schiller", "Track 1", genre = "trance"), 10_000L, 210_000L, completed = false)
         assertEquals(1, s1.triggeredSkipStreak)
-        assertEquals(1, mood.totalSkipStreak)
+        assertEquals(false, s1.shouldRebuildTail)
 
-        // 2-й скип в EXPLORING запускает rebuild, но непрерывная серия скипов сохраняется для порога AI recovery (>= 3).
-        val s2 = mood.onTrackOutcome(sampleTrack("yt:s2", "Nightwish", "Track 2"), 12_000L, 210_000L, completed = false)
-        assertTrue(s2.shouldRebuildTail)
+        val s2 = mood.onTrackOutcome(sampleTrack("yt:s2", "Nightwish", "Track 2", genre = "metal"), 12_000L, 210_000L, completed = false)
+        assertEquals(false, s2.shouldRebuildTail)
         assertEquals(2, s2.triggeredSkipStreak)
-        assertEquals(2, mood.totalSkipStreak)
 
-        val s3 = mood.onTrackOutcome(sampleTrack("yt:s3", "Timecop1983", "Track 3"), 8_000L, 210_000L, completed = false)
+        val s3 = mood.onTrackOutcome(sampleTrack("yt:s3", "Timecop1983", "Track 3", genre = "synthwave"), 8_000L, 210_000L, completed = false)
+        assertEquals(false, s3.shouldRebuildTail)
         assertEquals(3, s3.triggeredSkipStreak)
-        assertEquals(3, mood.totalSkipStreak)
 
+        // 4-й скип в EXPLORING запускает rebuild, сохраняя непрерывную серию скипов и охлаждённых артистов/жанры.
         val s4 = mood.onTrackOutcome(sampleTrack("yt:s4", "Marvel83", "Track 4"), 9_000L, 210_000L, completed = false)
         assertTrue(s4.shouldRebuildTail)
         assertEquals(4, s4.triggeredSkipStreak)
+        assertEquals(4, mood.totalSkipStreak)
 
-        val s5 = mood.onTrackOutcome(sampleTrack("yt:s5", "Gunship", "Track 5"), 7_000L, 210_000L, completed = false)
-        assertEquals(5, s5.triggeredSkipStreak)
+        for (i in 5..15) {
+            mood.onTrackOutcome(sampleTrack("yt:s$i", "OtherArtist$i", "Track $i"), 5_000L, 210_000L, completed = false)
+        }
+        assertEquals(15, mood.totalSkipStreak)
         assertEquals(initialPositiveGen, mood.positiveMoodGeneration)
-        assertTrue(
-            "schiller" in mood.snapshot().cooledArtists,
-            "Скипнутый артист должен оставаться охлаждённым минимум 5 скипов: ${mood.snapshot().cooledArtists}",
-        )
+        val snap = mood.snapshot()
+        assertTrue("schiller" in snap.cooledArtists, "Скипнутый артист должен оставаться охлаждённым минимум 15 скипов: ${snap.cooledArtists}")
+        assertTrue("trance" in snap.cooledGenres, "Скипнутый жанр должен оставаться охлаждённым минимум 15 скипов: ${snap.cooledGenres}")
 
         mood.applyAiRecovery(avoidGenres = setOf("synthwave"), switchCluster = true)
         assertEquals(0, mood.totalSkipStreak)
         assertTrue(mood.positiveMoodGeneration > initialPositiveGen)
+    }
+
+    @Test
+    fun lockedPhaseAlwaysPreservesPositiveAnchorsAfterSkips() {
+        val mood = OurWaveSessionMood()
+        val cranberries = sampleTrack("yt:cr1", "The Cranberries", "Promises")
+        val skip1 = sampleTrack("yt:sk1", "The Killers", "Somebody Told Me")
+        val skip2 = sampleTrack("yt:sk2", "The Cure", "Lovesong")
+
+        mood.onTrackOutcome(cranberries, listenedMs = 240_000L, durationMs = 260_000L, completed = true)
+        mood.onTrackOutcome(sampleTrack("yt:an1", "Anavae", "Shy Girls"), listenedMs = 195_000L, durationMs = 200_000L, completed = true)
+        assertEquals(WaveMoodPhase.LOCKED, mood.phase)
+
+        mood.onTrackOutcome(skip1, listenedMs = 10_000L, durationMs = 200_000L, completed = false)
+        mood.onTrackOutcome(skip2, listenedMs = 2_000L, durationMs = 200_000L, completed = false)
+
+        assertEquals(WaveMoodPhase.LOCKED, mood.phase)
+        assertTrue(
+            mood.snapshot().positiveAnchors.isNotEmpty(),
+            "В фазе LOCKED positiveAnchors не может становиться пустым после 1–2 скипов",
+        )
+    }
+
+    @Test
+    fun selectDiverseSeedsDoesNotDuplicateArtistWhenDisabled() {
+        val now = 1_765_000_000_000L
+        val likes = listOf(
+            LikedTrackEntry(key = "moby::t1", artist = "Moby", title = "First Cool Hive", genre = "electronic", likedAt = now),
+            LikedTrackEntry(key = "moby::t2", artist = "Moby", title = "Landing", genre = "electronic", likedAt = now - 10_000L),
+        )
+        val seeds = OurWaveRanker.selectDiverseSeeds(
+            likes = likes,
+            historyFallback = emptyList(),
+            maxSeeds = 2,
+            nowMs = now,
+            allowSoftLikeSeed = false,
+            allowDuplicateArtists = false,
+            random = Random(7),
+        )
+        assertEquals(1, seeds.size)
+        assertEquals("Moby", seeds.single().artists.first().name)
     }
 
     @Test
@@ -424,34 +468,33 @@ class OurWaveEngineTest {
     @Test
     fun lockedAnchorOriginCandidatesBoostedAboveUnrelatedSeed() {
         val now = 1_765_000_000_000L
-        val likes = listOf(
-            LikedTrackEntry(key = "marvel83::t1", artist = "Marvel83'", title = "T1", likedAt = now),
-            LikedTrackEntry(key = "marvel83::t2", artist = "Marvel83'", title = "T2", likedAt = now),
-        )
+        val likes = (1..6).map { i ->
+            LikedTrackEntry(key = "moby::t$i", artist = "Moby", title = "Track $i", likedAt = now)
+        }
         val profile = OurWaveRanker.buildTasteProfile(likes, emptyMap(), now)
-        val roxetteAnchor = sampleTrack("yt:rox_seed", "Roxette", "Spending My Time")
-        val onVibeCand = sampleTrack("yt:cand_vibe", "The Cardigans", "Erase / Rewind")
-        val unrelatedCand = sampleTrack("yt:cand_other", "Marvel83'", "Eagle Spirit")
+        val anchor = sampleTrack("yt:ksia_seed", "Keep Shelly in Athens", "Can't Escape")
+        val onVibeCand = sampleTrack("yt:cand_vibe", "The Lightning Kids", "Boys")
+        val unrelatedLikedCand = sampleTrack("yt:cand_other", "Moby", "Track 1")
 
         val ranked = OurWaveRanker.rankAndDiversifyDetailed(
-            candidates = listOf(unrelatedCand, onVibeCand),
+            candidates = listOf(unrelatedLikedCand, onVibeCand),
             profile = profile,
             mode = OurWaveMode.PERSONAL,
             limit = 2,
             sessionMood = OurWaveSessionSnapshot(
                 phase = WaveMoodPhase.LOCKED,
                 moodConfidence = 0.55f,
-                positiveAnchors = listOf(roxetteAnchor),
+                positiveAnchors = listOf(anchor),
             ),
             originSeedsByTrackId = mapOf(
-                "yt:cand_vibe" to "yt:rox_seed",
-                "yt:cand_other" to "yt:other_seed",
+                "yt:cand_vibe" to "yt:ksia_seed",
+                "yt:cand_other" to "yt:moby_seed",
             ),
-            anchorOriginSeedKeys = setOf("yt:rox_seed"),
+            anchorOriginSeedKeys = setOf("yt:ksia_seed"),
             random = Random(1),
         )
         assertEquals("yt:cand_vibe", ranked.tracks.first().id)
-        assertTrue(ranked.traceItems.first().moodW >= 1.5f)
+        assertTrue(ranked.traceItems.first().moodW >= 2.4f)
     }
 
     @Test
@@ -462,6 +505,7 @@ class OurWaveEngineTest {
         assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:4", "7clouds Rock", "Natalie Imbruglia - Torn (Lyrics)")))
         assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:5", "nineteenluvv", "feel the moment [nineteenluvv bootleg]")))
         assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:6", "Ava Erhart", "Lil' Drop (128kbit_AAC)")))
+        assertTrue(OurWaveRanker.isLowQualityUpload(sampleTrack("yt:7", "Крис Уотсон", "My Love vs. Children (Chris Watson Mashup)")))
 
         assertTrue(!OurWaveRanker.isLowQualityUpload(sampleTrack("yt:10", "John Mayer", "Slow Dancing in a Burning Room")))
         assertTrue(!OurWaveRanker.isLowQualityUpload(sampleTrack("yt:11", "Coldplay", "Speed of Sound")))

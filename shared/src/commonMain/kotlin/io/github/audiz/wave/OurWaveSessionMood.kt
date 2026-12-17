@@ -187,10 +187,12 @@ internal class OurWaveSessionMood {
             TrackListenVerdict.SKIP_NOT_IN_MOOD -> {
                 generation++
                 // Порог смены настроения зависит от инерции текущего вайба до вычитания штрафа.
+                // В EXPLORING батч уже содержит до 5 разных жанров, поэтому ждём 4 скипа,
+                // чтобы не сносить непрослушанные жанры каждые 2 секунды.
                 val requiredSkipsForShift = when {
                     moodConfidence >= STRONG_VIBE_CONFIDENCE -> 4
-                    moodConfidence >= LOCK_CONFIDENCE_THRESHOLD -> 3
-                    else -> 2
+                    moodConfidence >= LOCK_CONFIDENCE_THRESHOLD || weightedAnchors.isNotEmpty() -> 3
+                    else -> 4
                 }
                 val normId = normalizeCanonicalTrackId(track.id)
                 val originSeed = trackOriginSeeds[normId]
@@ -220,7 +222,7 @@ internal class OurWaveSessionMood {
                 }
                 val genre = track.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart).orEmpty()
                 if (genre.isNotEmpty()) {
-                    genreWeights[genre] = ((genreWeights[genre] ?: 0f) - 0.65f).coerceAtLeast(-2.0f)
+                    genreWeights[genre] = ((genreWeights[genre] ?: 0f) - 0.80f).coerceAtLeast(-2.0f)
                 }
 
                 if (consecutiveMoodSkips >= requiredSkipsForShift) {
@@ -258,8 +260,17 @@ internal class OurWaveSessionMood {
 
     fun snapshot(): OurWaveSessionSnapshot {
         val sortedAnchors = weightedAnchors.values.sortedByDescending { it.weight }
-        val strong = sortedAnchors.filter { it.weight >= STRONG_ANCHOR_THRESHOLD }.take(MAX_POSITIVE_ANCHORS).map { it.track }
-        val soft = sortedAnchors.filter { it.weight < STRONG_ANCHOR_THRESHOLD }.take(MAX_SOFT_ANCHORS).map { it.track }
+        val strongWeighted = sortedAnchors.filter { it.weight >= STRONG_ANCHOR_THRESHOLD }.take(MAX_POSITIVE_ANCHORS)
+        // Пока фаза LOCKED, не оставляем positiveAnchors пустым после 1-2 скипов,
+        // иначе движок проваливается в 5-жанровый EXPLORING прямо посреди пойманного вайба.
+        val effectiveStrong = if (phase == WaveMoodPhase.LOCKED && strongWeighted.isEmpty()) {
+            sortedAnchors.take(2)
+        } else {
+            strongWeighted
+        }
+        val strongIds = effectiveStrong.mapTo(HashSet()) { it.track.id }
+        val strong = effectiveStrong.map { it.track }
+        val soft = sortedAnchors.filter { it.track.id !in strongIds }.take(MAX_SOFT_ANCHORS).map { it.track }
         val lockedGenres = genreWeights.entries
             .filter { it.value >= ACTIVE_GENRE_THRESHOLD }
             .sortedByDescending { it.value }
@@ -407,14 +418,14 @@ internal class OurWaveSessionMood {
         const val STEP_DECAY = 0.78f
         const val NEUTRAL_DECAY = 0.82f
         const val SKIP_DECAY = 0.65f
-        const val COOLED_SKIP_DECAY = 0.85f
+        const val COOLED_SKIP_DECAY = 0.94f
         const val MIN_WEIGHT_CUTOFF = 0.12f
         const val STRONG_ANCHOR_THRESHOLD = 0.60f
         const val ACTIVE_GENRE_THRESHOLD = 0.25f
         const val MAX_POSITIVE_ANCHORS = 3
         const val MAX_SOFT_ANCHORS = 2
         const val MAX_STORED_ANCHORS = 8
-        const val MAX_REJECTED_SEEDS = 24
+        const val MAX_REJECTED_SEEDS = 40
         const val MAX_TRACKED_ORIGINS = 300
     }
 }

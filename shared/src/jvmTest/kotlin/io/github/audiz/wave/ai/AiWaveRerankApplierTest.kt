@@ -4,6 +4,7 @@ import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class AiWaveRerankApplierTest {
 
@@ -71,5 +72,36 @@ class AiWaveRerankApplierTest {
             avoidArtists = setOf("enigma", "schiller"),
         )
         assertEquals(listOf("Roxette — The Look", "Garbage — Stupid Girl"), filtered)
+    }
+
+    @Test
+    fun selectBestSeedCandidateRejectsMismatchedArtistAndLowQualityUploads() {
+        assertNull(
+            AiWaveCoordinator.selectBestSeedCandidate(
+                rawQuery = "Lueur Verte — Night Slasher II",
+                candidates = listOf(track("1", "Twil", "Lueur Verte - Night Slasher II (Dynatron Remix)")),
+            )
+        )
+        assertNull(
+            AiWaveCoordinator.selectBestSeedCandidate(
+                rawQuery = "Chronosynthesis — Silence Of The Waves",
+                candidates = listOf(track("2", "Rashed Al Majid", "وجداني")),
+            )
+        )
+
+        val pickedCardigans = AiWaveCoordinator.selectBestSeedCandidate(
+            rawQuery = "The Cardigans — My Favourite Game",
+            candidates = listOf(
+                track("3", "The Cardigans", "My Favourite Game (Slowed)"),
+                track("4", "The Cardigans", "My Favourite Game"),
+            ),
+        )
+        assertEquals("4", pickedCardigans?.id)
+
+        val pickedDiacritic = AiWaveCoordinator.selectBestSeedCandidate(
+            rawQuery = "Mylène Farmer — Désenchantée",
+            candidates = listOf(track("5", "Mylene Farmer", "Desenchantee")),
+        )
+        assertEquals("5", pickedDiacritic?.id)
     }
 }

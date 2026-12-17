@@ -27,6 +27,7 @@ import io.github.audiz.wave.AiPlanTrace
 import io.github.audiz.wave.AiRecoveryTrace
 import io.github.audiz.wave.AiSanitizeTrace
 import io.github.audiz.wave.OurWaveMode
+import io.github.audiz.wave.OurWaveRanker
 import io.github.audiz.wave.OurWaveSessionSnapshot
 import io.github.audiz.wave.OurWaveTraceLogger
 import io.github.audiz.wave.WaveMoodPhase
@@ -564,13 +565,13 @@ internal class AiWaveCoordinator(
     private suspend fun resolveSingleSeed(rawQuery: String): FullTrackInfo? {
         val cleanQuery = rawQuery.replace("—", "-").trim()
         if (cleanQuery.isEmpty()) return null
-        val artistOnly = rawQuery.split("—", " - ", " – ").firstOrNull()?.trim().orEmpty()
+        val artistOnly = rawQuery.split(SEED_QUERY_SEP_REGEX).firstOrNull()?.trim().orEmpty()
 
-        suspend fun searchTrack(q: String): FullTrackInfo? {
+        suspend fun searchTrack(q: String, matchQuery: String): FullTrackInfo? {
             if (isYouTubeEnabled()) {
                 try {
-                    val yt = repository.searchYouTubeTracks(q, limit = 5).firstOrNull()
-                    if (yt != null) return yt.toFullTrackInfo()
+                    val ytCandidates = repository.searchYouTubeTracks(q, limit = 5).map { it.toFullTrackInfo() }
+                    selectBestSeedCandidate(matchQuery, ytCandidates)?.let { return it }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -578,8 +579,8 @@ internal class AiWaveCoordinator(
             }
             if (hasYandexAccessToken()) {
                 try {
-                    val ym = repository.searchInstant(q).items.firstNotNullOfOrNull { it.track }
-                    if (ym != null) return ym.toFullTrackInfo()
+                    val ymCandidates = repository.searchInstant(q).items.mapNotNull { it.track?.toFullTrackInfo() }
+                    selectBestSeedCandidate(matchQuery, ymCandidates)?.let { return it }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -588,8 +589,8 @@ internal class AiWaveCoordinator(
             return null
         }
 
-        return searchTrack(cleanQuery)
-            ?: artistOnly.takeIf { it.length >= 2 && !it.equals(cleanQuery, ignoreCase = true) }?.let { searchTrack(it) }
+        return searchTrack(cleanQuery, rawQuery)
+            ?: artistOnly.takeIf { it.length >= 2 && !it.equals(cleanQuery, ignoreCase = true) }?.let { searchTrack(it, it) }
     }
 
     private suspend fun loadTasteInputs() = Triple(
@@ -656,17 +657,90 @@ internal class AiWaveCoordinator(
         }
     }
 
-    private companion object {
-        const val TAG = "AiWaveCoordinator"
-        const val DAILY_CACHE_FILE = "ai_daily_waves_cache.json"
-        const val DAILY_CACHE_TTL_MS = 24 * 60 * 60_000L
-        const val MAX_SANITIZE_CANDIDATES = 35
-        const val MAX_RECENT_RECOVERY_ARTISTS = 12
-        const val PLAN_TIMEOUT_MS = 10_000L
-        const val SANITIZE_TIMEOUT_MS = 6_000L
-        const val REGULAR_SANITIZE_COOLDOWN_MS = 25_000L
-        const val RECOVERY_TIMEOUT_MS = 7_000L
-        const val DAILY_WAVES_TIMEOUT_MS = 14_000L
-        val EXPLICIT_NEGATION_REGEX = Regex("(^|\\s)(без|кроме|исключи|убери|without|except|no\\s)", RegexOption.IGNORE_CASE)
+    internal companion object {
+        private const val TAG = "AiWaveCoordinator"
+        private const val DAILY_CACHE_FILE = "ai_daily_waves_cache.json"
+        private const val DAILY_CACHE_TTL_MS = 24 * 60 * 60_000L
+        private const val MAX_SANITIZE_CANDIDATES = 35
+        private const val MAX_RECENT_RECOVERY_ARTISTS = 12
+        private const val PLAN_TIMEOUT_MS = 10_000L
+        private const val SANITIZE_TIMEOUT_MS = 6_000L
+        private const val REGULAR_SANITIZE_COOLDOWN_MS = 25_000L
+        private const val RECOVERY_TIMEOUT_MS = 7_000L
+        private const val DAILY_WAVES_TIMEOUT_MS = 14_000L
+        private val EXPLICIT_NEGATION_REGEX = Regex("(^|\\s)(без|кроме|исключи|убери|without|except|no\\s)", RegexOption.IGNORE_CASE)
+        private val SEED_QUERY_SEP_REGEX = Regex("""\s*(?:—|–)\s*|\s+-\s+""")
+        private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|&|\bfeat\.?|\bft\.?)\s*""", RegexOption.IGNORE_CASE)
+        private val EDIT_VERSION_REGEX = Regex("""\b(?:remix|live|cover|acoustic)\b""", RegexOption.IGNORE_CASE)
+
+        internal fun selectBestSeedCandidate(rawQuery: String, candidates: List<FullTrackInfo>): FullTrackInfo? {
+            if (candidates.isEmpty()) return null
+            val parts = rawQuery.trim().split(SEED_QUERY_SEP_REGEX, limit = 2)
+            val expectedArtistRaw = parts.firstOrNull().orEmpty().trim()
+            val expectedTitle = foldSeedText(parts.getOrNull(1).orEmpty())
+            val expectedArtists = splitNormalizedArtists(expectedArtistRaw)
+            val queryAllowsEdits = EDIT_VERSION_REGEX.containsMatchIn(rawQuery)
+
+            var best: FullTrackInfo? = null
+            var bestScore = Int.MIN_VALUE
+            for (candidate in candidates) {
+                if (OurWaveRanker.isLowQualityUpload(candidate)) continue
+                val candArtists = candidate.artists.flatMap { splitNormalizedArtists(it.name) }
+                var artistScore = 0
+                if (expectedArtists.isNotEmpty()) {
+                    var matched = false
+                    for (exp in expectedArtists) {
+                        for (cand in candArtists) {
+                            if (cand == exp) {
+                                matched = true
+                                artistScore = maxOf(artistScore, 3)
+                            } else if (minOf(exp.length, cand.length) >= 3 && (exp in cand || cand in exp)) {
+                                matched = true
+                                artistScore = maxOf(artistScore, 2)
+                            }
+                        }
+                    }
+                    if (!matched) continue
+                }
+                val candTitle = foldSeedText(candidate.title)
+                val titleScore = if (expectedTitle.length >= 3 && (expectedTitle in candTitle || candTitle in expectedTitle)) 4 else 0
+                val editPenalty = if (!queryAllowsEdits && EDIT_VERSION_REGEX.containsMatchIn(candidate.title)) -1 else 0
+                val total = artistScore + titleScore + editPenalty
+                if (total > bestScore) {
+                    bestScore = total
+                    best = candidate
+                }
+            }
+            return best
+        }
+
+        private fun splitNormalizedArtists(raw: String): List<String> {
+            val full = foldSeedText(raw)
+            if (full.isEmpty()) return emptyList()
+            val split = raw.split(ARTIST_SPLIT_REGEX).map(::foldSeedText).filter { it.isNotEmpty() }
+            return (listOf(full) + split).distinct()
+        }
+
+        private fun foldSeedText(raw: String): String {
+            val normalized = normalizeTrackTastePart(raw)
+            if (normalized.isEmpty()) return ""
+            return buildString(normalized.length) {
+                for (ch in normalized) {
+                    append(
+                        when (ch) {
+                            'á', 'à', 'â', 'ä', 'ã', 'å' -> 'a'
+                            'é', 'è', 'ê', 'ë' -> 'e'
+                            'í', 'ì', 'î', 'ï' -> 'i'
+                            'ó', 'ò', 'ô', 'ö', 'õ', 'ø' -> 'o'
+                            'ú', 'ù', 'û', 'ü' -> 'u'
+                            'ñ' -> 'n'
+                            'ç' -> 'c'
+                            'ý', 'ÿ' -> 'y'
+                            else -> ch
+                        }
+                    )
+                }
+            }
+        }
     }
 }

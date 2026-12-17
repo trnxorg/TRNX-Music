@@ -991,7 +991,14 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
 
             if (removePlaylistEntries) playlistManager.removeTrackFileFromAllPlaylists(cleanId)
 
-            if (wasPlaying) {
+            if (isWaveMode) {
+                if (wasPlaying && playbackManager.isPlayingUpNextTrack) {
+                    waveManager.removeTrackFromQueue(trackId, playNextIfCurrent = false)
+                    playNextTrack(source = TrackPlaySource.PLAY)
+                } else {
+                    waveManager.removeTrackFromQueue(trackId, playNextIfCurrent = wasPlaying)
+                }
+            } else if (wasPlaying) {
                 if (queueTracks.isNotEmpty()) {
                     val nextIndex = if (removedIndex != -1) removedIndex.coerceIn(0, queueTracks.size - 1) else 0
                     val nextTrack = queueTracks[nextIndex]
@@ -1002,8 +1009,6 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                         albumId = nextTrack.albums.firstOrNull()?.id,
                         isManualSelection = false
                     )
-                } else if (isWaveMode) {
-                    playNextTrack(source = TrackPlaySource.PLAY)
                 } else {
                     stopPlayback()
                 }
@@ -1268,7 +1273,9 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             val id = playerTrackId
             val isLocal = isLocalTrackId(id)
             if (isLocal) {
-                return playbackManager.coverUri ?: loadedTracks.firstOrNull { it.id == id }?.coverUri
+                return playbackManager.coverUri
+                    ?: loadedTracks.firstOrNull { it.id == id }?.coverUri
+                    ?: if (isWaveMode) currentWaveTrack?.takeIf { it.id == id }?.coverUri else null
             }
             return playbackManager.coverUri
                 ?: getCurrentPlayingTrackInfo()?.coverUri
@@ -1833,9 +1840,9 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             playlistManager.currentOpenUserPlaylist = trackListCoordinator.viewedUserPlaylist
             playTrack(trackId, trackTitle, artistName)
         } else {
-            val waveIndex = if (isWaveMode) waveTracks.indexOfFirst { it.id == trackId } else -1
+            val waveIndex = if (isWaveMode) waveTracks.indexOfFirst { PlaybackQueueManager.isSameTrack(it, trackId) } else -1
             if (waveIndex >= 0) playWaveTrack(waveIndex)
-            else playTrack(trackId, trackTitle, artistName)
+            else if (!isShowingWaveQueue) playTrack(trackId, trackTitle, artistName)
         }
     }
 

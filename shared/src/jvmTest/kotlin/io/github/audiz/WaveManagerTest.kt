@@ -445,5 +445,32 @@ class WaveManagerTest {
         assertTrue(chips.any { it.seeds == listOf("diversity:discover") })
         assertTrue(chips.any { it.seeds == listOf("artist:42") })
     }
+
+    @Test
+    fun testRemoveTrackFromQueueStaysInWaveModeAndAdvancesPastRecentRepeat() {
+        val recentIds = setOf("yt:recent_carnival")
+        val manager = WaveManager(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            repository = MusicRepository(),
+            getAccessToken = { "" },
+            isRecentRepeat = { it.id in recentIds },
+        )
+        manager.installInitialTracks(
+            listOf(
+                FullTrackInfo(id = "yt:old0", title = "Old Track"),
+                FullTrackInfo(id = "yt:current", title = "Can't Escape"),
+                FullTrackInfo(id = "yt:recent_carnival", title = "Carnival"),
+                FullTrackInfo(id = "yt:fresh_next", title = "Fresh Next"),
+            )
+        )
+        manager.playWaveTrack(1)
+
+        manager.removeTrackFromQueue("yt:current", playNextIfCurrent = true)
+
+        assertTrue(manager.isWaveMode)
+        assertEquals(listOf("yt:old0", "yt:recent_carnival", "yt:fresh_next"), manager.waveTracks.map { it.id })
+        assertEquals(2, manager.waveCurrentIndex)
+        assertEquals("yt:fresh_next", manager.currentWaveTrack?.id)
+    }
 }
 

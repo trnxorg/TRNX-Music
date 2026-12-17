@@ -166,6 +166,7 @@ internal object OurWaveRanker {
         preferDistinctGenres: Boolean = false,
         softLikeSeeds: List<FullTrackInfo> = emptyList(),
         allowSoftLikeSeed: Boolean = true,
+        allowDuplicateArtists: Boolean = true,
         random: Random = Random.Default,
     ): List<FullTrackInfo> {
         val jitterScale = if (preferDistinctGenres) 1.15f else 0.95f
@@ -243,7 +244,7 @@ internal object OurWaveRanker {
                 chosen.add(track)
             }
         }
-        if (chosen.size < maxSeeds) {
+        if (allowDuplicateArtists && chosen.size < maxSeeds) {
             for (track in pool) {
                 if (chosen.size >= maxSeeds) break
                 if (chosen.none { it.id == track.id }) {
@@ -336,6 +337,19 @@ internal object OurWaveRanker {
         val scored = candidates.map { track ->
             val primaryArtist = normalizeTrackTastePart(track.artists.firstOrNull()?.name.orEmpty())
             val rawArtistScore = profile.artistWeights[primaryArtist] ?: 0f
+            val normTrackId = normalizeCanonicalTrackId(track.id)
+            val originSeed = originSeedsByTrackId[normTrackId]
+            val anchorOriginBoost = if (sessionMood.phase == WaveMoodPhase.LOCKED &&
+                originSeed != null &&
+                originSeed in anchorOriginSeedKeys
+            ) {
+                2.4f
+            } else {
+                0f
+            }
+            val isNonAnchorInLocked = sessionMood.phase == WaveMoodPhase.LOCKED &&
+                anchorOriginSeedKeys.isNotEmpty() &&
+                anchorOriginBoost == 0f
             val artistContribution = when (mode) {
                 OurWaveMode.DISCOVER -> when {
                     rawArtistScore < 0f -> rawArtistScore * 1.3f
@@ -347,7 +361,8 @@ internal object OurWaveRanker {
                     else rawArtistScore * 1.1f
                 }
                 OurWaveMode.PERSONAL, OurWaveMode.OFFLINE, OurWaveMode.TRACK -> {
-                    if (rawArtistScore > 0f) ln(1.0 + rawArtistScore.toDouble()).toFloat() * 1.1f
+                    val posMult = if (isNonAnchorInLocked) 0.7f else 1.1f
+                    if (rawArtistScore > 0f) ln(1.0 + rawArtistScore.toDouble()).toFloat() * posMult
                     else rawArtistScore * 1.2f
                 }
             }
@@ -357,16 +372,6 @@ internal object OurWaveRanker {
             // чтобы подмешанные знакомые лайки с жанром не получали несправедливый перекос.
             val genreMultiplier = if (mode == OurWaveMode.OFFLINE) 0.45f else 0.15f
             val genreContribution = if (rawGenreScore > 0f) ln(1.0 + rawGenreScore.toDouble()).toFloat() * genreMultiplier else 0f
-            val normTrackId = normalizeCanonicalTrackId(track.id)
-            val originSeed = originSeedsByTrackId[normTrackId]
-            val anchorOriginBoost = if (sessionMood.phase == WaveMoodPhase.LOCKED &&
-                originSeed != null &&
-                originSeed in anchorOriginSeedKeys
-            ) {
-                1.5f
-            } else {
-                0f
-            }
             val moodBreakdown = computeMoodAdjustment(
                 track = track,
                 primaryArtist = primaryArtist,
@@ -645,7 +650,7 @@ internal object OurWaveRanker {
     }
 
     private val LOW_QUALITY_TITLE_REGEX = Regex(
-        """\b(?:over\s*slowed|slowed|sped\s*up|speed\s*up|nightcore|8d\s*audio|16d\s*audio|bootleg|free\s*download|1\s*hour|10\s*hours?|karaoke)\b|\b(?:128|192|256|320)kbit|[\(\[]\s*lyrics?\s*[\)\]]|\blyrics?\s+video\b""",
+        """\b(?:over\s*slowed|slowed|sped\s*up|speed\s*up|nightcore|8d\s*audio|16d\s*audio|bootleg|mashup|mash\s*up|free\s*download|1\s*hour|10\s*hours?|karaoke)\b|\b(?:128|192|256|320)kbit|[\(\[]\s*lyrics?\s*[\)\]]|\blyrics?\s+video\b""",
         RegexOption.IGNORE_CASE,
     )
     private val LOW_QUALITY_ARTIST_REGEX = Regex(
@@ -653,7 +658,7 @@ internal object OurWaveRanker {
         RegexOption.IGNORE_CASE,
     )
     private val PROMPT_ALLOWS_EDITS_REGEX = Regex(
-        """slowed|sped|nightcore|ремикс|remix|лайв|live|кавер|cover|bootleg""",
+        """slowed|sped|nightcore|ремикс|remix|лайв|live|кавер|cover|bootleg|mashup|мешап|мэшап""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -867,8 +872,13 @@ class OurWaveEngine internal constructor(
                     .filterNot { isTrackDisliked(it) }
                 val similarityGraph = artistSimilarityStore?.snapshotGraph() ?: ArtistSimilarityGraph.EMPTY
 
-                val moodSeeds = if (sessionMood.phase == WaveMoodPhase.LOCKED && sessionMood.positiveAnchors.isNotEmpty()) {
-                    val anchors = sessionMood.positiveAnchors.take(3)
+                val lockedAnchors = if (sessionMood.phase == WaveMoodPhase.LOCKED) {
+                    sessionMood.positiveAnchors.ifEmpty { sessionMood.softAttentionAnchors.take(2) }
+                } else {
+                    emptyList()
+                }
+                val moodSeeds = if (lockedAnchors.isNotEmpty()) {
+                    val anchors = lockedAnchors.take(3)
                     val anchorIds = anchors.mapTo(HashSet()) { normalizeCanonicalTrackId(it.id) }
                     val softExtra = if (anchors.size < 2) {
                         sessionMood.softAttentionAnchors
@@ -896,9 +906,10 @@ class OurWaveEngine internal constructor(
                     }
                     val extraCount = (MAX_RADIO_SEEDS_PER_BATCH - combinedAnchors.size).coerceIn(0, 2)
                     val extra = if (extraCount > 0) {
+                        val extraAvoidArtists = avoidArtists + anchorArtists
                         val vibeCompatibleLikes = likes.filter { entry ->
                             val primary = normalizeTrackTastePart(entry.artist.substringBefore(","))
-                            if (primary.isNotEmpty() && primary in avoidArtists) return@filter false
+                            if (primary.isNotEmpty() && primary in extraAvoidArtists) return@filter false
                             val g = entry.genre?.let(::normalizeTrackTastePart).orEmpty()
                             if (g.isNotEmpty() && g in sessionMood.cooledGenres) return@filter false
                             val sameGenre = g.isNotEmpty() && g in inferredAnchorGenres
@@ -913,12 +924,13 @@ class OurWaveEngine internal constructor(
                                 historyFallback = emptyList(),
                                 maxSeeds = extraCount,
                                 nowMs = now,
-                                avoidArtists = avoidArtists,
+                                avoidArtists = extraAvoidArtists,
                                 preferredGenres = inferredAnchorGenres,
                                 avoidGenres = sessionMood.cooledGenres,
                                 avoidSeedIds = sessionMood.rejectedSeedIds + combinedAnchorIds,
                                 softLikeSeeds = emptyList(),
                                 allowSoftLikeSeed = false,
+                                allowDuplicateArtists = false,
                             ).filter { normalizeCanonicalTrackId(it.id) !in combinedAnchorIds }
                         } else {
                             emptyList()
@@ -1147,7 +1159,8 @@ class OurWaveEngine internal constructor(
             anchorTracks.mapNotNull { it.artists.firstOrNull()?.name }
         val delayFamiliarAtFront = anchorTracks.isNotEmpty() || !allowCalibrationAnchor
         val anchorOriginSeedKeys = if (effectiveSessionMood.phase == WaveMoodPhase.LOCKED) {
-            effectiveSessionMood.positiveAnchors.mapNotNullTo(HashSet()) { anchor ->
+            val activeAnchors = effectiveSessionMood.positiveAnchors.ifEmpty { effectiveSessionMood.softAttentionAnchors.take(2) }
+            activeAnchors.mapNotNullTo(HashSet()) { anchor ->
                 val vid = radioResult.resolvedVideoIdsBySeedId[anchor.id] ?: extractYouTubeVideoId(anchor.id)
                 vid?.let { "yt:$it" } ?: normalizeCanonicalTrackId(anchor.id).takeIf { it.isNotBlank() }
             }

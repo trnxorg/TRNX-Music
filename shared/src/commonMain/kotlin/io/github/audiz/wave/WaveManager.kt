@@ -82,6 +82,7 @@ class WaveManager(
     private var lastAiRecoveryAtMs: Long = 0L
     private var preLockedTrackId: String? = null
     private var activeTailRebuildHasAiRecovery: Boolean = false
+    private var activeTailRebuildPhase: WaveMoodPhase? = null
     private var tailRebuildToken: Long = 0L
 
     internal fun attachOurWaveTraceLogger(logger: OurWaveTraceLogger) {
@@ -975,6 +976,7 @@ class WaveManager(
         replenishmentJob?.cancel()
         tailRebuildToken++
         activeTailRebuildHasAiRecovery = false
+        activeTailRebuildPhase = null
         outcomesSinceLastAiRecovery = AI_RECOVERY_MIN_GAP
         lastAiRecoveryAtMs = 0L
         preLockedTrackId = null
@@ -1166,6 +1168,7 @@ class WaveManager(
         val timelineSnapshot = recentAiTimeline.toList()
         val myToken = ++tailRebuildToken
         activeTailRebuildHasAiRecovery = shouldTryAiRecovery
+        activeTailRebuildPhase = capturedSnapshot.phase
         replenishmentJob?.cancel()
         replenishmentJob = scope.launch {
             try {
@@ -1257,6 +1260,7 @@ class WaveManager(
             } finally {
                 if (tailRebuildToken == myToken) {
                     activeTailRebuildHasAiRecovery = false
+                    activeTailRebuildPhase = null
                 }
             }
         }
@@ -1789,7 +1793,11 @@ class WaveManager(
                 }
                 val shouldTriggerAiRecovery = moodAction.triggeredSkipStreak >= 3 && isAiRecoveryReadyByCooldown()
                 val aiRecoveryInFlight = activeTailRebuildHasAiRecovery && replenishmentJob?.isActive == true
-                if (shouldRecoverYouTube || (!aiRecoveryInFlight && (moodAction.shouldRebuildTail || shouldTriggerAiRecovery))) {
+                val exploringRebuildInFlight = activeTailRebuildPhase == WaveMoodPhase.EXPLORING &&
+                    replenishmentJob?.isActive == true &&
+                    ourWaveSessionMood.phase == WaveMoodPhase.EXPLORING &&
+                    !shouldTriggerAiRecovery
+                if (shouldRecoverYouTube || (!aiRecoveryInFlight && !exploringRebuildInFlight && (moodAction.shouldRebuildTail || shouldTriggerAiRecovery))) {
                     rebuildOurWaveTail(
                         triggerTrack = oldTrack,
                         currentPlayingTrack = nextTrack,
@@ -2268,6 +2276,35 @@ class WaveManager(
         return newTracks
     }
 
+    fun removeTrackFromQueue(trackId: String, playNextIfCurrent: Boolean = false) {
+        val removedIndices = waveTracks.indices.filter { PlaybackQueueManager.isSameTrack(waveTracks[it], trackId) }
+        val removedCurrent = waveTracks.getOrNull(waveCurrentIndex)?.let { PlaybackQueueManager.isSameTrack(it, trackId) } == true
+        for (idx in removedIndices.asReversed()) {
+            waveTracks.removeAt(idx)
+            if (idx < waveCurrentIndex) {
+                waveCurrentIndex--
+            }
+        }
+        wavePastTracks.removeAll { PlaybackQueueManager.isSameTrack(it, trackId) }
+        waveFutureTracks.removeAll { PlaybackQueueManager.isSameTrack(it, trackId) }
+        val searchStart = (if (removedCurrent) waveCurrentIndex else waveCurrentIndex + 1).coerceAtLeast(0)
+        waveCurrentIndex = if (waveTracks.isEmpty()) 0 else waveCurrentIndex.coerceIn(0, waveTracks.lastIndex)
+        if (removedCurrent) {
+            activeWaveTrack = waveTracks.getOrNull(waveCurrentIndex)
+        }
+        if (removedIndices.isNotEmpty()) {
+            playbackManager?.onQueueUpdated()
+        }
+        if (playNextIfCurrent && isWaveMode) {
+            val nextIndex = recommendedIndex(searchStart, trackId)
+            if (nextIndex != null) {
+                playWaveTrack(nextIndex, TrackPlaySource.PLAY)
+            } else {
+                loadNextWaveBatchAfterNaturalCompletion(null)
+            }
+        }
+    }
+
     /**
      * Сбросить режим Волны при запуске трека не из Волны (из поиска или плейлиста).
      */
@@ -2276,6 +2313,8 @@ class WaveManager(
         pendingAutoAdvanceSource = null
         pendingAutoAdvanceCrossfadeMs = 0L
         replenishmentJob?.cancel()
+        activeTailRebuildHasAiRecovery = false
+        activeTailRebuildPhase = null
         pendingWaveFeedbacks.clear()
         trackStartTimestamps.clear()
         trackPlayIds.clear()
