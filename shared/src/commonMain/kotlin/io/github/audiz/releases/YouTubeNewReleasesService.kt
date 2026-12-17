@@ -98,9 +98,15 @@ internal class YouTubeAvailabilityMonitor(
         lastCheckedAtMs = nowMs()
     }
 
+    fun canReprobeNow(): Boolean {
+        if (!isEnabled()) return false
+        if (status != YouTubeAvailabilityStatus.UNAVAILABLE || lastCheckedAtMs <= 0L) return true
+        return (nowMs() - lastCheckedAtMs).coerceAtLeast(0L) >= unavailableCooldownMs
+    }
+
     companion object {
         const val AVAILABLE_TTL_MS = 5 * 60_000L
-        const val UNAVAILABLE_COOLDOWN_MS = 8 * 60_000L
+        const val UNAVAILABLE_COOLDOWN_MS = 60_000L
     }
 }
 

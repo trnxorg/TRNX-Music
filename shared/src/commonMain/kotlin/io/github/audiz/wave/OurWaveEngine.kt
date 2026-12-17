@@ -664,6 +664,13 @@ class OurWaveEngine internal constructor(
     private var rateLimitedUntilMs: Long = 0L
     private var lastRateLimitReason: String? = null
 
+    fun clearYouTubeFailureCaches() {
+        rateLimitedUntilMs = 0L
+        lastRateLimitReason = null
+        seedSearchCache.entries.removeAll { it.value.videoId == null }
+        radioCache.entries.removeAll { it.value.tracks.isEmpty() }
+    }
+
     suspend fun generateBatch(
         seeds: List<String>,
         anchorTrack: FullTrackInfo? = null,

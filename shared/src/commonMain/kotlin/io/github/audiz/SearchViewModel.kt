@@ -425,6 +425,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         settingsManager.saveProxySettings(settings)
         youTubeAvailabilityMonitor.invalidate()
         homeFreshTracksCoordinator.clearYouTubePool()
+        waveManager.onNetworkOrProxyChanged()
         if (settingsManager.isYouTubeEnabled) {
             refreshYouTubeNewReleases(force = true)
         }
@@ -443,6 +444,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             }
             refreshHomeFreshTracks()
         } else {
+            waveManager.onNetworkOrProxyChanged()
             refreshYouTubeNewReleases(force = true)
         }
     }
@@ -459,6 +461,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         proxyTestJob?.cancel()
         proxyTestJob = viewModelScope.launch {
             settingsManager.testProxyConnection(settings)
+            if (settingsManager.proxyTestResult is io.github.audiz.network.ProxyTestResult.Success) {
+                youTubeAvailabilityMonitor.invalidate()
+                waveManager.onNetworkOrProxyChanged()
+            }
         }
     }
 
@@ -943,6 +949,8 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 artistSimilarityStore.weakenEdge(anchor, skippedArtist)
             }
         },
+        onResetYouTubeAvailability = { youTubeAvailabilityMonitor.invalidate() },
+        canReprobeYouTubeNow = { youTubeAvailabilityMonitor.canReprobeNow() },
     ).also { manager ->
         manager.attachOurWaveTraceLogger(ourWaveTraceLogger)
         manager.attachAiWaveCoordinator { aiWaveCoordinator }
