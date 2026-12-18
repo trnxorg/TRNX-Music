@@ -6,6 +6,7 @@ import io.ktor.util.sha1
 internal data class YouTubeCookieSession(
     val cookieHeader: String,
     val sapisid: String?,
+    val count: Int = 0,
 )
 
 internal object YouTubeCookieAuth {
@@ -57,7 +58,7 @@ internal object YouTubeCookieAuth {
             ?: cookies["SAPISID"]
             ?: cookies["__Secure-1PAPISID"]
         val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        return YouTubeCookieSession(cookieHeader = cookieHeader, sapisid = sapisid)
+        return YouTubeCookieSession(cookieHeader = cookieHeader, sapisid = sapisid, count = cookies.size)
     }
 
     fun buildAuthorizationHeader(

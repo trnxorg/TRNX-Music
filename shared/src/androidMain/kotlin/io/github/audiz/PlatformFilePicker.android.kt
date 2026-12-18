@@ -9,6 +9,11 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 actual val isPlatformPickerSupported: Boolean = true
@@ -106,6 +111,55 @@ internal actual fun rememberWallpaperPicker(onResult: (String) -> Unit, onUnavai
             launcher.launch(arrayOf("image/*"))
         } catch (_: ActivityNotFoundException) {
             onUnavailable()
+        }
+    }
+}
+
+@Composable
+internal actual fun rememberTextFilePicker(
+    title: String,
+    onResult: (String) -> Unit,
+    onError: (String) -> Unit,
+): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val content = try {
+                withContext(DispatcherIO) {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(16 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > MAX_TEXT_PICK_BYTES) return@use null
+                            out.write(buffer, 0, read)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onError("Не удалось прочитать файл: ${e.message ?: "ошибка"}")
+                return@launch
+            }
+            if (content == null) {
+                onError("Не удалось прочитать файл или он больше 2 МБ")
+            } else {
+                onResult(content)
+            }
+        }
+    }
+    return {
+        try {
+            launcher.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))
+        } catch (_: ActivityNotFoundException) {
+            onError("Не найден системный выбор файлов")
         }
     }
 }

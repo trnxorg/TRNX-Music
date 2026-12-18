@@ -6,8 +6,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Visibility
@@ -23,11 +24,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.audiz.external.youtube.parseYouTubeCookiesContent
 import io.github.audiz.network.ProxyScope
 import io.github.audiz.network.ProxySettings
 import io.github.audiz.network.ProxyTestResult
 import io.github.audiz.network.ProxyType
 import io.github.audiz.network.parseProxyInput
+import io.github.audiz.rememberTextFilePicker
 
 @Composable
 internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions) {
@@ -42,7 +45,7 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
     var poTokenUrl by remember(saved) { mutableStateOf(saved.poTokenProviderUrl) }
     var youtubeCookies by remember(saved) { mutableStateOf(saved.youtubeCookies) }
     var showPassword by remember { mutableStateOf(false) }
-    var showYoutubeCookies by remember { mutableStateOf(false) }
+    var cookieImportError by remember { mutableStateOf<String?>(null) }
 
     val parsedPort = portText.trim().toIntOrNull()
     val isPortValid = parsedPort != null && parsedPort in 1..65535
@@ -324,46 +327,102 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = youtubeCookies,
-            onValueChange = { youtubeCookies = it },
-            label = { Text("YouTube Cookies (необязательно)") },
-            placeholder = {
-                Text(
-                    "SAPISID=...; __Secure-3PAPISID=... или cookies.txt",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            singleLine = !showYoutubeCookies,
-            maxLines = if (showYoutubeCookies) 4 else 1,
-            visualTransformation = if (showYoutubeCookies) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (youtubeCookies.isNotEmpty()) {
-                        IconButton(
-                            onClick = { youtubeCookies = "" },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Очистить")
-                        }
-                    }
-                    IconButton(
-                        onClick = { showYoutubeCookies = !showYoutubeCookies },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            imageVector = if (showYoutubeCookies) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = if (showYoutubeCookies) "Скрыть" else "Показать",
-                        )
-                    }
+        val parsedCookies = remember(youtubeCookies) { parseYouTubeCookiesContent(youtubeCookies) }
+        val launchCookiesPicker = rememberTextFilePicker(
+            title = "Выберите файл cookies.txt",
+            onResult = { raw ->
+                val parsed = parseYouTubeCookiesContent(raw)
+                if (parsed == null) {
+                    cookieImportError = "В файле не найдено cookies для youtube.com"
+                } else {
+                    cookieImportError = null
+                    youtubeCookies = parsed.cookieHeader
+                    actions.onSaveProxySettings(buildDraft().copy(youtubeCookies = parsed.cookieHeader))
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
+            onError = { message ->
+                cookieImportError = message
+            },
         )
+        Text(
+            text = "YouTube Cookies (необязательно)",
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        if (parsedCookies != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val statusTint = if (parsedCookies.hasAuthToken) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.error
+                }
+                Icon(
+                    imageVector = if (parsedCookies.hasAuthToken) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+                    contentDescription = null,
+                    tint = statusTint,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = if (parsedCookies.hasAuthToken) {
+                        "Загружено ${parsedCookies.count} кук youtube.com"
+                    } else {
+                        "Загружено ${parsedCookies.count} кук youtube.com, но нет SAPISID — возможно, вы не вошли в аккаунт"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = statusTint,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = launchCookiesPicker,
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (parsedCookies != null) "Заменить файл cookies.txt" else "Загрузить файл cookies.txt",
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (youtubeCookies.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        cookieImportError = null
+                        youtubeCookies = ""
+                        actions.onSaveProxySettings(buildDraft().copy(youtubeCookies = ""))
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                ) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Удалить", maxLines = 1, softWrap = false)
+                }
+            }
+        }
+        cookieImportError?.let { errorText ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = errorText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Помогает при ошибке «Войдите в аккаунт, чтобы подтвердить, что вы не бот» на прокси. Рекомендуется использовать отдельный тестовый аккаунт Google, а не основной. Поддерживается строка Cookie из браузера или содержимое cookies.txt (Netscape). При пустом поле запросы идут анонимно.",
+            text = "Помогает при ошибке «Войдите в аккаунт, чтобы подтвердить, что вы не бот» на прокси. Рекомендуется отдельный тестовый аккаунт Google. При загрузке автоматически сохраняются только куки youtube.com; после импорта сам файл можно удалить.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

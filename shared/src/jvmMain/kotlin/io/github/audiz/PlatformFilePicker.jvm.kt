@@ -33,6 +33,10 @@ private val wallpaperFileFilter = DesktopFileFilter(
     "Изображения (JPEG, PNG)", listOf("jpg", "jpeg", "png"),
 )
 
+private val textFileFilter = DesktopFileFilter(
+    "Текстовые файлы (*.txt)", listOf("txt"),
+)
+
 private sealed class NativePickerResult {
     data class Selected(val path: String) : NativePickerResult()
     data object Cancelled : NativePickerResult()
@@ -190,6 +194,50 @@ internal actual fun rememberWallpaperPicker(onResult: (String) -> Unit, onUnavai
                     NativePickerResult.Cancelled -> Unit
                     NativePickerResult.NotAvailable -> onUnavailable()
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal actual fun rememberTextFilePicker(
+    title: String,
+    onResult: (String) -> Unit,
+    onError: (String) -> Unit,
+): () -> Unit {
+    val scope = rememberCoroutineScope()
+    var request by remember { mutableStateOf<Job?>(null) }
+    return {
+        if (request?.isActive != true) {
+            request = scope.launch {
+                val nativeResult = if (isMac) {
+                    pickNativeFile(title, textFileFilter)
+                } else {
+                    withContext(DispatcherIO) { pickNativeFile(title, textFileFilter) }
+                }
+                val selectedPath = when (nativeResult) {
+                    is NativePickerResult.Selected -> nativeResult.path
+                    NativePickerResult.Cancelled -> return@launch
+                    NativePickerResult.NotAvailable -> pickFileSwing(title) ?: return@launch
+                }
+                val file = File(selectedPath)
+                if (!file.exists() || !file.isFile) {
+                    onError("Файл не найден")
+                    return@launch
+                }
+                if (file.length() > MAX_TEXT_PICK_BYTES) {
+                    onError("Файл слишком большой (максимум 2 МБ)")
+                    return@launch
+                }
+                val content = try {
+                    withContext(DispatcherIO) { file.readText(Charsets.UTF_8) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    onError("Не удалось прочитать файл: ${e.message ?: "ошибка"}")
+                    return@launch
+                }
+                onResult(content)
             }
         }
     }

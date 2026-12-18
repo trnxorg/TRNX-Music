@@ -16,5 +16,14 @@ expect fun launchAudioOrPlaylistFilePicker(onResult: (String?) -> Unit)
 
 expect fun getPlatformPresetDirectories(): List<Pair<String, String>>
 
+internal const val MAX_TEXT_PICK_BYTES: Long = 2L * 1024 * 1024
+
 @Composable
 internal expect fun rememberWallpaperPicker(onResult: (String) -> Unit, onUnavailable: () -> Unit): () -> Unit
+
+@Composable
+internal expect fun rememberTextFilePicker(
+    title: String = "Выберите файл",
+    onResult: (String) -> Unit,
+    onError: (String) -> Unit = {},
+): () -> Unit

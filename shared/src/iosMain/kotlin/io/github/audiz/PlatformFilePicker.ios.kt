@@ -115,6 +115,46 @@ private fun launchWallpaperPicker(onResult: (String) -> Unit, onUnavailable: () 
     presenter.presentViewController(picker, animated = true, completion = null)
 }
 
+@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@Composable
+internal actual fun rememberTextFilePicker(
+    title: String,
+    onResult: (String) -> Unit,
+    onError: (String) -> Unit,
+): () -> Unit = {
+    val window = UIApplication.sharedApplication.keyWindow
+        ?: UIApplication.sharedApplication.windows.firstOrNull() as? UIWindow
+    var presenter = window?.rootViewController
+    while (true) presenter = presenter?.presentedViewController ?: break
+    if (presenter == null) {
+        onError("Не удалось открыть выбор файла")
+    } else {
+        val picker = UIDocumentPickerViewController(
+            documentTypes = listOf("public.plain-text", "public.text", "public.data"),
+            inMode = UIDocumentPickerMode.UIDocumentPickerModeImport,
+        )
+        val delegate = IosDocPickerDelegate { path ->
+            activePickerDelegate = null
+            if (path == null) return@IosDocPickerDelegate
+            val attrs = NSFileManager.defaultManager.attributesOfItemAtPath(path, error = null)
+            val size = (attrs?.get(NSFileSize) as? NSNumber)?.longLongValue ?: 0L
+            if (size > MAX_TEXT_PICK_BYTES) {
+                onError("Файл слишком большой (максимум 2 МБ)")
+                return@IosDocPickerDelegate
+            }
+            val text = NSString.stringWithContentsOfFile(path, encoding = NSUTF8StringEncoding, error = null)
+            if (text == null) {
+                onError("Не удалось прочитать файл")
+            } else {
+                onResult(text)
+            }
+        }
+        activePickerDelegate = delegate
+        picker.delegate = delegate
+        presenter.presentViewController(picker, animated = true, completion = null)
+    }
+}
+
 actual fun getPlatformPresetDirectories(): List<Pair<String, String>> {
     val paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true)
     val docs = paths.firstOrNull() as? String ?: return emptyList()
