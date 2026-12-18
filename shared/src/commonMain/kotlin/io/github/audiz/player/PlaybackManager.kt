@@ -58,10 +58,17 @@ class PlaybackManager(
     private val onPlaybackConfirmed: ((String) -> Unit)? = null,
     private val onPlaybackOutcome: ((trackId: String, listenedMs: Long, durationMs: Long, completed: Boolean) -> Unit)? = null,
 ) {
+    private data class StreamInitFailure(
+        val trackId: String,
+        val errorMessage: String?,
+        val recordedAt: TimeMark,
+    )
+
     private val streamReadFailureEvents = Channel<String>(Channel.CONFLATED)
     internal val streamReadFailures = streamReadFailureEvents.receiveAsFlow()
     private var lastStreamWarningTrackId: String? = null
     private var lastStreamWarningAt: TimeMark? = null
+    @Volatile private var lastStreamInitFailure: StreamInitFailure? = null
     private var confirmedPlayTrackId: String? = null
     private var confirmedListenedMs: Long = 0L
     private var confirmedPlayStartedAtMs: Long = 0L
@@ -409,6 +416,7 @@ class PlaybackManager(
 
     private var progressJob: Job? = null
     private var playTrackJob: Job? = null
+    private var errorHandlingJob: Job? = null
     @Volatile private var isSeeking: Boolean = false
     @Volatile private var hasTriggeredAutoAdvance: Boolean = false
     @Volatile private var lastSeekTimestamp: Long = 0L
@@ -472,6 +480,9 @@ class PlaybackManager(
                         lastListenTickMs = now
                         confirmedPlayDurationMs = durationMs
                         onPlaybackConfirmed?.invoke(startedId)
+                        if (currentPlayingFilePath == null) {
+                            planNextAndPreload()
+                        }
                     } else {
                         lastListenTickMs = currentTimeMillis()
                         if (durationMs > confirmedPlayDurationMs) {
@@ -492,7 +503,8 @@ class PlaybackManager(
         }
 
         audioPlayer.setOnErrorListener { errorMsg ->
-            scope.launch {
+            errorHandlingJob?.cancel()
+            errorHandlingJob = scope.launch {
                 handlePlaybackError(errorMsg)
             }
         }
@@ -546,6 +558,9 @@ class PlaybackManager(
                 onStreamReadFailed = { failedTrackId ->
                     scope.launch { reportStreamReadFailure(failedTrackId) }
                 },
+                onStreamInitFailed = { failedTrackId, errorMessage ->
+                    recordStreamInitFailure(failedTrackId, errorMessage)
+                },
                 onStreamMetaResolved = { resolvedTrackId, meta ->
                     if (io.github.audiz.external.isYouTubeTrackId(resolvedTrackId)) {
                         onYouTubeAvailable?.invoke()
@@ -587,6 +602,21 @@ class PlaybackManager(
         } catch (e: Throwable) {
             println("PlaybackManager: Ошибка запуска LocalStreamProxy: ${e.message}")
         }
+    }
+
+    internal fun recordStreamInitFailure(failedTrackId: String, errorMessage: String?) {
+        lastStreamInitFailure = StreamInitFailure(
+            trackId = failedTrackId,
+            errorMessage = errorMessage,
+            recordedAt = TimeSource.Monotonic.markNow(),
+        )
+    }
+
+    internal fun hasLocalFile(track: FullTrackInfo): Boolean {
+        if (track.id.startsWith("local:")) return true
+        val artist = track.artists.joinToString { it.name }.trim()
+        val title = track.title.trim()
+        return localTrackResolver.findLocalTrackFile(track.id, artist, title, getSelectedQuality()) != null
     }
 
     private fun reportStreamReadFailure(failedTrackId: String) {
@@ -731,6 +761,9 @@ class PlaybackManager(
         flushPlaybackOutcome(completed = false)
         playTrackJob?.cancel()
         playTrackJob = null
+        errorHandlingJob?.cancel()
+        errorHandlingJob = null
+        lastStreamInitFailure = null
         isNextLoading = false
         isPrevLoading = false
         isPlayLoading = false
@@ -941,6 +974,9 @@ class PlaybackManager(
         authoritativeDurationMs = knownDuration
 
         playTrackJob?.cancel()
+        errorHandlingJob?.cancel()
+        errorHandlingJob = null
+        lastStreamInitFailure = null
         preloader.cancel()
         io.github.audiz.dsp.AudioVisualizer.resetTrackAudibility()
         preloader.keepOnlyFor(targetTrackId)
@@ -1113,7 +1149,10 @@ class PlaybackManager(
                     onTrackStarted?.invoke(effectiveTrackId, cleanTitle, cleanArtist, coverUri, isWave, source)
                     startProgressPolling()
                     preloader.clearAudio()
-                    planNextAndPreload()
+                    // Предзагрузку следующего стрима запускаем только после подтверждённого старта текущего (onPlaybackStarted),
+                    // чтобы при ошибках/медленном старте не удваивать поток запросов к YouTube.
+                    queueManager.plannedNextTrack = calculateNextTrackCandidate()
+                    io.github.audiz.ui.CoverImageLoader.prefetch(queueManager.plannedNextTrack?.coverUri)
                     return@launch
                 }
 
@@ -1213,6 +1252,8 @@ class PlaybackManager(
     ) {
         wasInterruptedBySystem = false
         playTrackJob?.cancel()
+        errorHandlingJob?.cancel()
+        errorHandlingJob = null
         setLoadingFor(source)
         var thisJob: Job? = null
         thisJob = scope.launch {
@@ -1548,13 +1589,27 @@ class PlaybackManager(
     private var isFallbackDownloading = false
     private var hasAttemptedLqFallback = false
 
-    private suspend fun handlePlaybackError(errorMsg: String) {
+    internal suspend fun handlePlaybackError(errorMsg: String) {
         println("PlaybackManager: ⚠️ Ошибка воспроизведения: $errorMsg (trackId=$trackId, currentPlayingFilePath=$currentPlayingFilePath)")
         val currentId = trackId
         val currentTitle = trackTitle
         val currentArtist = artistName
 
-        if (currentId != null && !currentId.startsWith("local:") && currentPlayingFilePath == null && !isFallbackDownloading) {
+        val initFailure = lastStreamInitFailure?.takeIf {
+            it.trackId == currentId && it.recordedAt.elapsedNow() < 15.seconds
+        }
+        // Если LocalStreamProxy только что не смог извлечь YouTube-поток, повторный downloadTrackAudio прогонит
+        // те же профили YouTubeExtractor во второй раз и только усилит антибот-троттлинг.
+        val skipRedundantYouTubeDownload = currentId != null &&
+            io.github.audiz.external.isYouTubeTrackId(currentId) &&
+            initFailure != null
+
+        if (currentId != null &&
+            !currentId.startsWith("local:") &&
+            currentPlayingFilePath == null &&
+            !isFallbackDownloading &&
+            !skipRedundantYouTubeDownload
+        ) {
             println("PlaybackManager: 🔄 Потоковое воспроизведение не удалось. Переключаемся на прямое скачивание для трека $currentTitle ($currentId)...")
             isFallbackDownloading = true
             try {
@@ -1619,7 +1674,16 @@ class PlaybackManager(
             }
         }
 
-        if (isCurrentTrackHQ && currentId != null && !currentId.startsWith("local:") && !hasAttemptedLqFallback) {
+        if (currentId != null && trackId != currentId) {
+            return
+        }
+
+        if (isCurrentTrackHQ &&
+            currentId != null &&
+            !currentId.startsWith("local:") &&
+            !io.github.audiz.external.isExternalTrackId(currentId) &&
+            !hasAttemptedLqFallback
+        ) {
             hasAttemptedLqFallback = true
             isCurrentTrackHQ = false
             println("PlaybackManager: ♻️ Ошибка воспроизведения HQ -> страховочный fallback на LQ для $currentTitle ($currentId)")
@@ -1633,7 +1697,11 @@ class PlaybackManager(
         isPlaying = false
         isPaused = false
         releasePlaybackWakeLock()
-        val fullError = if (looksLikeNetworkText(errorMsg)) NETWORK_ERROR_MESSAGE else "Ошибка воспроизведения: $errorMsg"
+        val fullError = when {
+            isYouTubeBotCheckText(initFailure?.errorMessage) -> YOUTUBE_BOT_CHECK_ERROR_MESSAGE
+            looksLikeNetworkText(errorMsg) || looksLikeNetworkText(initFailure?.errorMessage) -> NETWORK_ERROR_MESSAGE
+            else -> "Ошибка воспроизведения: $errorMsg"
+        }
         io.github.audiz.util.AppLogger.e("PlaybackManager", fullError)
         onError(fullError)
         trackId?.let { skipFailedUpNext(it) }
@@ -1906,7 +1974,9 @@ class PlaybackManager(
         val candidate = calculateNextTrackCandidate()
         if (candidate?.id != plannedNextTrack?.id) {
             plannedNextTrack = candidate
-            schedulePreload()
+            if (isPlaying && (currentPlayingFilePath != null || confirmedPlayTrackId == trackId)) {
+                schedulePreload()
+            }
         }
     }
 
@@ -1914,6 +1984,7 @@ class PlaybackManager(
         preloader.reset()
         plannedNextTrack = null
         playTrackJob?.cancel()
+        errorHandlingJob?.cancel()
         progressJob?.cancel()
         audioPlayer.release()
         systemMediaControls.release()
@@ -1922,6 +1993,13 @@ class PlaybackManager(
 }
 
 internal const val NETWORK_ERROR_MESSAGE = "Нет соединения с интернетом — не удалось загрузить трек"
+internal const val YOUTUBE_BOT_CHECK_ERROR_MESSAGE =
+    "YouTube запросил проверку «вы не бот» — смените сервер прокси/VPN или настройте PO Token"
+
+private fun isYouTubeBotCheckText(text: String?): Boolean {
+    val t = text?.lowercase() ?: return false
+    return "login_required" in t || "не бот" in t || "not a bot" in t
+}
 
 private val networkErrorMarkers = listOf(
     "unresolvedaddress", "unknownhost", "connectexception", "sockettimeout", "timeout", "timed out",

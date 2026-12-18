@@ -25,6 +25,7 @@ class AudioResourceLoaderDelegate(
     private val trackId: String,
     private val quality: String,
     private val onStreamReadFailed: () -> Unit,
+    private val onStreamInitFailed: ((String?) -> Unit)? = null,
     private val onMetaLoaded: ((TrackStreamMeta) -> Unit)? = null
 ) : NSObject(), AVAssetResourceLoaderDelegateProtocol {
 
@@ -44,6 +45,7 @@ class AudioResourceLoaderDelegate(
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             CoreLogger.e("ResourceLoader", "Ошибка получения метаданных трека $trackId: ${e.message}")
+            onStreamInitFailed?.invoke(e.message)
             null
         }
     }

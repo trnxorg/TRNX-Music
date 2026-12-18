@@ -1020,6 +1020,18 @@ class WaveManager(
                     }
                     return@launch
                 }
+                val effectiveRestoredTrack = if (
+                    restoredTrack != null &&
+                    result.effectiveSource == WaveEngineSource.OUR_OFFLINE &&
+                    generated.isNotEmpty()
+                ) {
+                    val playableOffline = restoredTrack.id.startsWith("local:") ||
+                        generated.any { PlaybackQueueManager.isSameTrack(it, restoredTrack.id) } ||
+                        withContext(DispatcherIO) { playbackManager?.hasLocalFile(restoredTrack) == true }
+                    if (playableOffline) restoredTrack else null
+                } else {
+                    restoredTrack
+                }
                 if (restoredTrack != null && (!isWaveMode || currentWaveTrack?.id != restoredTrack.id)) {
                     clearPendingAdvanceAndResetLoading()
                     return@launch
@@ -1037,11 +1049,14 @@ class WaveManager(
                 pendingWaveFeedbacks.clear()
                 waveTrackBatchMap.clear()
 
-                installInitialTracks(generated, restoredTrack)
+                installInitialTracks(generated, effectiveRestoredTrack)
+                if (restoredTrack != null && effectiveRestoredTrack == null && playbackManager?.isPlaying != true) {
+                    waveTracks.firstOrNull()?.let { playbackManager?.setInitialTrack(it) }
+                }
                 playbackManager?.onQueueUpdated()
                 AppLogger.i("WaveManager", "🌊 Наша Волна '$cleanTitle' запущена: ${waveTracks.size} треков")
 
-                finishInitialBatchPlayback(autoPlay = autoPlay, source = source, restoredTrack = restoredTrack)
+                finishInitialBatchPlayback(autoPlay = autoPlay, source = source, restoredTrack = effectiveRestoredTrack)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

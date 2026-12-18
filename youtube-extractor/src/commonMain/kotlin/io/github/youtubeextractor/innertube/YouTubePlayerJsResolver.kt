@@ -8,6 +8,11 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
+import io.ktor.util.date.getTimeMillis
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -28,16 +33,49 @@ internal data class ResolvedClientConfig(
 internal class YouTubePlayerJsResolver(
     private val getHttpClient: () -> HttpClient,
     private val logger: YouTubeLogger? = null,
+    private val visitorDataProvider: (() -> String?)? = null,
+    private val nowMs: () -> Long = ::getTimeMillis,
 ) {
+    private data class CachedYtcfg(
+        val data: JsonObject,
+        val fetchedAtMs: Long,
+    )
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val mutex = Mutex()
 
     private val playerCodeCache = LinkedHashMap<String, String>()
     private val stsCache = LinkedHashMap<String, Int>()
+    private val ytcfgCache = HashMap<String, CachedYtcfg>()
+    private val inFlightYtcfg = HashMap<String, CompletableDeferred<JsonObject?>>()
     private var lastKnownRawPlayerPath: String? = null
     private var cachedVisitorData: String? = null
+    private var visitorDataVerified: Boolean = false
 
-    suspend fun resolveForClient(profile: YouTubeClientProfile): ResolvedClientConfig {
+    suspend fun rememberVerifiedVisitorData(visitorData: String?) {
+        val clean = visitorData?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        mutex.withLock {
+            cachedVisitorData = clean
+            visitorDataVerified = true
+        }
+    }
+
+    suspend fun resetSessionState() {
+        val pending = mutex.withLock {
+            cachedVisitorData = null
+            visitorDataVerified = false
+            ytcfgCache.clear()
+            val copy = inFlightYtcfg.values.toList()
+            inFlightYtcfg.clear()
+            copy
+        }
+        pending.forEach { it.cancel() }
+    }
+
+    suspend fun resolveForClient(
+        profile: YouTubeClientProfile,
+        forceRefreshConfig: Boolean = false,
+    ): ResolvedClientConfig {
         var rawPlayerPath: String? = null
         var ytcfgVisitorData: String? = null
         var ytcfgApiKey: String? = null
@@ -46,39 +84,52 @@ internal class YouTubePlayerJsResolver(
 
         val configUrl = profile.configUrl
         if (configUrl != null) {
-            val ytcfg = fetchYtcfg(configUrl, profile.userAgent)
+            val ytcfg = fetchCachedYtcfg(
+                cacheKey = profile.id,
+                url = configUrl,
+                userAgent = profile.userAgent,
+                forceRefresh = forceRefreshConfig,
+            )
             if (ytcfg != null) {
                 rawPlayerPath = extractRawPlayerPath(ytcfg)
-                if (rawPlayerPath != null) {
-                    lastKnownRawPlayerPath = rawPlayerPath
-                }
-                ytcfgVisitorData = ytcfg["VISITOR_DATA"]?.jsonPrimitive?.contentOrNull
-                    ?: ytcfg["INNERTUBE_CONTEXT"]?.jsonObject
-                        ?.get("client")?.jsonObject
-                        ?.get("visitorData")?.jsonPrimitive?.contentOrNull
-                ytcfgVisitorData?.takeIf { it.isNotBlank() }?.let { cachedVisitorData = it }
-
+                ytcfgVisitorData = extractVisitorData(ytcfg)
                 ytcfgApiKey = ytcfg["INNERTUBE_API_KEY"]?.jsonPrimitive?.contentOrNull
                 ytcfgSts = ytcfg["STS"]?.jsonPrimitive?.intOrNull
                 if (!profile.discardFetchedConfig) {
                     ytcfgClientObj = ytcfg["INNERTUBE_CONTEXT"]?.jsonObject?.get("client")?.jsonObject
                 }
+                mutex.withLock {
+                    if (rawPlayerPath != null) {
+                        lastKnownRawPlayerPath = rawPlayerPath
+                    }
+                    if (!ytcfgVisitorData.isNullOrBlank() &&
+                        (cachedVisitorData == null || !visitorDataVerified || forceRefreshConfig)
+                    ) {
+                        cachedVisitorData = ytcfgVisitorData
+                    }
+                }
             }
+        } else {
+            ensureVisitorDataWarm()
         }
+
+        val resolvedVisitorData = ytcfgVisitorData ?: mutex.withLock { cachedVisitorData }
 
         if (!profile.requireJsPlayer) {
             return ResolvedClientConfig(
                 playerUrl = null,
                 signatureTimestamp = ytcfgSts,
-                visitorData = ytcfgVisitorData ?: cachedVisitorData,
+                visitorData = resolvedVisitorData,
                 apiKey = ytcfgApiKey,
                 innertubeContextClient = ytcfgClientObj,
             )
         }
 
         val effectiveRawPath = rawPlayerPath
-            ?: lastKnownRawPlayerPath
-            ?: fetchPlayerPathFromIframeApi(profile.userAgent)?.also { lastKnownRawPlayerPath = it }
+            ?: mutex.withLock { lastKnownRawPlayerPath }
+            ?: fetchPlayerPathFromIframeApi(profile.userAgent)?.also { path ->
+                mutex.withLock { lastKnownRawPlayerPath = path }
+            }
 
         val playerUrl = effectiveRawPath?.let { constructPlayerUrl(it, profile.forceStsSuffix) }
         val sts = ytcfgSts ?: playerUrl?.let { extractSignatureTimestamp(it, profile.userAgent) }
@@ -86,11 +137,111 @@ internal class YouTubePlayerJsResolver(
         return ResolvedClientConfig(
             playerUrl = playerUrl,
             signatureTimestamp = sts,
-            visitorData = ytcfgVisitorData ?: cachedVisitorData,
+            visitorData = resolvedVisitorData,
             apiKey = ytcfgApiKey,
             innertubeContextClient = ytcfgClientObj,
         )
     }
+
+    private suspend fun ensureVisitorDataWarm() {
+        val existing = mutex.withLock { cachedVisitorData }
+        if (!existing.isNullOrBlank()) return
+
+        val provided = visitorDataProvider?.invoke()?.trim()?.takeIf { it.isNotEmpty() }
+        if (provided != null) {
+            mutex.withLock {
+                if (cachedVisitorData == null) {
+                    cachedVisitorData = provided
+                }
+            }
+            return
+        }
+
+        // На холодном старте без visitorData клиенты без configUrl (visionos, tv_simply) стабильно получают LOGIN_REQUIRED.
+        val warmupProfile = YouTubeClientProfiles.all[WARMUP_PROFILE_ID] ?: return
+        val warmupUrl = warmupProfile.configUrl ?: return
+        val ytcfg = fetchCachedYtcfg(
+            cacheKey = warmupProfile.id,
+            url = warmupUrl,
+            userAgent = warmupProfile.userAgent,
+            forceRefresh = false,
+        ) ?: return
+        val warmedVisitorData = extractVisitorData(ytcfg)
+        val warmedPlayerPath = extractRawPlayerPath(ytcfg)
+        mutex.withLock {
+            if (warmedPlayerPath != null && lastKnownRawPlayerPath == null) {
+                lastKnownRawPlayerPath = warmedPlayerPath
+            }
+            if (!warmedVisitorData.isNullOrBlank() && cachedVisitorData == null) {
+                cachedVisitorData = warmedVisitorData
+            }
+        }
+    }
+
+    private suspend fun fetchCachedYtcfg(
+        cacheKey: String,
+        url: String,
+        userAgent: String,
+        forceRefresh: Boolean,
+    ): JsonObject? {
+        val now = nowMs()
+        var existingDeferred: CompletableDeferred<JsonObject?>? = null
+        var ownDeferred: CompletableDeferred<JsonObject?>? = null
+
+        mutex.withLock {
+            if (!forceRefresh) {
+                val cached = ytcfgCache[cacheKey]
+                if (cached != null && now - cached.fetchedAtMs < YTCFG_CACHE_TTL_MS) {
+                    return cached.data
+                }
+            }
+            existingDeferred = inFlightYtcfg[cacheKey]
+            if (existingDeferred == null) {
+                ownDeferred = CompletableDeferred()
+                inFlightYtcfg[cacheKey] = ownDeferred!!
+            }
+        }
+
+        existingDeferred?.let { deferred ->
+            return try {
+                deferred.await()
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                null
+            }
+        }
+
+        val deferred = ownDeferred!!
+        return try {
+            val fetched = fetchYtcfg(url, userAgent)
+            if (fetched != null) {
+                mutex.withLock {
+                    ytcfgCache[cacheKey] = CachedYtcfg(fetched, nowMs())
+                }
+            }
+            deferred.complete(fetched)
+            fetched
+        } catch (e: CancellationException) {
+            deferred.cancel(e)
+            throw e
+        } catch (_: Exception) {
+            deferred.complete(null)
+            null
+        } finally {
+            mutex.withLock {
+                if (inFlightYtcfg[cacheKey] === deferred) {
+                    inFlightYtcfg.remove(cacheKey)
+                }
+            }
+        }
+    }
+
+    private fun extractVisitorData(ytcfg: JsonObject): String? =
+        ytcfg["VISITOR_DATA"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: ytcfg["INNERTUBE_CONTEXT"]?.jsonObject
+                ?.get("client")?.jsonObject
+                ?.get("visitorData")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
 
     suspend fun getPlayerCode(playerUrl: String, userAgent: String = DEFAULT_WEB_UA): String {
         val key = playerCacheKey(playerUrl)
@@ -118,7 +269,13 @@ internal class YouTubePlayerJsResolver(
         mutex.withLock {
             stsCache[key]?.let { return it }
         }
-        val code = runCatching { getPlayerCode(playerUrl, userAgent) }.getOrNull() ?: return null
+        val code = try {
+            getPlayerCode(playerUrl, userAgent)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
         val sts = extractStsFromPlayerCode(code) ?: return null
         mutex.withLock {
             putBounded(stsCache, key, sts, MAX_PLAYER_CACHE)
@@ -127,32 +284,40 @@ internal class YouTubePlayerJsResolver(
     }
 
     private suspend fun fetchYtcfg(url: String, userAgent: String): JsonObject? {
-        return runCatching {
+        return try {
             val response = getHttpClient().get(url) {
                 header(HttpHeaders.UserAgent, userAgent)
                 header(HttpHeaders.AcceptLanguage, "en-US,en;q=0.9")
             }
             if (!response.status.isSuccess()) {
                 logger?.log(YouTubeLogger.Level.WARN, TAG, "ytcfg HTTP ${response.status.value} для $url")
-                return@runCatching null
+                return null
             }
             val html = response.bodyAsText()
-            val ytcfgJson = extractYtcfgJson(html) ?: return@runCatching null
+            val ytcfgJson = extractYtcfgJson(html) ?: return null
             json.parseToJsonElement(ytcfgJson).jsonObject
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun fetchPlayerPathFromIframeApi(userAgent: String): String? {
-        return runCatching {
+        return try {
             val response = getHttpClient().get(IFRAME_API_URL) {
                 header(HttpHeaders.UserAgent, userAgent)
             }
-            if (!response.status.isSuccess()) return@runCatching null
+            if (!response.status.isSuccess()) return null
             val body = response.bodyAsText().replace("\\/", "/")
             PLAYER_ID_REGEX.find(body)?.let { match ->
                 "/s/player/${match.groupValues[1]}/player_ias.vflset/en_US/base.js"
             }
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun <K, V> putBounded(map: LinkedHashMap<K, V>, key: K, value: V, maxSize: Int) {
@@ -167,6 +332,8 @@ internal class YouTubePlayerJsResolver(
         private const val TAG = "PlayerJsResolver"
         private const val YOUTUBE_BASE = "https://www.youtube.com"
         private const val IFRAME_API_URL = "https://www.youtube.com/iframe_api"
+        private const val WARMUP_PROFILE_ID = "tv_samsung"
+        private const val YTCFG_CACHE_TTL_MS = 10L * 60_000L
         private const val DEFAULT_WEB_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
         private const val MAX_PLAYER_CACHE = 8

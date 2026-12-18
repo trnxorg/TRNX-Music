@@ -72,7 +72,12 @@ internal class DefaultYouTubeExtractor(
         scriptProvider = config.ejsScriptProvider,
         logger = config.logger,
     )
-    private val playerJsResolver = YouTubePlayerJsResolver(::getHttpClient, config.logger)
+    private val playerJsResolver = YouTubePlayerJsResolver(
+        getHttpClient = ::getHttpClient,
+        logger = config.logger,
+        visitorDataProvider = config.visitorDataProvider,
+        nowMs = nowMs,
+    )
     private val playerClient = InnerTubePlayerClient(::getHttpClient, config.language, config.country)
     private val formatExtractor = FormatExtractor(solver, config.logger)
     private val streamDownloader = YouTubeStreamDownloader(::getHttpClient, config.logger)
@@ -147,6 +152,7 @@ internal class DefaultYouTubeExtractor(
         stateMutex.withLock {
             deprioritizedUntilMs.clear()
         }
+        playerJsResolver.resetSessionState()
     }
 
     override fun close() {
@@ -158,6 +164,16 @@ internal class DefaultYouTubeExtractor(
         val video: ExtractedVideo,
         val bestStream: AudioStream,
     )
+
+    private sealed interface ProfileAttempt {
+        data class Success(val outcome: ExtractionOutcome) : ProfileAttempt
+        data class Failed(
+            val error: String,
+            val botCheck: Boolean,
+            val usedVisitorData: String?,
+            val verifiedVisitorData: String?,
+        ) : ProfileAttempt
+    }
 
     private suspend fun extractFirstPlayable(
         videoId: String,
@@ -171,63 +187,123 @@ internal class DefaultYouTubeExtractor(
         }
 
         var lastError: String? = null
+        var failedVisionOsProfile: YouTubeClientProfile? = null
+        var failedVisionOsVisitorData: String? = null
+        var freshVerifiedVisitorData: String? = null
+
         for (profile in profiles) {
-            try {
-                val resolvedConfig = playerJsResolver.resolveForClient(profile)
-                val poToken = config.poTokenProvider?.getPoToken(
-                    PoTokenRequest(
-                        clientName = profile.id,
-                        videoId = videoId,
-                        visitorData = resolvedConfig.visitorData,
-                    )
-                )
+            when (val attempt = tryExtractWithProfile(videoId, profile, verifyStream, minProbeOffset)) {
+                is ProfileAttempt.Success -> return attempt.outcome
+                is ProfileAttempt.Failed -> {
+                    lastError = attempt.error
+                    if (profile.id == VISIONOS_PROFILE_ID && attempt.botCheck) {
+                        failedVisionOsProfile = profile
+                        failedVisionOsVisitorData = attempt.usedVisitorData
+                    }
+                    if (attempt.verifiedVisitorData != null && attempt.verifiedVisitorData != failedVisionOsVisitorData) {
+                        freshVerifiedVisitorData = attempt.verifiedVisitorData
+                    }
+                }
+            }
+        }
 
-                val apiResponse = playerClient.fetchPlayerResponse(
+        // Если visionos получил LOGIN_REQUIRED со старым/холодным visitorData, а ТВ-профиль обновил и подтвердил новый
+        // (но сам упёрся в 403 при проверке потока), делаем один точечный повтор visionos с подтверждённым visitorData.
+        val retryProfile = failedVisionOsProfile
+        if (retryProfile != null && freshVerifiedVisitorData != null) {
+            when (val retry = tryExtractWithProfile(videoId, retryProfile, verifyStream, minProbeOffset)) {
+                is ProfileAttempt.Success -> return retry.outcome
+                is ProfileAttempt.Failed -> lastError = retry.error
+            }
+        }
+
+        throw YouTubeExtractionException(
+            "Не удалось извлечь аудиопоток YouTube${lastError?.let { ": $it" }.orEmpty()}"
+        )
+    }
+
+    private suspend fun tryExtractWithProfile(
+        videoId: String,
+        profile: YouTubeClientProfile,
+        verifyStream: Boolean,
+        minProbeOffset: Long,
+    ): ProfileAttempt {
+        var usedVisitorData: String? = null
+        var verifiedVisitorData: String? = null
+        return try {
+            val resolvedConfig = playerJsResolver.resolveForClient(profile)
+            usedVisitorData = resolvedConfig.visitorData
+            val poToken = config.poTokenProvider?.getPoToken(
+                PoTokenRequest(
+                    clientName = profile.id,
                     videoId = videoId,
-                    profile = profile,
-                    resolvedConfig = resolvedConfig,
-                    poToken = poToken,
+                    visitorData = resolvedConfig.visitorData,
                 )
+            )
 
-                val details = formatExtractor.extractVideoDetails(apiResponse.root)
-                val playerUrl = resolvedConfig.playerUrl
-                val streams = formatExtractor.extractAudioStreams(
-                    playerResponse = apiResponse.root,
-                    profile = profile,
-                    playerUrl = playerUrl,
-                    loadPlayerCode = {
-                        val url = playerUrl
-                            ?: throw YouTubeExtractionException("Отсутствует playerUrl для ${profile.id}")
-                        playerJsResolver.getPlayerCode(url, profile.userAgent)
-                    },
-                    poToken = poToken?.value,
+            val apiResponse = playerClient.fetchPlayerResponse(
+                videoId = videoId,
+                profile = profile,
+                resolvedConfig = resolvedConfig,
+                poToken = poToken,
+            )
+
+            val confirmedVisitorData = apiResponse.visitorData ?: resolvedConfig.visitorData
+            if (!confirmedVisitorData.isNullOrBlank()) {
+                playerJsResolver.rememberVerifiedVisitorData(confirmedVisitorData)
+                verifiedVisitorData = confirmedVisitorData
+            }
+
+            val details = formatExtractor.extractVideoDetails(apiResponse.root)
+            val playerUrl = resolvedConfig.playerUrl
+            val streams = formatExtractor.extractAudioStreams(
+                playerResponse = apiResponse.root,
+                profile = profile,
+                playerUrl = playerUrl,
+                loadPlayerCode = {
+                    val url = playerUrl
+                        ?: throw YouTubeExtractionException("Отсутствует playerUrl для ${profile.id}")
+                    playerJsResolver.getPlayerCode(url, profile.userAgent)
+                },
+                poToken = poToken?.value,
+            )
+
+            if (streams.isEmpty()) {
+                markDeprioritized(profile.id, EMPTY_STREAMS_COOLDOWN_MS)
+                val msg = "${profile.id}: нет доступных аудиопотоков"
+                config.logger?.log(YouTubeLogger.Level.WARN, TAG, msg)
+                return ProfileAttempt.Failed(
+                    error = msg,
+                    botCheck = false,
+                    usedVisitorData = usedVisitorData,
+                    verifiedVisitorData = verifiedVisitorData,
                 )
+            }
 
-                if (streams.isEmpty()) {
-                    markDeprioritized(profile.id, EMPTY_STREAMS_COOLDOWN_MS)
-                    lastError = "${profile.id}: нет доступных аудиопотоков"
-                    config.logger?.log(YouTubeLogger.Level.WARN, TAG, lastError)
-                    continue
-                }
-
-                val selected = pickBestStream(streams, verifyStream, minProbeOffset)
-                if (selected == null) {
-                    markDeprioritized(profile.id, FAILURE_COOLDOWN_MS)
-                    lastError = "${profile.id}: потоки недоступны при проверке"
-                    config.logger?.log(YouTubeLogger.Level.WARN, TAG, lastError)
-                    continue
-                }
-
-                clearDeprioritized(profile.id)
-                val updatedStreams = streams.map { stream ->
-                    if (stream == selected.original) selected.verified else stream
-                }
-                config.logger?.log(
-                    YouTubeLogger.Level.INFO,
-                    TAG,
-                    "Извлечён поток для $videoId через ${profile.id}: codec=${selected.verified.codec}, bitrate=${selected.verified.bitrateKbps}, protocol=${selected.verified.protocol}",
+            val selected = pickBestStream(streams, verifyStream, minProbeOffset)
+            if (selected == null) {
+                markDeprioritized(profile.id, FAILURE_COOLDOWN_MS)
+                val msg = "${profile.id}: потоки недоступны при проверке"
+                config.logger?.log(YouTubeLogger.Level.WARN, TAG, msg)
+                return ProfileAttempt.Failed(
+                    error = msg,
+                    botCheck = false,
+                    usedVisitorData = usedVisitorData,
+                    verifiedVisitorData = verifiedVisitorData,
                 )
-                return ExtractionOutcome(
+            }
+
+            clearDeprioritized(profile.id)
+            val updatedStreams = streams.map { stream ->
+                if (stream == selected.original) selected.verified else stream
+            }
+            config.logger?.log(
+                YouTubeLogger.Level.INFO,
+                TAG,
+                "Извлечён поток для $videoId через ${profile.id}: codec=${selected.verified.codec}, bitrate=${selected.verified.bitrateKbps}, protocol=${selected.verified.protocol}",
+            )
+            ProfileAttempt.Success(
+                ExtractionOutcome(
                     video = ExtractedVideo(
                         videoId = videoId,
                         title = details.title,
@@ -237,17 +313,19 @@ internal class DefaultYouTubeExtractor(
                     ),
                     bestStream = selected.verified,
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = "${profile.id}: ${e.message}"
-                config.logger?.log(YouTubeLogger.Level.WARN, TAG, "Ошибка профиля ${profile.id} для $videoId: ${e.message}")
-            }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = "${profile.id}: ${e.message}"
+            config.logger?.log(YouTubeLogger.Level.WARN, TAG, "Ошибка профиля ${profile.id} для $videoId: ${e.message}")
+            ProfileAttempt.Failed(
+                error = msg,
+                botCheck = isBotCheckMessage(e.message),
+                usedVisitorData = usedVisitorData,
+                verifiedVisitorData = verifiedVisitorData,
+            )
         }
-
-        throw YouTubeExtractionException(
-            "Не удалось извлечь аудиопоток YouTube${lastError?.let { ": $it" }.orEmpty()}"
-        )
     }
 
     private data class SelectedPair(
@@ -292,12 +370,16 @@ internal class DefaultYouTubeExtractor(
                     YouTubeStreamDownloader.ProbeResult.Failed -> Unit
                 }
             } else {
-                val ok = runCatching {
+                val ok = try {
                     val resp = getHttpClient().get(candidate.url) {
                         header(HttpHeaders.UserAgent, candidate.userAgent)
                     }
                     resp.status.isSuccess()
-                }.getOrDefault(false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
                 if (ok) {
                     return SelectedPair(candidate, candidate)
                 }
@@ -341,7 +423,14 @@ internal class DefaultYouTubeExtractor(
 
     private companion object {
         const val TAG = "YouTubeExtractor"
+        const val VISIONOS_PROFILE_ID = "visionos"
         const val FAILURE_COOLDOWN_MS = 2 * 60_000L
         const val EMPTY_STREAMS_COOLDOWN_MS = 5 * 60_000L
+
+        fun isBotCheckMessage(message: String?): Boolean {
+            if (message.isNullOrBlank()) return false
+            val lower = message.lowercase()
+            return "login_required" in lower || "не бот" in lower || "not a bot" in lower
+        }
     }
 }

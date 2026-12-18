@@ -16,6 +16,7 @@ expect object LocalStreamProxy {
         isRecordOnlyListened: () -> Boolean = { false },
         onTrackSaved: ((trackId: String, filePath: String) -> Unit)? = null,
         onStreamReadFailed: ((trackId: String) -> Unit)? = null,
+        onStreamInitFailed: ((trackId: String, errorMessage: String?) -> Unit)? = null,
         onStreamMetaResolved: ((trackId: String, meta: TrackStreamMeta) -> Unit)? = null,
     )
     fun stop()

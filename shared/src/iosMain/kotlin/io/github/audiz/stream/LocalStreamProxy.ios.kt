@@ -25,6 +25,7 @@ actual object LocalStreamProxy {
     @Volatile private var isRecordOnlyListenedFunc: (() -> Boolean)? = null
     @Volatile private var onTrackSavedCallback: ((trackId: String, filePath: String) -> Unit)? = null
     @Volatile private var onStreamReadFailedCallback: ((trackId: String) -> Unit)? = null
+    @Volatile private var onStreamInitFailedCallback: ((trackId: String, errorMessage: String?) -> Unit)? = null
     @Volatile private var onStreamMetaResolvedCallback: ((trackId: String, meta: TrackStreamMeta) -> Unit)? = null
 
     private data class PendingSaveMeta(
@@ -44,6 +45,7 @@ actual object LocalStreamProxy {
         isRecordOnlyListened: () -> Boolean,
         onTrackSaved: ((trackId: String, filePath: String) -> Unit)?,
         onStreamReadFailed: ((trackId: String) -> Unit)?,
+        onStreamInitFailed: ((trackId: String, errorMessage: String?) -> Unit)?,
         onStreamMetaResolved: ((trackId: String, meta: TrackStreamMeta) -> Unit)?,
     ) {
         stateLock.lock()
@@ -54,6 +56,7 @@ actual object LocalStreamProxy {
             this.isRecordOnlyListenedFunc = isRecordOnlyListened
             this.onTrackSavedCallback = onTrackSaved
             this.onStreamReadFailedCallback = onStreamReadFailed
+            this.onStreamInitFailedCallback = onStreamInitFailed
             this.onStreamMetaResolvedCallback = onStreamMetaResolved
             this.isStarted = true
             CoreLogger.i("LocalStreamProxy", "iOS LocalStreamProxy активирован (AVAssetResourceLoaderDelegate)")
@@ -70,6 +73,7 @@ actual object LocalStreamProxy {
             repository = null
             isRecordOnlyListenedFunc = null
             onStreamReadFailedCallback = null
+            onStreamInitFailedCallback = null
             onStreamMetaResolvedCallback = null
             jobsToCancel = activeDownloadJobs.values.toList()
             activeDownloadJobs.clear()
@@ -152,6 +156,7 @@ actual object LocalStreamProxy {
             trackId = trackId,
             quality = quality,
             onStreamReadFailed = { onStreamReadFailedCallback?.invoke(trackId) },
+            onStreamInitFailed = { msg -> onStreamInitFailedCallback?.invoke(trackId, msg) },
             onMetaLoaded = { meta ->
                 onStreamMetaResolvedCallback?.invoke(trackId, meta)
                 val cleanTrackId = trackId.removePrefix("local:")

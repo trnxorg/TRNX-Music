@@ -54,6 +54,7 @@ class YouTubeMusicClient(
                 language = "ru",
                 country = "US",
                 httpClientProvider = getHttpClient,
+                visitorDataProvider = { cachedVisitorData },
                 poTokenProvider = PoTokenProvider { request ->
                     val providerUrl = getProxySettings().poTokenProviderUrl
                     if (providerUrl.isBlank()) return@PoTokenProvider null
@@ -89,6 +90,7 @@ class YouTubeMusicClient(
         val activeUrlByVideoId: Map<String, String> = emptyMap(),
     )
 
+    @kotlin.concurrent.Volatile
     private var cachedVisitorData: String? = null
     private val stateMutex = Mutex()
     private val refreshMutex = Mutex()
@@ -120,6 +122,7 @@ class YouTubeMusicClient(
                 activeUrlByVideoId.clear()
                 failedClientsByVideoId.clear()
                 hlsAudioCache.clear()
+                cachedVisitorData = null
                 urlLookup = UrlLookupSnapshot()
                 appliedResetGeneration = target
                 shouldResetExtractor = true
@@ -286,12 +289,20 @@ class YouTubeMusicClient(
         return parseRadioResponse(bodyText, seedVideoId = cleanVideoId, limit = limit)
     }
 
+    private fun captureVisitorData(root: JsonObject) {
+        root["responseContext"]?.jsonObject
+            ?.get("visitorData")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?.let { cachedVisitorData = it }
+    }
+
     fun parseRadioResponse(
         bodyText: String,
         seedVideoId: String = "",
         limit: Int = 25,
     ): List<FullTrackInfo> {
         val root = json.parseToJsonElement(bodyText).jsonObject
+        captureVisitorData(root)
         val collected = mutableListOf<FullTrackInfo>()
         val seenIds = HashSet<String>()
         if (seedVideoId.isNotBlank()) seenIds.add(seedVideoId)
@@ -527,6 +538,7 @@ class YouTubeMusicClient(
         }
         val bodyText = executeYouTubeMusicPost(BROWSE_URL, buildBrowsePayload(cleanId))
         val root = json.parseToJsonElement(bodyText).jsonObject
+        captureVisitorData(root)
         val releases = ArrayList<NewReleaseAlbum>()
         val seenReleaseIds = HashSet<String>()
         val similarArtists = ArrayList<Pair<String, String>>()
@@ -654,10 +666,7 @@ class YouTubeMusicClient(
 
     private fun parseSearchSectionItems(rawJson: String): ParsedSearchItems {
         val root = json.parseToJsonElement(rawJson).jsonObject
-        root["responseContext"]?.jsonObject
-            ?.get("visitorData")?.jsonPrimitive?.contentOrNull
-            ?.takeIf { it.isNotBlank() }
-            ?.let { cachedVisitorData = it }
+        captureVisitorData(root)
         val tabs = root["contents"]?.jsonObject
             ?.get("tabbedSearchResultsRenderer")?.jsonObject
             ?.get("tabs")?.jsonArray
@@ -886,6 +895,7 @@ class YouTubeMusicClient(
 
     private fun parseArtistBrowse(rawJson: String): ParsedArtistBrowse {
         val root = json.parseToJsonElement(rawJson).jsonObject
+        captureVisitorData(root)
         val artistName = (root["header"]?.jsonObject?.get("musicImmersiveHeaderRenderer")?.jsonObject
             ?: root["header"]?.jsonObject?.get("musicVisualHeaderRenderer")?.jsonObject
             ?: root["header"]?.jsonObject?.get("musicHeaderRenderer")?.jsonObject)
@@ -930,6 +940,7 @@ class YouTubeMusicClient(
 
     fun parseBrowseTracks(rawJson: String): List<TrackInfo> {
         val root = json.parseToJsonElement(rawJson).jsonObject
+        captureVisitorData(root)
         val twoCol = root["contents"]?.jsonObject?.get("twoColumnBrowseResultsRenderer")?.jsonObject
         val primarySections = twoCol
             ?.get("tabs")?.jsonArray?.firstOrNull()?.jsonObject

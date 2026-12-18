@@ -39,6 +39,7 @@ actual object LocalStreamProxy {
     @Volatile private var isRecordOnlyListenedFunc: (() -> Boolean)? = null
     @Volatile private var onTrackSavedCallback: ((trackId: String, filePath: String) -> Unit)? = null
     @Volatile private var onStreamReadFailedCallback: ((trackId: String) -> Unit)? = null
+    @Volatile private var onStreamInitFailedCallback: ((trackId: String, errorMessage: String?) -> Unit)? = null
     @Volatile private var onStreamMetaResolvedCallback: ((trackId: String, meta: TrackStreamMeta) -> Unit)? = null
 
     private val threadPool = Executors.newCachedThreadPool { runnable ->
@@ -52,8 +53,24 @@ actual object LocalStreamProxy {
 
     private const val MAX_SESSION_AGE_MS = 20L * 60_000L
 
+    internal sealed interface SessionInitResult {
+        data class Ready(val session: TrackStreamSession) : SessionInitResult
+        data class Failed(val errorMessage: String?) : SessionInitResult
+    }
+
+    private class InFlightSession(
+        val deferred: CompletableDeferred<SessionInitResult> = CompletableDeferred(),
+    ) {
+        @Volatile var job: Job? = null
+
+        fun cancel() {
+            job?.cancel()
+            deferred.cancel()
+        }
+    }
+
     private val sessions = ConcurrentHashMap<String, TrackStreamSession>()
-    private val sessionCreationLocks = ConcurrentHashMap<String, Any>()
+    private val inFlightSessions = ConcurrentHashMap<String, InFlightSession>()
 
     class TrackStreamSession(
         val trackId: String,
@@ -192,6 +209,7 @@ actual object LocalStreamProxy {
         isRecordOnlyListened: () -> Boolean,
         onTrackSaved: ((trackId: String, filePath: String) -> Unit)?,
         onStreamReadFailed: ((trackId: String) -> Unit)?,
+        onStreamInitFailed: ((trackId: String, errorMessage: String?) -> Unit)?,
         onStreamMetaResolved: ((trackId: String, meta: TrackStreamMeta) -> Unit)?,
     ) {
         synchronized(stateLock) {
@@ -203,6 +221,7 @@ actual object LocalStreamProxy {
             this.isRecordOnlyListenedFunc = isRecordOnlyListened
             this.onTrackSavedCallback = onTrackSaved
             this.onStreamReadFailedCallback = onStreamReadFailed
+            this.onStreamInitFailedCallback = onStreamInitFailed
             this.onStreamMetaResolvedCallback = onStreamMetaResolved
 
             try {
@@ -238,11 +257,13 @@ actual object LocalStreamProxy {
             } catch (_: Exception) {}
             serverSocket = null
             onStreamReadFailedCallback = null
+            onStreamInitFailedCallback = null
             onStreamMetaResolvedCallback = null
             assignedPort = 0
+            inFlightSessions.values.forEach { it.cancel() }
+            inFlightSessions.clear()
             sessions.values.forEach { it.close() }
             sessions.clear()
-            sessionCreationLocks.clear()
         }
     }
 
@@ -255,18 +276,9 @@ actual object LocalStreamProxy {
         val cleanTrackId = trackId.removePrefix("local:")
         val sessionKey = "$cleanTrackId:$quality"
         return try {
-            val session = withContext(Dispatchers.IO) {
-                sessions[sessionKey]?.takeIf { it.isReusable() } ?: run {
-                    sessions.remove(sessionKey)?.close()
-                    val meta = repo.getTrackStreamMeta(cleanTrackId, quality)
-                    onStreamMetaResolvedCallback?.invoke(cleanTrackId, meta)
-                    val newSession = TrackStreamSession(cleanTrackId, quality, meta, repo) { failed ->
-                        evictFailedSession(sessionKey, failed)
-                    }
-                    evictOldSessions()
-                    sessions[sessionKey] = newSession
-                    newSession
-                }
+            val session = when (val result = getOrCreateSessionResult(cleanTrackId, quality, repo)) {
+                is SessionInitResult.Ready -> result.session
+                is SessionInitResult.Failed -> return ""
             }
             val firstChunk = withContext(Dispatchers.IO) {
                 session.getChunk(0)
@@ -290,6 +302,9 @@ actual object LocalStreamProxy {
     actual fun invalidateSession(trackId: String) {
         val cleanTrackId = trackId.removePrefix("local:")
         val prefix = "$cleanTrackId:"
+        for (key in inFlightSessions.keys.filter { it.startsWith(prefix) }) {
+            inFlightSessions.remove(key)?.cancel()
+        }
         val keys = sessions.keys.filter { it.startsWith(prefix) }
         for (key in keys) {
             sessions.remove(key)?.close()
@@ -297,6 +312,12 @@ actual object LocalStreamProxy {
     }
 
     actual fun invalidateAllSessions() {
+        val pending = inFlightSessions.entries.toList()
+        for ((key, inFlight) in pending) {
+            if (inFlightSessions.remove(key, inFlight)) {
+                inFlight.cancel()
+            }
+        }
         val entries = sessions.entries.toList()
         for ((key, session) in entries) {
             if (sessions.remove(key, session)) {
@@ -354,41 +375,69 @@ actual object LocalStreamProxy {
         return "http://127.0.0.1:$assignedPort/stream/$cleanTrackId.$ext?quality=$quality&title=$encTitle&artist=$encArtist"
     }
 
-    private fun getOrCreateSession(trackId: String, quality: String): TrackStreamSession? {
-        val repo = repository ?: return null
+    internal suspend fun getOrCreateSessionResult(
+        trackId: String,
+        quality: String,
+        repoOverride: MusicRepository? = null,
+        metaFetcher: (suspend (String, String) -> TrackStreamMeta)? = null,
+    ): SessionInitResult {
+        val repo = repoOverride ?: repository ?: return SessionInitResult.Failed("Stream proxy not started")
         val sessionKey = "$trackId:$quality"
         sessions[sessionKey]?.let { existing ->
-            if (existing.isReusable()) return existing
+            if (existing.isReusable()) return SessionInitResult.Ready(existing)
             if (sessions.remove(sessionKey, existing)) {
                 existing.close()
             }
         }
 
-        val lock = sessionCreationLocks.computeIfAbsent(sessionKey) { Any() }
-        return synchronized(lock) {
-            sessions[sessionKey]?.let { existing ->
-                if (existing.isReusable()) return existing
-                if (sessions.remove(sessionKey, existing)) {
-                    existing.close()
-                }
+        val fresh = InFlightSession()
+        val existing = inFlightSessions.putIfAbsent(sessionKey, fresh)
+        if (existing != null) {
+            return try {
+                existing.deferred.await()
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                SessionInitResult.Failed("Session creation cancelled")
             }
+        }
+
+        // Запускаем инициализацию на proxyScope, чтобы отмена preloadTrack при переключении на этот же трек
+        // не обрывала уже идущий запрос метаданных, к которому подключится активный плеер.
+        fresh.job = proxyScope.launch {
             try {
-                val meta = runBlocking(Dispatchers.IO) {
-                    repo.getTrackStreamMeta(trackId, quality)
+                sessions[sessionKey]?.let { reusable ->
+                    if (reusable.isReusable()) {
+                        fresh.deferred.complete(SessionInitResult.Ready(reusable))
+                        return@launch
+                    }
+                    if (sessions.remove(sessionKey, reusable)) {
+                        reusable.close()
+                    }
                 }
+                val meta = metaFetcher?.invoke(trackId, quality) ?: repo.getTrackStreamMeta(trackId, quality)
                 onStreamMetaResolvedCallback?.invoke(trackId, meta)
                 val newSession = TrackStreamSession(trackId, quality, meta, repo) { failed ->
                     evictFailedSession(sessionKey, failed)
                 }
                 evictOldSessions()
                 sessions[sessionKey] = newSession
-                newSession
+                fresh.deferred.complete(SessionInitResult.Ready(newSession))
+            } catch (e: CancellationException) {
+                fresh.deferred.cancel(e)
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("LocalStreamProxy", "⚡ [StreamProxy] Не удалось получить метаданные для $trackId: ${e.message}", e)
-                null
+                fresh.deferred.complete(SessionInitResult.Failed(e.message))
             } finally {
-                sessionCreationLocks.remove(sessionKey)
+                inFlightSessions.remove(sessionKey, fresh)
             }
+        }
+
+        return try {
+            fresh.deferred.await()
+        } catch (e: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            SessionInitResult.Failed("Session creation cancelled")
         }
     }
 
@@ -439,10 +488,14 @@ actual object LocalStreamProxy {
             val title = queryParams["title"]?.let { decodeParam(it) } ?: "Track"
             val artist = queryParams["artist"]?.let { decodeParam(it) } ?: "Artist"
 
-            val session = getOrCreateSession(trackId, quality) ?: run {
-                onStreamReadFailedCallback?.invoke(trackId)
-                send500(socket, "Failed to initialize track session")
-                return
+            val session = when (val result = runBlocking(Dispatchers.IO) { getOrCreateSessionResult(trackId, quality) }) {
+                is SessionInitResult.Ready -> result.session
+                is SessionInitResult.Failed -> {
+                    onStreamInitFailedCallback?.invoke(trackId, result.errorMessage)
+                    onStreamReadFailedCallback?.invoke(trackId)
+                    send500(socket, "Failed to initialize track session")
+                    return
+                }
             }
 
             if (title.isNotBlank() && title != "Track") session.title = title

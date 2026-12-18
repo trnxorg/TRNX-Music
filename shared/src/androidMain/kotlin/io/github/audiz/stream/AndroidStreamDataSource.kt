@@ -33,6 +33,7 @@ class AndroidStreamSession(
     private val trackId: String,
     private val quality: String,
     private val onStreamReadFailed: () -> Unit,
+    private val onStreamInitFailed: ((String?) -> Unit)? = null,
     private val onMetaLoaded: ((TrackStreamMeta) -> Unit)? = null
 ) {
     private val isClosed = AtomicBoolean(false)
@@ -65,6 +66,7 @@ class AndroidStreamSession(
                 throw IOException("Metadata request cancelled", e)
             } catch (e: Exception) {
                 AppLogger.e("AndroidStreamSession", "Ошибка получения метаданных для $trackId: ${e.message}", e)
+                if (!isClosed.get()) onStreamInitFailed?.invoke(e.message)
                 throw IOException("Не удалось получить метаданные потока: ${e.message}", e)
             }
         }

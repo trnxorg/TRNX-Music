@@ -52,6 +52,7 @@ data class YouTubeExtractorConfig(
     val proxy: YouTubeProxyConfig? = null,
     val httpClientProvider: (() -> HttpClient)? = null,
     val poTokenProvider: PoTokenProvider? = null,
+    val visitorDataProvider: (() -> String?)? = null,
     val ejsScriptProvider: (suspend () -> EjsScriptBundle?)? = null,
     val clientOrder: List<String> = DEFAULT_CLIENT_ORDER,
     val preferredCodecs: List<AudioCodec> = listOf(AudioCodec.AAC, AudioCodec.OPUS, AudioCodec.MP3),
@@ -63,9 +64,7 @@ data class YouTubeExtractorConfig(
             "visionos",
             "tv_simply",
             "tv_downgraded",
-            "ios",
             "android_vr",
-            "web_safari",
             "tv_samsung",
         )
     }

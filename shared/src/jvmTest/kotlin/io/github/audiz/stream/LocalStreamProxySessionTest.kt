@@ -3,13 +3,18 @@ package io.github.audiz.stream
 import com.sun.net.httpserver.HttpServer
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.models.TrackStreamMeta
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class LocalStreamProxySessionTest {
@@ -66,6 +71,45 @@ class LocalStreamProxySessionTest {
             assertEquals(true, session.isClosed)
         } finally {
             server.stop(0)
+        }
+    }
+
+    @Test
+    fun deduplicatesConcurrentSessionCreationForSameTrack() = runBlocking {
+        val metaCalls = AtomicInteger(0)
+        val repo = MusicRepository()
+        try {
+            LocalStreamProxy.invalidateAllSessions()
+            val fetcher: suspend (String, String) -> TrackStreamMeta = { _, _ ->
+                metaCalls.incrementAndGet()
+                kotlinx.coroutines.delay(80)
+                TrackStreamMeta(
+                    directUrl = "http://127.0.0.1:1/dummy",
+                    aesKey = ByteArray(0),
+                    codec = "aac",
+                    bitrate = 128,
+                    totalSizeBytes = 512 * 1024L,
+                )
+            }
+            val results = (1..3).map {
+                async {
+                    LocalStreamProxy.getOrCreateSessionResult(
+                        trackId = "yt:dedup_test_id",
+                        quality = "1",
+                        repoOverride = repo,
+                        metaFetcher = fetcher,
+                    )
+                }
+            }.awaitAll()
+
+            assertEquals(1, metaCalls.get(), "Параллельные запросы метаданных одного трека должны схлопываться в один")
+            val first = assertIs<LocalStreamProxy.SessionInitResult.Ready>(results[0])
+            val second = assertIs<LocalStreamProxy.SessionInitResult.Ready>(results[1])
+            val third = assertIs<LocalStreamProxy.SessionInitResult.Ready>(results[2])
+            assertSame(first.session, second.session)
+            assertSame(first.session, third.session)
+        } finally {
+            LocalStreamProxy.invalidateAllSessions()
         }
     }
 }
