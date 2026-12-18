@@ -7,7 +7,9 @@ import io.github.audiz.models.FullTrackInfo
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class OurWaveEngineTest {
@@ -100,11 +102,11 @@ class OurWaveEngineTest {
         assertEquals(3, largeSeeds.map { it.artists.first().name }.distinct().size)
     }
 
-    private fun sampleTrack(id: String, artist: String, title: String, genre: String? = null) = FullTrackInfo(
+    private fun sampleTrack(id: String, artist: String, title: String, genre: String? = null, year: Int? = null) = FullTrackInfo(
         id = id,
         title = title,
         artists = listOf(FullArtistInfo(0L, artist)),
-        albums = genre?.let { listOf(FullAlbumInfo(id = 0L, title = "", genre = it)) }.orEmpty(),
+        albums = if (genre != null || year != null) listOf(FullAlbumInfo(id = 0L, title = "", year = year, genre = genre)) else emptyList(),
     )
 
     @Test
@@ -455,9 +457,11 @@ class OurWaveEngineTest {
         assertEquals(WaveMoodPhase.LOCKED, mood.phase)
         assertEquals(false, s1.shouldRebuildTail)
 
-        // 2-й скип подряд тоже не ломает только что пойманный вайб.
+        // 2-й скип подряд тоже не ломает только что пойманный вайб и не сносит активный якорь.
         val s2 = mood.onTrackOutcome(bad1, listenedMs = 3_000L, durationMs = 240_000L, completed = false)
+        assertEquals(WaveMoodPhase.LOCKED, mood.phase)
         assertEquals(false, s2.shouldRebuildTail)
+        assertNull(s2.dropOriginSeedId)
 
         // 3-й скип подряд — чистый выход в EXPLORING и пересборка хвоста.
         val s3 = mood.onTrackOutcome(bad2, listenedMs = 3_000L, durationMs = 240_000L, completed = false)
@@ -511,5 +515,261 @@ class OurWaveEngineTest {
         assertTrue(!OurWaveRanker.isLowQualityUpload(sampleTrack("yt:11", "Coldplay", "Speed of Sound")))
         assertTrue(!OurWaveRanker.isLowQualityUpload(sampleTrack("yt:12", "Roxette", "Spending My Time (2021)")))
         assertTrue(!OurWaveRanker.isLowQualityUpload(sampleTrack("yt:13", "Garbage", "I Think I'm Paranoid")))
+    }
+
+    @Test
+    fun twoConsecutiveNeutralListensLockVibeAndSurviveSingleStaleSkip() {
+        val mood = OurWaveSessionMood()
+        val t1 = sampleTrack("yt:n1", "Still Corners", "The Trip", genre = "indie", year = 2018)
+        val t2 = sampleTrack("yt:n2", "Cigarettes After Sex", "Apocalypse", genre = "indie", year = 2017)
+
+        val a1 = mood.onTrackOutcome(t1, listenedMs = 110_000L, durationMs = 240_000L, completed = false)
+        assertEquals(WaveMoodPhase.EXPLORING, mood.phase)
+        assertFalse(a1.shouldRebuildTail)
+
+        val a2 = mood.onTrackOutcome(t2, listenedMs = 120_000L, durationMs = 240_000L, completed = false)
+        assertEquals(WaveMoodPhase.LOCKED, mood.phase)
+        assertTrue(a2.shouldRebuildTail)
+        assertTrue(mood.snapshot().positiveAnchors.isNotEmpty())
+
+        // Один случайный скип старого хвоста не должен срывать только что пойманный soft-lock.
+        val s1 = mood.onTrackOutcome(sampleTrack("yt:stale", "Random Band", "Stale"), 4_000L, 210_000L, completed = false)
+        assertEquals(WaveMoodPhase.LOCKED, mood.phase)
+        assertFalse(s1.shouldRebuildTail)
+
+        // Второй скип подряд при soft-lock чисто возвращает в EXPLORING и пересобирает хвост.
+        val s2 = mood.onTrackOutcome(sampleTrack("yt:bad", "Other Band", "Miss"), 5_000L, 210_000L, completed = false)
+        assertEquals(WaveMoodPhase.EXPLORING, mood.phase)
+        assertTrue(s2.shouldRebuildTail)
+        assertTrue(mood.snapshot().positiveAnchors.isEmpty())
+    }
+
+    @Test
+    fun clusterRotationCyclesThroughDistinctGenreEraClustersWithoutRepeating() {
+        assertEquals("pop:retro", OurWaveRanker.clusterKeyFor("pop", 1991))
+        assertEquals("pop:modern", OurWaveRanker.clusterKeyFor("pop", 2020))
+        assertEquals("electronics:2000s", OurWaveRanker.clusterKeyFor("electronics", 2005))
+        assertEquals("electronics:modern", OurWaveRanker.clusterKeyFor("electronics", 2019))
+        assertEquals("gothicmetal", OurWaveRanker.clusterKeyFor("gothicmetal", 2008))
+
+        val now = 1_765_000_000_000L
+        val likes = listOf(
+            LikedTrackEntry(key = "roxette::1", artist = "Roxette", title = "Joyride", genre = "pop", year = 1991, likedAt = now),
+            LikedTrackEntry(key = "modernpop::1", artist = "Modern Pop", title = "Neon", genre = "pop", year = 2021, likedAt = now),
+            LikedTrackEntry(key = "garbage::1", artist = "Garbage", title = "Paranoid", genre = "rock", year = 2001, likedAt = now),
+            LikedTrackEntry(key = "swimschool::1", artist = "swim school", title = "Green Eyes", genre = "rock", year = 2022, likedAt = now),
+            LikedTrackEntry(key = "schiller::1", artist = "Schiller", title = "Ruhe", genre = "electronics", year = 2004, likedAt = now),
+            LikedTrackEntry(key = "timecop::1", artist = "Timecop1983", title = "On the Run", genre = "electronics", year = 2018, likedAt = now),
+            LikedTrackEntry(key = "enigma::1", artist = "Enigma", title = "Sadeness", genre = "newage", year = 1990, likedAt = now),
+            LikedTrackEntry(key = "elysion::1", artist = "ELYSION", title = "Dreamer", genre = "gothicmetal", year = 2009, likedAt = now),
+        )
+        val totalClusters = 8
+        val mood = OurWaveSessionMood()
+
+        val batch1 = OurWaveRanker.selectDiverseSeeds(
+            likes = likes,
+            historyFallback = emptyList(),
+            maxSeeds = 4,
+            nowMs = now,
+            avoidClusters = mood.snapshot().triedExploreClusters,
+            preferDistinctGenres = true,
+            allowSoftLikeSeed = false,
+            random = Random(11),
+        )
+        val clusters1 = batch1.map { OurWaveRanker.clusterKeyFor(it.albums.firstOrNull()?.genre, it.albums.firstOrNull()?.year) }.toSet()
+        assertEquals(4, clusters1.size)
+        mood.recordExploredClusters(clusters1, totalAvailableClusters = totalClusters)
+
+        val batch2 = OurWaveRanker.selectDiverseSeeds(
+            likes = likes,
+            historyFallback = emptyList(),
+            maxSeeds = 4,
+            nowMs = now,
+            avoidClusters = mood.snapshot().triedExploreClusters,
+            preferDistinctGenres = true,
+            allowSoftLikeSeed = false,
+            random = Random(12),
+        )
+        val clusters2 = batch2.map { OurWaveRanker.clusterKeyFor(it.albums.firstOrNull()?.genre, it.albums.firstOrNull()?.year) }.toSet()
+        assertEquals(4, clusters2.size)
+        assertTrue((clusters1 intersect clusters2).isEmpty(), "Второй батч должен брать только непересекающиеся кластеры: $clusters1 vs $clusters2")
+        assertEquals(totalClusters, (clusters1 + clusters2).size)
+
+        // После прохождения всех 8 кластеров цикл сбрасывается, но сохраняет batch2, чтобы batch3 не повторял его.
+        mood.recordExploredClusters(clusters2, totalAvailableClusters = totalClusters)
+        val batch3 = OurWaveRanker.selectDiverseSeeds(
+            likes = likes,
+            historyFallback = emptyList(),
+            maxSeeds = 4,
+            nowMs = now,
+            avoidClusters = mood.snapshot().triedExploreClusters,
+            preferDistinctGenres = true,
+            allowSoftLikeSeed = false,
+            random = Random(13),
+        )
+        val clusters3 = batch3.map { OurWaveRanker.clusterKeyFor(it.albums.firstOrNull()?.genre, it.albums.firstOrNull()?.year) }.toSet()
+        assertEquals(clusters1, clusters3)
+    }
+
+    @Test
+    fun exploringInterleavesAllFourClustersAtFrontOfBatch() {
+        val now = 1_765_000_000_000L
+        val likes = (1..20).map { i ->
+            LikedTrackEntry(key = "synth$i::t$i", artist = "Heavy Artist A", title = "Old $i", likedAt = now)
+        }
+        val profile = OurWaveRanker.buildTasteProfile(likes, emptyMap(), now)
+        val candidates = listOf(
+            sampleTrack("yt:a1", "Heavy Artist A", "Synth 1"),
+            sampleTrack("yt:a2", "Heavy Artist A2", "Synth 2"),
+            sampleTrack("yt:b1", "Rock Band B", "Rock 1"),
+            sampleTrack("yt:c1", "Pop Band C", "Pop 1"),
+            sampleTrack("yt:d1", "Metal Band D", "Metal 1"),
+        )
+        val origins = mapOf(
+            "yt:a1" to "yt:seedA",
+            "yt:a2" to "yt:seedA",
+            "yt:b1" to "yt:seedB",
+            "yt:c1" to "yt:seedC",
+            "yt:d1" to "yt:seedD",
+        )
+        val ranked = OurWaveRanker.rankAndDiversify(
+            candidates = candidates,
+            profile = profile,
+            mode = OurWaveMode.PERSONAL,
+            limit = 5,
+            sessionMood = OurWaveSessionSnapshot(phase = WaveMoodPhase.EXPLORING),
+            originSeedsByTrackId = origins,
+            random = Random(5),
+        )
+        val firstFourOrigins = ranked.take(4).mapNotNull { origins[it.id] }.toSet()
+        assertEquals(setOf("yt:seedA", "yt:seedB", "yt:seedC", "yt:seedD"), firstFourOrigins)
+    }
+
+    @Test
+    fun lockedPurityRejectsYearOnlyAndCrossEraBroadGenreLikes() {
+        val graph = ArtistSimilarityGraph(mapOf("roxette" to mapOf("mylene farmer" to 0.35f)))
+        val aceOfBase = LikedTrackEntry(key = "aob::1", artist = "Ace of Base", title = "All That She Wants", genre = "pop", year = 1993)
+        val lanaModern = LikedTrackEntry(key = "lana::1", artist = "Lana Del Rey", title = "Venice", genre = "pop", year = 2019)
+        val myleneSimilar = LikedTrackEntry(key = "mf::1", artist = "Mylene Farmer", title = "California", genre = "pop", year = 2015)
+        val scarletDarkwave = LikedTrackEntry(key = "sd::1", artist = "Scarlet Dorn", title = "Heavy", genre = "darkwave", year = 1992)
+        val stiveNewage = LikedTrackEntry(key = "sm::1", artist = "Stive Morgan", title = "Space", genre = "newage", year = 2018)
+
+        assertTrue(
+            OurWaveRanker.isCompatibleLockedExtraSeed(
+                entry = aceOfBase,
+                anchorArtists = setOf("roxette"),
+                anchorGenres = setOf("pop"),
+                anchorYears = setOf(1991),
+                avoidArtists = emptySet(),
+                cooledGenres = emptySet(),
+                similarityGraph = graph,
+            )
+        )
+        assertFalse(
+            OurWaveRanker.isCompatibleLockedExtraSeed(
+                entry = lanaModern,
+                anchorArtists = setOf("roxette"),
+                anchorGenres = setOf("pop"),
+                anchorYears = setOf(1991),
+                avoidArtists = emptySet(),
+                cooledGenres = emptySet(),
+                similarityGraph = graph,
+            )
+        )
+        assertTrue(
+            OurWaveRanker.isCompatibleLockedExtraSeed(
+                entry = myleneSimilar,
+                anchorArtists = setOf("roxette"),
+                anchorGenres = setOf("pop"),
+                anchorYears = setOf(1991),
+                avoidArtists = emptySet(),
+                cooledGenres = emptySet(),
+                similarityGraph = graph,
+            )
+        )
+        assertTrue(
+            OurWaveRanker.isCompatibleLockedExtraSeed(
+                entry = stiveNewage,
+                anchorArtists = setOf("enigma"),
+                anchorGenres = setOf("newage"),
+                anchorYears = setOf(1990),
+                avoidArtists = emptySet(),
+                cooledGenres = emptySet(),
+                similarityGraph = ArtistSimilarityGraph.EMPTY,
+            )
+        )
+
+        // В vibeMatchedLike совпадение только по году (без жанра/артиста/сходства) не должно пропускать чужой жанр.
+        assertFalse(
+            OurWaveRanker.isVibeMatchedLike(
+                entry = scarletDarkwave,
+                radioArtists = emptySet(),
+                anchorArtists = setOf("roxette"),
+                lockedGenres = setOf("pop"),
+                lockedYears = listOf(1991),
+                similarityGraph = graph,
+            )
+        )
+        assertFalse(
+            OurWaveRanker.isVibeMatchedLike(
+                entry = lanaModern,
+                radioArtists = emptySet(),
+                anchorArtists = setOf("roxette"),
+                lockedGenres = setOf("pop"),
+                lockedYears = listOf(1991),
+                similarityGraph = graph,
+            )
+        )
+        assertTrue(
+            OurWaveRanker.isVibeMatchedLike(
+                entry = aceOfBase,
+                radioArtists = emptySet(),
+                anchorArtists = setOf("roxette"),
+                lockedGenres = setOf("pop"),
+                lockedYears = listOf(1991),
+                similarityGraph = graph,
+            )
+        )
+    }
+
+    @Test
+    fun poisonedCyrillicRadioFilterStripsRegionalChartBackfillForLatinSeeds() {
+        val latinSeed = sampleTrack("yt:seed", "Overgrown", "Waiting Room")
+        val pollutedWithEnoughClean = listOf(
+            sampleTrack("yt:r1", "OG Buda", "Грусть"),
+            sampleTrack("yt:r2", "SHAMAN", "Я русский"),
+            sampleTrack("yt:r3", "ДДТ", "Осень"),
+            sampleTrack("yt:r4", "Ленинград", "Вояж"),
+            sampleTrack("yt:r5", "Баста", "Сансара"),
+            sampleTrack("yt:c1", "Timecop1983", "On the Run"),
+            sampleTrack("yt:c2", "FM-84", "Running in the Night"),
+            sampleTrack("yt:c3", "The Midnight", "Sunset"),
+        )
+        val filtered = OurWaveRanker.filterPoisonedRadioTracks(
+            seed = latinSeed,
+            tracks = pollutedWithEnoughClean,
+            userLikesCyrillicRatio = 0.05f,
+        )
+        assertEquals(listOf("yt:c1", "yt:c2", "yt:c3"), filtered.map { it.id })
+
+        // Если после вычистки кириллицы осталось < 3 треков — весь загрязнённый ответ выбрасывается целиком.
+        val heavilyPolluted = pollutedWithEnoughClean.take(7) // 5 cyrillic + 2 latin
+        val discarded = OurWaveRanker.filterPoisonedRadioTracks(
+            seed = latinSeed,
+            tracks = heavilyPolluted,
+            userLikesCyrillicRatio = 0.05f,
+        )
+        assertTrue(discarded.isEmpty())
+
+        // Если сам сид кириллический или у пользователя >= 20% кириллических лайков — ответ не трогаем.
+        val cyrillicSeed = sampleTrack("yt:ru", "Кино", "Группа крови")
+        assertEquals(
+            pollutedWithEnoughClean.size,
+            OurWaveRanker.filterPoisonedRadioTracks(cyrillicSeed, pollutedWithEnoughClean, 0.05f).size,
+        )
+        assertEquals(
+            pollutedWithEnoughClean.size,
+            OurWaveRanker.filterPoisonedRadioTracks(latinSeed, pollutedWithEnoughClean, 0.30f).size,
+        )
     }
 }

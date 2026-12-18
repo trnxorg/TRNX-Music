@@ -1004,7 +1004,7 @@ class WaveManager(
                     recentOutcomeTimeline = recentAiTimeline.toList(),
                 )
                 val generated = result.tracks
-                ourWaveSessionMood.registerBatchOrigins(result.trackOriginSeeds)
+                recordBatchMoodFeedback(result)
                 if (generated.isEmpty() && restoredTrack == null) {
                     val mode = OurWaveSeeds.modeForSeeds(seeds)
                     val msg = if (mode == OurWaveMode.OFFLINE) {
@@ -1022,6 +1022,7 @@ class WaveManager(
                 }
                 val effectiveRestoredTrack = if (
                     restoredTrack != null &&
+                    result.isFallback &&
                     result.effectiveSource == WaveEngineSource.OUR_OFFLINE &&
                     generated.isNotEmpty()
                 ) {
@@ -1122,7 +1123,7 @@ class WaveManager(
                 )
                 val batch = result.tracks
                 if (!isWaveMode || currentWaveSeeds != seeds) return@launch
-                ourWaveSessionMood.registerBatchOrigins(result.trackOriginSeeds)
+                recordBatchMoodFeedback(result)
                 if (batch.isNotEmpty()) {
                     applyOurWaveSourceState(result)
                     val existing = waveTracks.mapTo(HashSet()) { it.id }
@@ -1140,9 +1141,17 @@ class WaveManager(
 
     private fun isAiRecoveryReadyByCooldown(): Boolean {
         val now = currentTimeMillis()
-        return outcomesSinceLastAiRecovery >= AI_RECOVERY_MIN_GAP &&
+        // Regular OurWave switches taste clusters deterministically without LLM latency/hallucinations;
+        // AI skip-recovery only refines explicit prompt-based AI waves.
+        return activeAiWaveContext != null &&
+            outcomesSinceLastAiRecovery >= AI_RECOVERY_MIN_GAP &&
             (lastAiRecoveryAtMs == 0L || now - lastAiRecoveryAtMs >= AI_RECOVERY_COOLDOWN_MS) &&
             aiWaveCoordinator?.isSkipRecoveryReady() == true
+    }
+
+    private fun recordBatchMoodFeedback(result: OurWaveBatchResult) {
+        ourWaveSessionMood.registerBatchOrigins(result.trackOriginSeeds)
+        ourWaveSessionMood.recordExploredClusters(result.exploredClusterKeys, result.totalAvailableClusters)
     }
 
     override fun onWaveTrackListenMilestone(trackId: String, listenedMs: Long, durationMs: Long) {
@@ -1247,7 +1256,7 @@ class WaveManager(
                     // За время сетевого запроса пользователь дал позитивный отклик или сменил фазу — не перезаписываем хвост.
                     return@launch
                 }
-                ourWaveSessionMood.registerBatchOrigins(result.trackOriginSeeds)
+                recordBatchMoodFeedback(result)
                 if (result.tracks.isNotEmpty()) {
                     applyOurWaveSourceState(result)
                     val keepCount = (waveCurrentIndex + 1).coerceIn(0, waveTracks.size)
@@ -1498,7 +1507,7 @@ class WaveManager(
                     clearPendingAdvanceAndResetLoading()
                     return@launch
                 }
-                ourWaveSessionMood.registerBatchOrigins(result.trackOriginSeeds)
+                recordBatchMoodFeedback(result)
                 if (batch.isNotEmpty()) {
                     applyOurWaveSourceState(result)
                 }

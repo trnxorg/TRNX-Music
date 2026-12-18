@@ -274,7 +274,8 @@ class YouTubeMusicClient(
             putJsonObject("client") {
                 put("clientName", "WEB_REMIX")
                 put("clientVersion", "1.20250310.01.00")
-                put("hl", "ru")
+                // Keep radio hl=en so YouTube Music doesn't backfill obscure seeds with regional CIS charts.
+                put("hl", "en")
                 put("gl", "US")
             }
         }
@@ -1170,6 +1171,7 @@ class YouTubeMusicClient(
         val lower = text.lowercase()
         if (lower in TYPE_LABELS) return true
         if ("views" in lower || "просмотр" in lower || "plays" in lower || "прослуш" in lower) return true
+        if ("отметок" in lower || ("likes" in lower && lower.any { it.isDigit() })) return true
         if (lower.matches(Regex("""\d{4}"""))) return true
         return false
     }

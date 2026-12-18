@@ -186,4 +186,38 @@ class TrackPlayStatsStoreTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun oftenSkippedNeverCompletedTrackReceivesStrongPenalty() = runBlocking {
+        var now = 1_765_000_000_000L
+        val scope = CoroutineScope(coroutineContext + Job())
+        val store = TrackPlayStatsStore(
+            scope = scope,
+            getMusicStoragePath = { "/tmp/music" },
+            readStorage = { null },
+            writeStorage = { _, _ -> true },
+            nowMs = { now },
+        )
+        try {
+            store.loadFromDisk()
+            val skippedTrack = FullTrackInfo(
+                id = "yt:sting1",
+                title = "Desert Rose",
+                durationMs = 280_000L,
+                artists = listOf(FullArtistInfo(0L, "Sting")),
+            )
+            repeat(3) {
+                store.recordPlay(skippedTrack.id, skippedTrack)
+                store.recordOutcome(skippedTrack.id, listenedMs = 10_000L, durationMs = 280_000L, completed = false)
+                now += 3 * dayMs
+            }
+            now += 5 * dayMs
+            val keys = OurWaveRanker.trackTasteKeys(skippedTrack)
+            val adj = store.snapshot().freshnessAdjustment(keys, now, isOffline = false)
+            assertTrue(adj <= -2.6f, "Often-skipped track should get strong penalty, got $adj")
+        } finally {
+            store.close()
+            scope.cancel()
+        }
+    }
 }

@@ -478,4 +478,70 @@ class YouTubeMusicClientTest {
         assertEquals(252_000L, rec.durationMs)
         assertEquals("https://lh3.googleusercontent.com/rec=w600-h600-l90-rj", rec.coverUri)
     }
+
+    @Test
+    fun radioParserIgnoresLikeCountLabelsAsAlbumTitle() {
+        val radioJson = """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [
+                        {
+                          "tabRenderer": {
+                            "content": {
+                              "musicQueueRenderer": {
+                                "content": {
+                                  "playlistPanelRenderer": {
+                                    "contents": [
+                                      {
+                                        "playlistPanelVideoRenderer": {
+                                          "videoId": "recVidLike1",
+                                          "title": { "runs": [ { "text": "Every You Every Me" } ] },
+                                          "longBylineText": {
+                                            "runs": [
+                                              { "text": "Placebo", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCp1" } } },
+                                              { "text": " • " },
+                                              { "text": "365K likes" }
+                                            ]
+                                          },
+                                          "lengthText": { "runs": [ { "text": "3:36" } ] }
+                                        }
+                                      },
+                                      {
+                                        "playlistPanelVideoRenderer": {
+                                          "videoId": "recVidLike2",
+                                          "title": { "runs": [ { "text": "Don't Speak" } ] },
+                                          "longBylineText": {
+                                            "runs": [
+                                              { "text": "No Doubt", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCp2" } } },
+                                              { "text": " • " },
+                                              { "text": "Отметок \"Нравится\": 4,8 млн" }
+                                            ]
+                                          },
+                                          "lengthText": { "runs": [ { "text": "5:01" } ] }
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val client = YouTubeMusicClient(getHttpClient = { HttpClient() })
+        val tracks = client.parseRadioResponse(radioJson, limit = 10)
+        assertEquals(2, tracks.size)
+        assertTrue(tracks[0].albums.isEmpty(), "Like count must not be parsed as album title: ${tracks[0].albums}")
+        assertTrue(tracks[1].albums.isEmpty(), "Russian like count must not be parsed as album title: ${tracks[1].albums}")
+    }
 }

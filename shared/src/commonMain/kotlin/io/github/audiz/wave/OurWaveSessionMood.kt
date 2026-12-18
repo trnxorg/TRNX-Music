@@ -33,6 +33,7 @@ data class OurWaveSessionSnapshot(
     val cooledArtists: Set<String> = emptySet(),
     val lockedGenres: Set<String> = emptySet(),
     val lockedYears: List<Int> = emptyList(),
+    val triedExploreClusters: Set<String> = emptySet(),
 ) {
     companion object {
         val EMPTY = OurWaveSessionSnapshot()
@@ -99,6 +100,7 @@ internal class OurWaveSessionMood {
     private val trackOriginSeeds = HashMap<String, String>()
     private val seedSkipCounts = HashMap<String, Int>()
     private val rejectedSeedIds = LinkedHashSet<String>()
+    private val triedExploreClusters = LinkedHashSet<String>()
 
     fun reset() {
         generation++
@@ -113,6 +115,26 @@ internal class OurWaveSessionMood {
         trackOriginSeeds.clear()
         seedSkipCounts.clear()
         rejectedSeedIds.clear()
+        triedExploreClusters.clear()
+    }
+
+    fun recordExploredClusters(clusters: Collection<String>, totalAvailableClusters: Int = 0) {
+        if (clusters.isEmpty()) return
+        val clean = clusters.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
+        // Once every taste cluster in the library has been probed, start a new cycle keeping only
+        // the latest batch so the immediately following rebuild never repeats the same clusters.
+        val newUnvisited = clean.count { it !in triedExploreClusters }
+        if (totalAvailableClusters > 0 && triedExploreClusters.size + newUnvisited >= totalAvailableClusters) {
+            triedExploreClusters.clear()
+        }
+        for (cluster in clean) {
+            triedExploreClusters.add(cluster)
+        }
+        while (triedExploreClusters.size > MAX_TRIED_CLUSTERS) {
+            val first = triedExploreClusters.firstOrNull() ?: break
+            triedExploreClusters.remove(first)
+        }
     }
 
     fun applyAiRecovery(avoidGenres: Set<String>, switchCluster: Boolean) {
@@ -177,18 +199,28 @@ internal class OurWaveSessionMood {
             TrackListenVerdict.NEUTRAL -> {
                 generation++
                 positiveMoodGeneration++
+                val wasLocked = phase == WaveMoodPhase.LOCKED
                 decayAll(NEUTRAL_DECAY)
                 consecutiveMoodSkips = 0
                 totalSkipStreak = 0
-                moodConfidence = (moodConfidence + 0.12f).coerceAtMost(1.0f)
+                moodConfidence = (moodConfidence + 0.18f).coerceAtMost(1.0f)
                 recordWeightedTrack(track, targetWeight = 0.52f, genreDelta = 0.45f, yearWeight = 0.50f)
-                SessionMoodAction()
+                val newlyLocked = !wasLocked && phase == WaveMoodPhase.LOCKED
+                if (newlyLocked) {
+                    // Leave headroom for 1 stray stale-tail skip while the LOCKED rebuild is in flight.
+                    moodConfidence = maxOf(moodConfidence, 0.46f)
+                }
+                SessionMoodAction(
+                    shouldRebuildTail = newlyLocked,
+                    reason = if (newlyLocked) "вайб пойман (внимательное прослушивание «${track.title}»)" else null,
+                )
             }
             TrackListenVerdict.SKIP_NOT_IN_MOOD -> {
                 generation++
+                val wasLocked = phase == WaveMoodPhase.LOCKED
                 // Порог смены настроения зависит от инерции текущего вайба до вычитания штрафа.
-                // В EXPLORING батч уже содержит до 5 разных жанров, поэтому ждём 4 скипа,
-                // чтобы не сносить непрослушанные жанры каждые 2 секунды.
+                // В EXPLORING батч уже содержит разные кластеры, поэтому ждём 4 скипа,
+                // чтобы не сносить непрослушанные кластеры каждые 2 секунды.
                 val requiredSkipsForShift = when {
                     moodConfidence >= STRONG_VIBE_CONFIDENCE -> 4
                     moodConfidence >= LOCK_CONFIDENCE_THRESHOLD || weightedAnchors.isNotEmpty() -> 3
@@ -196,12 +228,12 @@ internal class OurWaveSessionMood {
                 }
                 val normId = normalizeCanonicalTrackId(track.id)
                 val originSeed = trackOriginSeeds[normId]
-                val isUnrelatedInNewlyLocked = moodConfidence >= LOCK_CONFIDENCE_THRESHOLD &&
-                    moodConfidence < STRONG_VIBE_CONFIDENCE &&
-                    originSeed != null &&
-                    normId !in weightedAnchors &&
-                    originSeed !in weightedAnchors
-                val skipPenalty = if (isUnrelatedInNewlyLocked) 0.12f else 0.16f
+                val isNewlyLocked = moodConfidence >= LOCK_CONFIDENCE_THRESHOLD &&
+                    moodConfidence < STRONG_VIBE_CONFIDENCE
+                val skipPenalty = if (isNewlyLocked) 0.10f else 0.16f
+                val isActiveAnchorSeed = originSeed != null &&
+                    wasLocked &&
+                    normalizeCanonicalTrackId(originSeed) in weightedAnchors
 
                 decayAll(anchorFactor = SKIP_DECAY, negativeFactor = COOLED_SKIP_DECAY)
                 consecutiveMoodSkips++
@@ -209,7 +241,7 @@ internal class OurWaveSessionMood {
                 moodConfidence = (moodConfidence - skipPenalty).coerceAtLeast(0f)
 
                 var seedSkips = 0
-                if (originSeed != null) {
+                if (originSeed != null && !isActiveAnchorSeed) {
                     seedSkips = (seedSkipCounts[originSeed] ?: 0) + 1
                     seedSkipCounts[originSeed] = seedSkips
                     if (seedSkips >= 2) {
@@ -225,12 +257,20 @@ internal class OurWaveSessionMood {
                     genreWeights[genre] = ((genreWeights[genre] ?: 0f) - 0.80f).coerceAtLeast(-2.0f)
                 }
 
-                if (consecutiveMoodSkips >= requiredSkipsForShift) {
+                val droppedOutOfLocked = wasLocked && phase == WaveMoodPhase.EXPLORING
+                if (consecutiveMoodSkips >= requiredSkipsForShift || droppedOutOfLocked) {
                     val skippedCount = consecutiveMoodSkips
                     val streakSnapshot = totalSkipStreak
-                    for ((anchorId, _) in weightedAnchors) {
+                    for ((anchorId, weighted) in weightedAnchors) {
                         addRejectedSeed(anchorId)
                         trackOriginSeeds[anchorId]?.let(::addRejectedSeed)
+                        val anchorCluster = OurWaveRanker.clusterKeyFor(
+                            genre = weighted.track.albums.firstOrNull()?.genre,
+                            year = weighted.track.albums.firstOrNull()?.year,
+                        )
+                        if (anchorCluster.isNotEmpty()) {
+                            triedExploreClusters.add(anchorCluster)
+                        }
                     }
                     if (originSeed != null) addRejectedSeed(originSeed)
                     weightedAnchors.clear()
@@ -244,7 +284,7 @@ internal class OurWaveSessionMood {
                         reason = "смена настроения после $skippedCount скипов",
                         triggeredSkipStreak = streakSnapshot,
                     )
-                } else if (originSeed != null && seedSkips >= 2) {
+                } else if (originSeed != null && !isActiveAnchorSeed && seedSkips >= 2) {
                     SessionMoodAction(
                         shouldRebuildTail = false,
                         dropOriginSeedId = originSeed,
@@ -300,6 +340,7 @@ internal class OurWaveSessionMood {
             cooledArtists = cooledArtists,
             lockedGenres = lockedGenres,
             lockedYears = years,
+            triedExploreClusters = triedExploreClusters.toSet(),
         )
     }
 
@@ -427,5 +468,6 @@ internal class OurWaveSessionMood {
         const val MAX_STORED_ANCHORS = 8
         const val MAX_REJECTED_SEEDS = 40
         const val MAX_TRACKED_ORIGINS = 300
+        const val MAX_TRIED_CLUSTERS = 64
     }
 }

@@ -182,13 +182,13 @@ internal fun WaveAiSettings(state: SettingsState, actions: SettingsActions) {
             )
             AiFeatureToggleRow(
                 title = "AI-санитар пула",
-                description = "Отсеивает мусор из YouTube/SoundCloud (каверы, slowed, спам) и подбирает треки под запрос в ИИ-волне",
+                description = "В обычной волне включается только при подозрительных треках (ремиксы, каверы, оффтоп), в ИИ-волне проверяет каждый батч",
                 checked = ai.enableBatchSanitizer,
                 onCheckedChange = actions.onToggleAiBatchSanitizer,
             )
             AiFeatureToggleRow(
-                title = "Смена кластера после 3 скипов",
-                description = "Если 3 трека подряд не зашли, ИИ предлагает сменить направление волны",
+                title = "Коррекция ИИ-волны после 3 скипов",
+                description = "Только для волн по запросу: после 3 скипов подряд ИИ уточняет подборку. Обычная Наша Волна меняет кластеры локально",
                 checked = ai.enableSkipRecovery,
                 onCheckedChange = actions.onToggleAiSkipRecovery,
             )

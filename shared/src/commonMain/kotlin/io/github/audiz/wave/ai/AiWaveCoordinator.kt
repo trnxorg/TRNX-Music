@@ -242,6 +242,9 @@ internal class AiWaveCoordinator(
         sessionMood: OurWaveSessionSnapshot,
         aiContext: AiWaveSessionContext?,
         mode: OurWaveMode = OurWaveMode.PERSONAL,
+        preferLatinScript: Boolean = false,
+        allowOtherScripts: Boolean = true,
+        likedKeys: Set<String> = emptySet(),
     ): AiSanitizeOutcome {
         val settings = getSettings()
         if (!settings.isReady || !settings.enableBatchSanitizer || candidates.size < 6) {
@@ -252,6 +255,19 @@ internal class AiWaveCoordinator(
         if (!shouldRun) {
             return AiSanitizeOutcome(candidates, droppedCount = 0, pickedCount = 0, applied = false)
         }
+
+        val cappedCandidates = candidates.take(MAX_SANITIZE_CANDIDATES)
+        // In regular OurWave, skip the LLM call completely on clean studio batches.
+        if (aiContext == null && !needsRegularBatchSanitize(
+                candidates = cappedCandidates,
+                preferLatinScript = preferLatinScript,
+                allowOtherScripts = allowOtherScripts,
+                likedKeys = likedKeys,
+            )
+        ) {
+            return AiSanitizeOutcome(candidates, droppedCount = 0, pickedCount = 0, applied = false)
+        }
+
         // Throttle trash-filter calls in regular wave so rapid skipping never exhausts provider RPM limits.
         val now = nowMs()
         if (aiContext == null && lastRegularSanitizeAtMs > 0L && (now - lastRegularSanitizeAtMs) < REGULAR_SANITIZE_COOLDOWN_MS) {
@@ -261,7 +277,6 @@ internal class AiWaveCoordinator(
             lastRegularSanitizeAtMs = now
         }
 
-        val cappedCandidates = candidates.take(MAX_SANITIZE_CANDIDATES)
         val overflowCandidates = if (candidates.size > MAX_SANITIZE_CANDIDATES) {
             candidates.drop(MAX_SANITIZE_CANDIDATES)
         } else {
@@ -344,7 +359,7 @@ internal class AiWaveCoordinator(
         cooledArtists: Set<String> = emptySet(),
     ): AiRecoveryOutcome? {
         val settings = getSettings()
-        if (!settings.isReady || !settings.enableSkipRecovery || timeline.size < 3) return null
+        if (aiContext == null || !settings.isReady || !settings.enableSkipRecovery || timeline.size < 3) return null
 
         val avoidArtists = LinkedHashSet<String>(cooledArtists.size + recentRecoveryPivotArtists.size).apply {
             for (artist in cooledArtists) {
@@ -672,6 +687,71 @@ internal class AiWaveCoordinator(
         private val SEED_QUERY_SEP_REGEX = Regex("""\s*(?:—|–)\s*|\s+-\s+""")
         private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|&|\bfeat\.?|\bft\.?)\s*""", RegexOption.IGNORE_CASE)
         private val EDIT_VERSION_REGEX = Regex("""\b(?:remix|live|cover|acoustic)\b""", RegexOption.IGNORE_CASE)
+        private val SUSPICIOUS_SANITIZE_TITLE_REGEX = Regex(
+            """\b(?:cover|tribute|megamix|nonstop|medley|playthrough|gameplay|no\s+copyright|background\s+music|type\s+beat|tiktok|phonk|drill|bass\s*boosted|dj\s+set|full\s+album|mashup|reverb|amv|gmv|ost\s+mix)\b|кавер|фонк|подборка|нарезка|мегамикс|басс""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val SOFT_EDIT_OR_LIVE_REGEX = Regex(
+            """\b(?:remix|rework|flip|live\s+at|live\s+in|concert|bootleg)\b|ремикс|концерт""",
+            RegexOption.IGNORE_CASE,
+        )
+        private const val MAX_NORMAL_DURATION_MS = 9 * 60_000L
+        private const val MIN_NORMAL_DURATION_MS = 55_000L
+
+        internal fun needsRegularBatchSanitize(
+            candidates: List<FullTrackInfo>,
+            preferLatinScript: Boolean,
+            allowOtherScripts: Boolean = true,
+            likedKeys: Set<String> = emptySet(),
+        ): Boolean {
+            var softEditCount = 0
+            for (track in candidates) {
+                if (likedKeys.isNotEmpty() && OurWaveRanker.trackTasteKeys(track).any { it in likedKeys }) {
+                    continue
+                }
+                if (track.durationMs > MAX_NORMAL_DURATION_MS || track.durationMs in 1L..MIN_NORMAL_DURATION_MS) {
+                    return true
+                }
+                val title = track.title
+                val artist = track.artists.joinToString(" ") { it.name }
+                if (title.length > 75 || "//" in title || " | " in title || isShoutingAllCapsTitle(title)) {
+                    return true
+                }
+                if (SUSPICIOUS_SANITIZE_TITLE_REGEX.containsMatchIn(title) ||
+                    SUSPICIOUS_SANITIZE_TITLE_REGEX.containsMatchIn(artist)
+                ) {
+                    return true
+                }
+                if (SOFT_EDIT_OR_LIVE_REGEX.containsMatchIn(title)) {
+                    softEditCount++
+                    if (softEditCount >= 2) return true
+                }
+                if (preferLatinScript && OurWaveRanker.hasCyrillicText(track)) {
+                    return true
+                }
+                if (!allowOtherScripts && OurWaveRanker.hasOtherNonLatinScript(track)) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun isShoutingAllCapsTitle(title: String): Boolean {
+            var letterCount = 0
+            var hasLower = false
+            for (ch in title) {
+                if (ch.isLetter()) {
+                    letterCount++
+                    if (ch.isLowerCase()) {
+                        hasLower = true
+                        break
+                    }
+                }
+            }
+            if (hasLower || letterCount < 12) return false
+            val words = title.trim().split(' ').count { it.any(Char::isLetter) }
+            return words >= 3
+        }
 
         internal fun selectBestSeedCandidate(rawQuery: String, candidates: List<FullTrackInfo>): FullTrackInfo? {
             if (candidates.isEmpty()) return null

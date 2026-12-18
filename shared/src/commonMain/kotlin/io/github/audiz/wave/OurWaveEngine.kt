@@ -154,6 +154,138 @@ internal object OurWaveRanker {
         )
     }
 
+    internal val BROAD_UMBRELLA_GENRES: Set<String> = setOf(
+        "pop", "rock", "electronics", "electronic", "indie", "alternative", "dance", "metal",
+    )
+
+    internal fun eraBucketFor(year: Int?): String? {
+        if (year == null || year <= 1900) return null
+        return when {
+            year < 2000 -> "retro"
+            year <= 2013 -> "2000s"
+            else -> "modern"
+        }
+    }
+
+    internal fun clusterKeyFor(genre: String?, year: Int?): String {
+        val normGenre = genre?.let(::normalizeTrackTastePart).orEmpty()
+        if (normGenre.isEmpty()) return ""
+        if (normGenre in BROAD_UMBRELLA_GENRES) {
+            val era = eraBucketFor(year)
+            if (era != null) return "$normGenre:$era"
+        }
+        return normGenre
+    }
+
+    internal fun containsCyrillic(text: String): Boolean {
+        for (ch in text) {
+            if (ch in '\u0400'..'\u04FF') return true
+        }
+        return false
+    }
+
+    internal fun hasCyrillicText(track: FullTrackInfo): Boolean =
+        containsCyrillic(track.title) || track.artists.any { containsCyrillic(it.name) }
+
+    internal fun containsOtherNonLatinScript(text: String): Boolean {
+        for (ch in text) {
+            val code = ch.code
+            val isOtherScript = code in 0x0590..0x08FF ||
+                code in 0x0900..0x0EFF ||
+                code in 0x3040..0x30FF ||
+                code in 0x3400..0x4DBF ||
+                code in 0x4E00..0x9FFF ||
+                code in 0xAC00..0xD7AF
+            if (isOtherScript) return true
+        }
+        return false
+    }
+
+    internal fun hasOtherNonLatinScript(track: FullTrackInfo): Boolean =
+        containsOtherNonLatinScript(track.title) || track.artists.any { containsOtherNonLatinScript(it.name) }
+
+    internal fun computeScriptRatios(likes: List<LikedTrackEntry>): Pair<Float, Float> {
+        if (likes.isEmpty()) return 0f to 0f
+        var cyrillic = 0
+        var other = 0
+        for (entry in likes) {
+            if (containsCyrillic(entry.artist) || containsCyrillic(entry.title)) cyrillic++
+            if (containsOtherNonLatinScript(entry.artist) || containsOtherNonLatinScript(entry.title)) other++
+        }
+        val total = likes.size.toFloat()
+        return (cyrillic / total) to (other / total)
+    }
+
+    internal fun filterPoisonedRadioTracks(
+        seed: FullTrackInfo?,
+        tracks: List<FullTrackInfo>,
+        userLikesCyrillicRatio: Float,
+    ): List<FullTrackInfo> {
+        if (tracks.isEmpty() || userLikesCyrillicRatio >= 0.20f) return tracks
+        if (seed != null && hasCyrillicText(seed)) return tracks
+        var cyrillicCount = 0
+        for (t in tracks) {
+            if (hasCyrillicText(t)) cyrillicCount++
+        }
+        val ratio = cyrillicCount.toFloat() / tracks.size.toFloat()
+        if (ratio < 0.40f) return tracks
+        val clean = tracks.filterNot(::hasCyrillicText)
+        // If almost the entire radio response is regional backfill, the few remaining non-Cyrillic
+        // tracks are usually regional Latin chart spam too — discard the polluted response.
+        return if (clean.size >= 3) clean else emptyList()
+    }
+
+    internal fun isCompatibleLockedExtraSeed(
+        entry: LikedTrackEntry,
+        anchorArtists: Set<String>,
+        anchorGenres: Set<String>,
+        anchorYears: Set<Int>,
+        avoidArtists: Set<String>,
+        cooledGenres: Set<String>,
+        similarityGraph: ArtistSimilarityGraph,
+    ): Boolean {
+        val primary = normalizeTrackTastePart(entry.artist.substringBefore(","))
+        if (primary.isNotEmpty() && primary in avoidArtists) return false
+        val g = entry.genre?.let(::normalizeTrackTastePart).orEmpty()
+        if (g.isNotEmpty() && g in cooledGenres) return false
+        val similarArtist = primary.isNotEmpty() && !similarityGraph.isEmpty() && anchorArtists.any { a ->
+            a != primary && similarityGraph.similarity(a, primary) >= 0.25f
+        }
+        if (similarArtist) return true
+        val sameGenre = g.isNotEmpty() && g in anchorGenres
+        if (!sameGenre) return false
+        if (g in BROAD_UMBRELLA_GENRES) {
+            val entryYear = entry.year?.takeIf { it > 1900 } ?: return false
+            return anchorYears.isNotEmpty() && anchorYears.any { abs(it - entryYear) <= 10 }
+        }
+        return true
+    }
+
+    internal fun isVibeMatchedLike(
+        entry: LikedTrackEntry,
+        radioArtists: Set<String>,
+        anchorArtists: Set<String>,
+        lockedGenres: Set<String>,
+        lockedYears: Collection<Int>,
+        similarityGraph: ArtistSimilarityGraph,
+    ): Boolean {
+        val primaryArtist = normalizeTrackTastePart(entry.artist.substringBefore(","))
+        if (primaryArtist.isNotEmpty() && primaryArtist in radioArtists) return true
+        if (primaryArtist.isNotEmpty() && !similarityGraph.isEmpty() && anchorArtists.any { a ->
+                a != primaryArtist && similarityGraph.similarity(a, primaryArtist) >= 0.30f
+            }
+        ) {
+            return true
+        }
+        val g = entry.genre?.let(::normalizeTrackTastePart).orEmpty()
+        if (g.isEmpty() || g !in lockedGenres) return false
+        if (g in BROAD_UMBRELLA_GENRES) {
+            val entryYear = entry.year?.takeIf { it > 1900 } ?: return false
+            return lockedYears.isNotEmpty() && lockedYears.any { abs(it - entryYear) <= 7 }
+        }
+        return true
+    }
+
     fun selectDiverseSeeds(
         likes: List<LikedTrackEntry>,
         historyFallback: List<FullTrackInfo>,
@@ -163,14 +295,30 @@ internal object OurWaveRanker {
         preferredGenres: Set<String> = emptySet(),
         avoidGenres: Set<String> = emptySet(),
         avoidSeedIds: Set<String> = emptySet(),
+        avoidClusters: Set<String> = emptySet(),
+        artistWeights: Map<String, Float> = emptyMap(),
         preferDistinctGenres: Boolean = false,
         softLikeSeeds: List<FullTrackInfo> = emptyList(),
         allowSoftLikeSeed: Boolean = true,
         allowDuplicateArtists: Boolean = true,
         random: Random = Random.Default,
     ): List<FullTrackInfo> {
-        val jitterScale = if (preferDistinctGenres) 1.15f else 0.95f
-        val pool = if (likes.isNotEmpty()) {
+        val jitterScale = if (preferDistinctGenres) 0.85f else 0.95f
+        val artistLikeCounts = HashMap<String, Int>(likes.size)
+        for (entry in likes) {
+            val primary = normalizeTrackTastePart(entry.artist.substringBefore(","))
+            if (primary.isNotEmpty()) {
+                artistLikeCounts[primary] = (artistLikeCounts[primary] ?: 0) + 1
+            }
+        }
+        data class SeedPoolEntry(
+            val track: FullTrackInfo,
+            val primaryArtist: String,
+            val genre: String,
+            val clusterKey: String,
+            val score: Float,
+        )
+        val pool: List<SeedPoolEntry> = if (likes.isNotEmpty()) {
             likes.map { entry ->
                 val ageDays = ((nowMs - entry.likedAt).coerceAtLeast(0L) / 86_400_000f)
                 // В фазе исследования мягко сглаживаем преимущество свежих лайков, чтобы давние любимые группы не вытеснялись.
@@ -185,27 +333,54 @@ internal object OurWaveRanker {
                 }
                 val primaryArtist = normalizeTrackTastePart(entry.artist.substringBefore(","))
                 val genre = entry.genre?.let(::normalizeTrackTastePart).orEmpty()
+                val clusterKey = clusterKeyFor(entry.genre, entry.year)
                 val playback = entry.toPlaybackTrackInfo()
                 val normId = normalizeCanonicalTrackId(playback.id)
                 val ytSeed = entry.sourceIds[PROVIDER_YOUTUBE]?.let { "yt:$it" }
-                val artistPenalty = if (primaryArtist.isNotEmpty() && primaryArtist in avoidArtists) -1.8f else 0f
-                val seedPenalty = if (normId in avoidSeedIds || (ytSeed != null && ytSeed in avoidSeedIds)) -2.2f else 0f
+                // Flagship liked artists with cached YouTube IDs produce cleaner radio graphs than 1-track obscurities.
+                val flagshipBoost = if (preferDistinctGenres) {
+                    val likeCount = artistLikeCounts[primaryArtist] ?: 1
+                    val artistWeight = artistWeights[primaryArtist] ?: 0f
+                    minOf(0.55f, ln(likeCount.toDouble()).toFloat() * 0.30f) +
+                        (if (ytSeed != null) 0.25f else 0f) +
+                        (if (artistWeight < -0.5f) -0.8f else 0f)
+                } else {
+                    0f
+                }
+                val artistPenalty = if (primaryArtist.isNotEmpty() && primaryArtist in avoidArtists) -2.2f else 0f
+                val seedPenalty = if (normId in avoidSeedIds || (ytSeed != null && ytSeed in avoidSeedIds)) -2.4f else 0f
+                val clusterPenalty = if (clusterKey.isNotEmpty() && clusterKey in avoidClusters) -2.5f else 0f
                 val genreBoost = when {
                     genre.isNotEmpty() && genre in preferredGenres -> 1.1f
-                    genre.isNotEmpty() && genre in avoidGenres -> -1.1f
+                    genre.isNotEmpty() && genre in avoidGenres -> -1.2f
                     else -> 0f
                 }
-                playback to (baseWeight + artistPenalty + seedPenalty + genreBoost + random.nextFloat() * jitterScale)
-            }
-                .sortedByDescending { it.second }
-                .map { it.first }
+                SeedPoolEntry(
+                    track = playback,
+                    primaryArtist = primaryArtist,
+                    genre = genre,
+                    clusterKey = clusterKey,
+                    score = baseWeight + flagshipBoost + artistPenalty + seedPenalty + clusterPenalty + genreBoost + random.nextFloat() * jitterScale,
+                )
+            }.sortedByDescending { it.score }
         } else {
-            historyFallback.shuffled(random)
+            historyFallback.shuffled(random).map { track ->
+                val primaryArtist = normalizeTrackTastePart(track.artists.firstOrNull()?.name.orEmpty())
+                val album = track.albums.firstOrNull()
+                val genre = album?.genre?.let(::normalizeTrackTastePart).orEmpty()
+                SeedPoolEntry(
+                    track = track,
+                    primaryArtist = primaryArtist,
+                    genre = genre,
+                    clusterKey = clusterKeyFor(album?.genre, album?.year),
+                    score = 0f,
+                )
+            }
         }
 
         val chosen = mutableListOf<FullTrackInfo>()
         val usedArtists = HashSet<String>()
-        val usedGenres = HashSet<String>()
+        val usedClusters = HashSet<String>()
 
         if (allowSoftLikeSeed && maxSeeds >= 3 && softLikeSeeds.isNotEmpty()) {
             val softCandidate = softLikeSeeds.shuffled(random).firstOrNull { track ->
@@ -218,37 +393,55 @@ internal object OurWaveRanker {
             if (softCandidate != null) {
                 chosen.add(softCandidate)
                 val artist = normalizeTrackTastePart(softCandidate.artists.firstOrNull()?.name.orEmpty())
-                val genre = softCandidate.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart).orEmpty()
+                val album = softCandidate.albums.firstOrNull()
+                val cluster = clusterKeyFor(album?.genre, album?.year)
                 if (artist.isNotBlank()) usedArtists.add(artist)
-                if (genre.isNotBlank()) usedGenres.add(genre)
+                if (cluster.isNotBlank()) usedClusters.add(cluster)
             }
         }
         if (preferDistinctGenres) {
-            for (track in pool) {
+            // Pass 1: prioritize genuinely unvisited taste clusters with non-cooled artists/genres.
+            for (item in pool) {
                 if (chosen.size >= maxSeeds) break
-                val primaryArtist = normalizeTrackTastePart(track.artists.firstOrNull()?.name.orEmpty())
-                val genre = track.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart).orEmpty()
-                val artistOk = primaryArtist.isBlank() || primaryArtist !in usedArtists
-                val genreOk = genre.isBlank() || genre !in usedGenres
-                if (artistOk && genreOk) {
-                    if (primaryArtist.isNotBlank()) usedArtists.add(primaryArtist)
-                    if (genre.isNotBlank()) usedGenres.add(genre)
-                    chosen.add(track)
+                val artistOk = item.primaryArtist.isBlank() ||
+                    (item.primaryArtist !in usedArtists && item.primaryArtist !in avoidArtists)
+                val genreOk = item.genre.isBlank() || item.genre !in avoidGenres
+                val clusterOk = item.clusterKey.isNotEmpty() &&
+                    item.clusterKey !in avoidClusters &&
+                    item.clusterKey !in usedClusters
+                if (artistOk && genreOk && clusterOk) {
+                    if (item.primaryArtist.isNotBlank()) usedArtists.add(item.primaryArtist)
+                    usedClusters.add(item.clusterKey)
+                    chosen.add(item.track)
+                }
+            }
+            // Pass 2: wrap around cleanly when fewer than maxSeeds unvisited clusters remain.
+            for (item in pool) {
+                if (chosen.size >= maxSeeds) break
+                if (chosen.any { it.id == item.track.id }) continue
+                val artistOk = item.primaryArtist.isBlank() ||
+                    (item.primaryArtist !in usedArtists && item.primaryArtist !in avoidArtists)
+                val clusterOk = item.clusterKey.isBlank() || item.clusterKey !in usedClusters
+                if (artistOk && clusterOk) {
+                    if (item.primaryArtist.isNotBlank()) usedArtists.add(item.primaryArtist)
+                    if (item.clusterKey.isNotBlank()) usedClusters.add(item.clusterKey)
+                    chosen.add(item.track)
                 }
             }
         }
-        for (track in pool) {
+        for (item in pool) {
             if (chosen.size >= maxSeeds) break
-            val primaryArtist = normalizeTrackTastePart(track.artists.firstOrNull()?.name.orEmpty())
-            if (chosen.none { it.id == track.id } && (primaryArtist.isBlank() || usedArtists.add(primaryArtist))) {
-                chosen.add(track)
+            if (chosen.none { it.id == item.track.id } &&
+                (item.primaryArtist.isBlank() || usedArtists.add(item.primaryArtist))
+            ) {
+                chosen.add(item.track)
             }
         }
         if (allowDuplicateArtists && chosen.size < maxSeeds) {
-            for (track in pool) {
+            for (item in pool) {
                 if (chosen.size >= maxSeeds) break
-                if (chosen.none { it.id == track.id }) {
-                    chosen.add(track)
+                if (chosen.none { it.id == item.track.id }) {
+                    chosen.add(item.track)
                 }
             }
         }
@@ -445,6 +638,7 @@ internal object OurWaveRanker {
             if (norm.isNotEmpty()) recentWindow.addLast(norm)
         }
         val artistCountsInBatch = HashMap<String, Int>()
+        val originCountsInBatch = HashMap<String, Int>()
         var lastOriginSeed: String? = null
         var tracksSinceLastFamiliar = if (startsAfterFamiliar) 0 else FAMILIAR_MIN_SPACING
         val interleaveClusters = sessionMood.phase == WaveMoodPhase.EXPLORING && originSeedsByTrackId.isNotEmpty()
@@ -462,7 +656,18 @@ internal object OurWaveRanker {
                 val recentOccurrences = if (artist.isEmpty()) 0 else recentWindow.count { it == artist }
                 val familiarSpacingOk = !cand.isFamiliar || mode == OurWaveMode.OFFLINE || tracksSinceLastFamiliar >= FAMILIAR_MIN_SPACING
                 val satisfiesStrict = (artist.isEmpty() || (batchCount < maxPerArtistInBatch && recentOccurrences == 0)) && familiarSpacingOk
-                val clusterBonus = if (interleaveClusters && cand.originSeed != null && cand.originSeed != lastOriginSeed) 0.55f else 0f
+                val clusterBonus = if (interleaveClusters && cand.originSeed != null) {
+                    val originCount = originCountsInBatch[cand.originSeed] ?: 0
+                    val coverageBoost = when (originCount) {
+                        0 -> 1.4f
+                        1 -> 0.4f
+                        else -> 0f
+                    }
+                    val alternateBoost = if (cand.originSeed != lastOriginSeed) 0.55f else 0f
+                    coverageBoost + alternateBoost
+                } else {
+                    0f
+                }
                 val effectiveBase = cand.baseScore + clusterBonus
 
                 if (satisfiesStrict && effectiveBase > bestStrictScore) {
@@ -483,6 +688,9 @@ internal object OurWaveRanker {
             selected.add(picked.track)
             traceItems.add(picked.toTraceItem())
             lastOriginSeed = picked.originSeed
+            if (picked.originSeed != null) {
+                originCountsInBatch[picked.originSeed] = (originCountsInBatch[picked.originSeed] ?: 0) + 1
+            }
             tracksSinceLastFamiliar = if (picked.isFamiliar) 0 else (tracksSinceLastFamiliar + 1)
             if (picked.primaryArtist.isNotEmpty()) {
                 artistCountsInBatch[picked.primaryArtist] = (artistCountsInBatch[picked.primaryArtist] ?: 0) + 1
@@ -514,7 +722,10 @@ internal object OurWaveRanker {
         }
         if (sessionMood.phase == WaveMoodPhase.LOCKED && sessionMood.lockedYears.isNotEmpty()) {
             val year = track.albums.firstOrNull()?.year?.takeIf { it > 1900 }
-            if (year != null && sessionMood.lockedYears.any { abs(it - year) <= 7 }) {
+            val genreCompatible = normGenre.isEmpty() ||
+                sessionMood.lockedGenres.isEmpty() ||
+                normGenre in sessionMood.lockedGenres
+            if (year != null && genreCompatible && sessionMood.lockedYears.any { abs(it - year) <= 7 }) {
                 moodOther += if (isOffline) 0.65f else 0.4f
             }
         }
@@ -712,6 +923,8 @@ data class OurWaveBatchResult(
     val effectiveSource: WaveEngineSource = WaveEngineSource.OUR_YOUTUBE,
     val isFallback: Boolean = false,
     val fallbackReason: String? = null,
+    val exploredClusterKeys: Set<String> = emptySet(),
+    val totalAvailableClusters: Int = 0,
 )
 
 class OurWaveEngine internal constructor(
@@ -844,6 +1057,12 @@ class OurWaveEngine internal constructor(
             sessionMood
         }
 
+        val (userLikesCyrillicRatio, userLikesOtherScriptRatio) = OurWaveRanker.computeScriptRatios(likes)
+        val isExploringRotation = effectiveSessionMood.phase == WaveMoodPhase.EXPLORING &&
+            mode != OurWaveMode.TRACK &&
+            mode != OurWaveMode.AI_PROMPT &&
+            aiRecoverySeeds.isEmpty()
+
         val seedTracks = when {
             aiRecoverySeeds.isNotEmpty() -> {
                 aiRecoverySeeds.take(5)
@@ -892,7 +1111,7 @@ class OurWaveEngine internal constructor(
                     val anchorArtists = combinedAnchors
                         .mapNotNull { it.artists.firstOrNull()?.name?.let(::normalizeTrackTastePart) }
                         .filterTo(HashSet()) { it.isNotEmpty() }
-                    // У YouTube-якорей часто нет тега жанра — восстанавливаем жанр якоря по лайкам того же артиста.
+                    // У YouTube-якорей часто нет тега жанра и года — восстанавливаем их по лайкам того же артиста.
                     val inferredAnchorGenres = HashSet<String>(sessionMood.lockedGenres).apply {
                         for (anchor in combinedAnchors) {
                             anchor.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart)?.takeIf { it.isNotEmpty() }?.let(::add)
@@ -904,19 +1123,30 @@ class OurWaveEngine internal constructor(
                             }
                         }
                     }
+                    val inferredAnchorYears = HashSet<Int>(sessionMood.lockedYears).apply {
+                        for (anchor in combinedAnchors) {
+                            anchor.albums.firstOrNull()?.year?.takeIf { it > 1900 }?.let(::add)
+                        }
+                        for (entry in likes) {
+                            val primary = normalizeTrackTastePart(entry.artist.substringBefore(","))
+                            if (primary in anchorArtists) {
+                                entry.year?.takeIf { it > 1900 }?.let(::add)
+                            }
+                        }
+                    }
                     val extraCount = (MAX_RADIO_SEEDS_PER_BATCH - combinedAnchors.size).coerceIn(0, 2)
                     val extra = if (extraCount > 0) {
                         val extraAvoidArtists = avoidArtists + anchorArtists
                         val vibeCompatibleLikes = likes.filter { entry ->
-                            val primary = normalizeTrackTastePart(entry.artist.substringBefore(","))
-                            if (primary.isNotEmpty() && primary in extraAvoidArtists) return@filter false
-                            val g = entry.genre?.let(::normalizeTrackTastePart).orEmpty()
-                            if (g.isNotEmpty() && g in sessionMood.cooledGenres) return@filter false
-                            val sameGenre = g.isNotEmpty() && g in inferredAnchorGenres
-                            val similarArtist = primary.isNotEmpty() && !similarityGraph.isEmpty() && anchorArtists.any { a ->
-                                a != primary && similarityGraph.similarity(a, primary) >= 0.25f
-                            }
-                            sameGenre || similarArtist
+                            OurWaveRanker.isCompatibleLockedExtraSeed(
+                                entry = entry,
+                                anchorArtists = anchorArtists,
+                                anchorGenres = inferredAnchorGenres,
+                                anchorYears = inferredAnchorYears,
+                                avoidArtists = extraAvoidArtists,
+                                cooledGenres = sessionMood.cooledGenres,
+                                similarityGraph = similarityGraph,
+                            )
                         }
                         if (vibeCompatibleLikes.isNotEmpty()) {
                             OurWaveRanker.selectDiverseSeeds(
@@ -947,12 +1177,14 @@ class OurWaveEngine internal constructor(
                     val exploreSeeds = OurWaveRanker.selectDiverseSeeds(
                         likes = likes,
                         historyFallback = historyTracks,
-                        maxSeeds = (5 - softProbe.size).coerceAtLeast(1),
+                        maxSeeds = (EXPLORE_RADIO_SEEDS_PER_BATCH - softProbe.size).coerceAtLeast(1),
                         nowMs = now,
                         avoidArtists = avoidArtists,
                         preferredGenres = sessionMood.lockedGenres,
                         avoidGenres = sessionMood.cooledGenres,
                         avoidSeedIds = sessionMood.rejectedSeedIds + softIds,
+                        avoidClusters = sessionMood.triedExploreClusters,
+                        artistWeights = profile.artistWeights,
                         preferDistinctGenres = true,
                         softLikeSeeds = softLikeSeeds,
                         allowSoftLikeSeed = allowSoftLike,
@@ -967,7 +1199,13 @@ class OurWaveEngine internal constructor(
         }
 
         val ytRadioResult = if (checkYouTubeAvailable()) {
-            collectYouTubeRadioCandidates(seedTracks)
+            collectYouTubeRadioCandidates(
+                seedTracks = seedTracks,
+                userLikesCyrillicRatio = userLikesCyrillicRatio,
+                maxSeeds = if (isExploringRotation) EXPLORE_RADIO_SEEDS_PER_BATCH else MAX_RADIO_SEEDS_PER_BATCH,
+                limitPerSeed = if (isExploringRotation) EXPLORE_CANDIDATES_PER_SEED else RADIO_FETCH_LIMIT,
+                targetCandidates = if (isExploringRotation) EXPLORE_TARGET_RADIO_CANDIDATES else TARGET_RADIO_CANDIDATES,
+            )
         } else {
             AppLogger.w(TAG, "YouTube недоступен — пропускаем YouTube Radio и пробуем Deezer")
             RadioCollectionResult(
@@ -1073,14 +1311,44 @@ class OurWaveEngine internal constructor(
                 val primaryArtist = normalizeTrackTastePart(entry.artist.substringBefore(","))
                 primaryArtist !in sessionMood.cooledArtists && entry.key !in fatiguedKeys
             }
+            val anchorArtistsForMix = sessionMood.positiveAnchors
+                .mapNotNull { it.artists.firstOrNull()?.name?.let(::normalizeTrackTastePart) }
+                .filterTo(HashSet()) { it.isNotEmpty() }
+            val effectiveLockedGenres = HashSet<String>(sessionMood.lockedGenres).apply {
+                for (anchor in sessionMood.positiveAnchors) {
+                    anchor.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart)?.takeIf { it.isNotEmpty() }?.let(::add)
+                }
+                if (anchorArtistsForMix.isNotEmpty()) {
+                    for (entry in likes) {
+                        val primary = normalizeTrackTastePart(entry.artist.substringBefore(","))
+                        if (primary in anchorArtistsForMix) {
+                            entry.genre?.let(::normalizeTrackTastePart)?.takeIf { it.isNotEmpty() }?.let(::add)
+                        }
+                    }
+                }
+            }
+            val effectiveLockedYears = HashSet<Int>(sessionMood.lockedYears).apply {
+                for (anchor in sessionMood.positiveAnchors) {
+                    anchor.albums.firstOrNull()?.year?.takeIf { it > 1900 }?.let(::add)
+                }
+                if (anchorArtistsForMix.isNotEmpty()) {
+                    for (entry in likes) {
+                        val primary = normalizeTrackTastePart(entry.artist.substringBefore(","))
+                        if (primary in anchorArtistsForMix) {
+                            entry.year?.takeIf { it > 1900 }?.let(::add)
+                        }
+                    }
+                }
+            }
             val (vibeMatchedEntries, otherEntries) = eligibleLikes.partition { entry ->
-                val primaryArtist = normalizeTrackTastePart(entry.artist.substringBefore(","))
-                val artistHit = primaryArtist.isNotEmpty() && primaryArtist in radioArtists
-                val g = entry.genre?.let(::normalizeTrackTastePart).orEmpty()
-                val genreHit = g.isNotEmpty() && g in sessionMood.lockedGenres
-                val yearHit = entry.year != null && entry.year > 1900 &&
-                    sessionMood.lockedYears.any { abs(it - entry.year) <= 7 }
-                artistHit || genreHit || yearHit
+                OurWaveRanker.isVibeMatchedLike(
+                    entry = entry,
+                    radioArtists = radioArtists,
+                    anchorArtists = anchorArtistsForMix,
+                    lockedGenres = effectiveLockedGenres,
+                    lockedYears = effectiveLockedYears,
+                    similarityGraph = onlineSimilarityGraph,
+                )
             }
             // Приоритет: давно не слышанные любимые треки (rediscovery) в текущем вайбе, затем свежие лайки.
             val rediscovery = statsView.rediscoveryTracks(now, limit = 16).filter { track ->
@@ -1147,12 +1415,17 @@ class OurWaveEngine internal constructor(
             }
             else -> rawFiltered
         }
+        val seedHasCyrillic = seedTracks.any(OurWaveRanker::hasCyrillicText)
+        val seedHasOtherScript = seedTracks.any(OurWaveRanker::hasOtherNonLatinScript)
         val sanitizeOutcome = aiWaveCoordinator?.sanitizeBatch(
             candidates = modeFiltered,
             timeline = recentOutcomeTimeline,
             sessionMood = effectiveSessionMood,
             aiContext = aiContext,
             mode = mode,
+            preferLatinScript = !seedHasCyrillic && userLikesCyrillicRatio < 0.20f,
+            allowOtherScripts = seedHasOtherScript || userLikesOtherScriptRatio >= 0.05f,
+            likedKeys = profile.likedKeys,
         )
         val filtered = sanitizeOutcome?.tracks?.takeIf { it.isNotEmpty() } ?: modeFiltered
         val recentArtists = recentPastTracks.mapNotNull { it.artists.firstOrNull()?.name } +
@@ -1226,12 +1499,51 @@ class OurWaveEngine internal constructor(
                 } + tailResult.traceItems,
             )
         )
+        val exploredClusterKeys: Set<String>
+        val totalAvailableClusters: Int
+        if (isExploringRotation) {
+            val activeOrigins = radioResult.candidates.mapTo(HashSet()) { it.first }
+            val clusterByLikeKey = HashMap<String, String>(likes.size)
+            val allClusters = HashSet<String>()
+            for (entry in likes) {
+                val ck = OurWaveRanker.clusterKeyFor(entry.genre, entry.year)
+                if (ck.isNotEmpty()) {
+                    allClusters.add(ck)
+                    clusterByLikeKey[entry.key] = ck
+                }
+            }
+            totalAvailableClusters = allClusters.size
+            exploredClusterKeys = LinkedHashSet<String>().apply {
+                for (seed in seedTracks) {
+                    val artist = seed.artists.firstOrNull()?.name?.trim().orEmpty()
+                    val vid = radioResult.resolvedVideoIdsBySeedId[seed.id] ?: extractYouTubeVideoId(seed.id)
+                    val scId = extractSoundCloudTrackId(seed.id)
+                    val seedActive = (vid != null && "yt:$vid" in activeOrigins) ||
+                        (artist.isNotEmpty() && "$DEEZER_ORIGIN_PREFIX$artist" in activeOrigins) ||
+                        (scId != null && "$SOUNDCLOUD_ORIGIN_PREFIX$scId" in activeOrigins)
+                    if (!seedActive) continue
+                    val directCluster = OurWaveRanker.clusterKeyFor(
+                        genre = seed.albums.firstOrNull()?.genre,
+                        year = seed.albums.firstOrNull()?.year,
+                    )
+                    val resolvedCluster = directCluster.ifEmpty {
+                        OurWaveRanker.trackTasteKeys(seed).firstNotNullOfOrNull { clusterByLikeKey[it] }.orEmpty()
+                    }
+                    if (resolvedCluster.isNotEmpty()) add(resolvedCluster)
+                }
+            }
+        } else {
+            exploredClusterKeys = emptySet()
+            totalAvailableClusters = 0
+        }
         return OurWaveBatchResult(
             tracks = finalTracks,
             trackOriginSeeds = rankedOrigins,
             effectiveSource = effectiveSource,
             isFallback = isOnlineFallback,
             fallbackReason = effectiveFallbackReason,
+            exploredClusterKeys = exploredClusterKeys,
+            totalAvailableClusters = totalAvailableClusters,
         )
     }
 
@@ -1317,7 +1629,13 @@ class OurWaveEngine internal constructor(
         val freshOriginKeys: Set<String> = emptySet(),
     )
 
-    private suspend fun collectYouTubeRadioCandidates(seedTracks: List<FullTrackInfo>): RadioCollectionResult {
+    private suspend fun collectYouTubeRadioCandidates(
+        seedTracks: List<FullTrackInfo>,
+        userLikesCyrillicRatio: Float = 0f,
+        maxSeeds: Int = MAX_RADIO_SEEDS_PER_BATCH,
+        limitPerSeed: Int = RADIO_FETCH_LIMIT,
+        targetCandidates: Int = TARGET_RADIO_CANDIDATES,
+    ): RadioCollectionResult {
         val now = nowMs()
         if (now < rateLimitedUntilMs) {
             return RadioCollectionResult(
@@ -1329,12 +1647,13 @@ class OurWaveEngine internal constructor(
 
         val resolvedVideoIds = mutableListOf<String>()
         val resolvedBySeedId = LinkedHashMap<String, String>()
+        val seedByVideoId = HashMap<String, FullTrackInfo>()
         val seenSeeds = HashSet<String>()
         var rateLimitFailure: String? = null
         var networkCallsMade = 0
 
         for (seed in seedTracks) {
-            if (resolvedVideoIds.size >= MAX_RADIO_SEEDS_PER_BATCH) break
+            if (resolvedVideoIds.size >= maxSeeds) break
             val res = resolveSeedVideoId(seed, hasPriorNetworkCall = networkCallsMade > 0)
             if (res.madeNetworkCall) networkCallsMade++
             if (res.rateLimitReason != null) {
@@ -1346,6 +1665,7 @@ class OurWaveEngine internal constructor(
                 resolvedBySeedId[seed.id] = vid
                 if (seenSeeds.add(vid)) {
                     resolvedVideoIds.add(vid)
+                    seedByVideoId[vid] = seed
                 }
             }
         }
@@ -1373,7 +1693,12 @@ class OurWaveEngine internal constructor(
                     null
                 }
             }
-            coldStartTrack?.let { extractYouTubeVideoId(it.id) }?.let { resolvedVideoIds.add(it) }
+            coldStartTrack?.let { track ->
+                extractYouTubeVideoId(track.id)?.let { vid ->
+                    resolvedVideoIds.add(vid)
+                    seedByVideoId[vid] = track
+                }
+            }
         }
 
         if (resolvedVideoIds.isEmpty()) {
@@ -1388,13 +1713,15 @@ class OurWaveEngine internal constructor(
         val freshOrigins = HashSet<String>()
         var firstErrorReason: String? = rateLimitFailure
 
-        // Последовательные запросы с кэшем и ранним выходом: не шлём залп из 5 параллельных POST
+        // Последовательные запросы с кэшем и ранним выходом: не шлём залп параллельных POST.
         for (vid in resolvedVideoIds) {
             val seedKey = "yt:$vid"
+            val seedTrack = seedByVideoId[vid]
             val cached = getCachedRadio(vid)
             if (cached != null) {
-                for (t in cached) candidates.add(seedKey to t)
-                if (candidates.size >= TARGET_RADIO_CANDIDATES) break
+                val cleanCached = OurWaveRanker.filterPoisonedRadioTracks(seedTrack, cached, userLikesCyrillicRatio)
+                for (t in cleanCached.take(limitPerSeed)) candidates.add(seedKey to t)
+                if (candidates.size >= targetCandidates) break
                 continue
             }
 
@@ -1403,9 +1730,9 @@ class OurWaveEngine internal constructor(
             }
             networkCallsMade++
 
-            val tracks = try {
+            val rawTracks = try {
                 withContext(DispatcherIO) {
-                    repository.getYouTubeRadioTracks(vid, limit = 18)
+                    repository.getYouTubeRadioTracks(vid, limit = RADIO_FETCH_LIMIT)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1420,11 +1747,12 @@ class OurWaveEngine internal constructor(
                 emptyList()
             }
 
+            val tracks = OurWaveRanker.filterPoisonedRadioTracks(seedTrack, rawTracks, userLikesCyrillicRatio)
             if (tracks.isNotEmpty()) {
                 putCachedRadio(vid, tracks)
                 freshOrigins.add(seedKey)
-                for (t in tracks) candidates.add(seedKey to t)
-                if (candidates.size >= TARGET_RADIO_CANDIDATES) break
+                for (t in tracks.take(limitPerSeed)) candidates.add(seedKey to t)
+                if (candidates.size >= targetCandidates) break
             }
         }
 
@@ -1821,7 +2149,11 @@ class OurWaveEngine internal constructor(
         private const val SEED_SEARCH_CACHE_TTL_MS = 30 * 60_000L
         private const val SEED_SEARCH_CACHE_MAX_SIZE = 128
         private const val MAX_RADIO_SEEDS_PER_BATCH = 3
+        private const val EXPLORE_RADIO_SEEDS_PER_BATCH = 4
+        private const val RADIO_FETCH_LIMIT = 18
+        private const val EXPLORE_CANDIDATES_PER_SEED = 10
         private const val TARGET_RADIO_CANDIDATES = 28
+        private const val EXPLORE_TARGET_RADIO_CANDIDATES = 36
         private const val INTER_REQUEST_DELAY_MS = 250L
         private const val RATE_LIMIT_COOLDOWN_MS = 60_000L
     }

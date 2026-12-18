@@ -167,7 +167,7 @@ data class AiWaveSettings(
     val enabled: Boolean = false,
     val providers: List<AiProviderConfig> = emptyList(),
     val enableBatchSanitizer: Boolean = true,
-    val enableSkipRecovery: Boolean = true,
+    val enableSkipRecovery: Boolean = false,
     val enableDailyWaves: Boolean = true,
 ) {
     val activeProviders: List<AiProviderConfig>

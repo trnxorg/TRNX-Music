@@ -2,9 +2,12 @@ package io.github.audiz.wave.ai
 
 import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.wave.OurWaveRanker
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class AiWaveRerankApplierTest {
 
@@ -103,5 +106,71 @@ class AiWaveRerankApplierTest {
             candidates = listOf(track("5", "Mylene Farmer", "Desenchantee")),
         )
         assertEquals("5", pickedDiacritic?.id)
+    }
+
+    @Test
+    fun regularBatchSanitizeTriggerSkipsCleanBatchesAndCatchesSuspiciousSignals() {
+        val likedCyrillic = track("yt:liked_ru", "Stive Morgan", "Река")
+        val cleanBatch = listOf(
+            track("yt:1", "Roxette", "Spending My Time").copy(durationMs = 240_000L),
+            track("yt:2", "Mylène Farmer", "Désenchantée").copy(durationMs = 260_000L),
+            track("yt:3", "Röyksopp", "What Else Is There? (Radio Remix)").copy(durationMs = 210_000L),
+            likedCyrillic.copy(durationMs = 230_000L),
+        )
+        val likedKeys = OurWaveRanker.trackTasteKeys(likedCyrillic).toSet()
+
+        assertFalse(
+            AiWaveCoordinator.needsRegularBatchSanitize(
+                candidates = cleanBatch,
+                preferLatinScript = true,
+                allowOtherScripts = false,
+                likedKeys = likedKeys,
+            )
+        )
+
+        // Нелайкнутый кириллический трек при латинском профиле -> триггерим санитайзер
+        assertTrue(
+            AiWaveCoordinator.needsRegularBatchSanitize(
+                candidates = cleanBatch + track("yt:ru1", "OG Buda", "Грусть"),
+                preferLatinScript = true,
+                allowOtherScripts = false,
+                likedKeys = likedKeys,
+            )
+        )
+        // Если профиль допускает кириллицу — не триггерим
+        assertFalse(
+            AiWaveCoordinator.needsRegularBatchSanitize(
+                candidates = cleanBatch + track("yt:ru1", "Кино", "Звезда"),
+                preferLatinScript = false,
+                allowOtherScripts = false,
+                likedKeys = likedKeys,
+            )
+        )
+        // Подозрительный кавер / компиляция / 12-минутный сет / 2 ремикса / арабский скрипт -> триггерим
+        assertTrue(
+            AiWaveCoordinator.needsRegularBatchSanitize(
+                candidates = cleanBatch + track("yt:cov", "Piano Guy", "Roxette Acoustic Cover"),
+                preferLatinScript = false,
+            )
+        )
+        assertTrue(
+            AiWaveCoordinator.needsRegularBatchSanitize(
+                candidates = cleanBatch + track("yt:long", "DJ Mix", "Night Session").copy(durationMs = 12 * 60_000L),
+                preferLatinScript = false,
+            )
+        )
+        assertTrue(
+            AiWaveCoordinator.needsRegularBatchSanitize(
+                candidates = cleanBatch + track("yt:rem2", "Club Guy", "Night (Club Remix)"),
+                preferLatinScript = false,
+            )
+        )
+        assertTrue(
+            AiWaveCoordinator.needsRegularBatchSanitize(
+                candidates = cleanBatch + track("yt:ar", "Rashed Al Majid", "وجداني"),
+                preferLatinScript = true,
+                allowOtherScripts = false,
+            )
+        )
     }
 }

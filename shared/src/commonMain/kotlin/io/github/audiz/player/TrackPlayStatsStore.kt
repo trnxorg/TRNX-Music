@@ -175,13 +175,16 @@ internal class TrackPlayStatsView(
             delta -= minOf(1.05f, (recentPlays - 2.0f) * 0.35f)
         }
 
-        if (entry.lastSkippedAt > 0L && entry.recentSkips >= 1) {
+        if (entry.lastSkippedAt > 0L && (entry.recentSkips >= 1 || entry.skipCount >= 2)) {
             val daysSinceSkip = (nowMs - entry.lastSkippedAt).coerceAtLeast(0L) / 86_400_000.0
-            if (entry.completedCount >= 3 && daysSinceSkip < 14.0) {
+            val uncompletedSkips = maxOf(entry.recentSkips, entry.skipCount)
+            if (entry.completedCount >= 3 && entry.recentSkips >= 1 && daysSinceSkip < 14.0) {
                 // Заезженный любимый трек скипнули — даём отдохнуть 2 недели.
                 delta -= 1.1f
-            } else if (entry.completedCount == 0 && entry.recentSkips >= 2 && daysSinceSkip < 30.0) {
-                delta -= 1.4f
+            } else if (entry.completedCount == 0 && uncompletedSkips >= 3 && daysSinceSkip < 60.0) {
+                delta -= 2.6f
+            } else if (entry.completedCount == 0 && uncompletedSkips >= 2 && daysSinceSkip < 30.0) {
+                delta -= 1.8f
             }
         }
 
@@ -195,7 +198,7 @@ internal class TrackPlayStatsView(
             }
         }
 
-        return delta.coerceIn(-2.2f, 1.0f)
+        return delta.coerceIn(-3.0f, 1.0f)
     }
 
     fun rediscoveryTracks(nowMs: Long, limit: Int = 20): List<FullTrackInfo> {
