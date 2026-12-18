@@ -211,9 +211,9 @@ fun LogsDialog(
                         ) {
                             items(logs) { logLine ->
                                 val color = when {
-                                    logLine.startsWith("[ERROR]") -> MaterialTheme.colorScheme.error
-                                    logLine.startsWith("[WARN]") -> Color(0xFFFFA000)
-                                    logLine.startsWith("[INFO]") -> MaterialTheme.colorScheme.primary
+                                    logLine.startsWith("[ERROR]") || logLine.contains(" [ERROR][") -> MaterialTheme.colorScheme.error
+                                    logLine.startsWith("[WARN]") || logLine.contains(" [WARN][") -> Color(0xFFFFA000)
+                                    logLine.startsWith("[INFO]") || logLine.contains(" [INFO][") -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.onSurface
                                 }
                                 Text(

@@ -2,7 +2,10 @@ package io.github.audiz.util
 
 import io.github.audiz.appendLogToFile
 import io.github.audiz.core.CoreLogger
+import io.github.audiz.currentTimeMillis
+import io.github.audiz.localTimezoneOffsetMs
 import io.github.audiz.synchronized
+import io.ktor.util.date.GMTDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -25,7 +28,8 @@ object AppLogger {
 
     fun log(level: String, tag: String, message: String, throwable: Throwable? = null) {
         val fullMsg = if (throwable != null) "$message\n${throwable.stackTraceToString()}" else message
-        val entry = "[$level][$tag] $fullMsg"
+        val timestamp = formatTimestamp(currentTimeMillis(), localTimezoneOffsetMs())
+        val entry = "$timestamp [$level][$tag] $fullMsg"
         println(entry)
 
         synchronized(lock) {
@@ -52,5 +56,19 @@ object AppLogger {
             logsList.clear()
             _logsFlow.value = emptyList()
         }
+    }
+
+    private fun formatTimestamp(nowMs: Long, tzOffsetMs: Long): String {
+        val localMs = nowMs + tzOffsetMs
+        val local = GMTDate(localMs)
+        val millis = ((localMs % 1000L) + 1000L) % 1000L
+        val year = local.year.toString().padStart(4, '0')
+        val month = (local.month.ordinal + 1).toString().padStart(2, '0')
+        val day = local.dayOfMonth.toString().padStart(2, '0')
+        val hours = local.hours.toString().padStart(2, '0')
+        val minutes = local.minutes.toString().padStart(2, '0')
+        val seconds = local.seconds.toString().padStart(2, '0')
+        val ms = millis.toString().padStart(3, '0')
+        return "$year-$month-$day $hours:$minutes:$seconds.$ms"
     }
 }

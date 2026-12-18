@@ -599,22 +599,47 @@ actual fun getLogFilePath(): String {
     return "$docs/yamusic.log"
 }
 
+private val iosLogFileLock = Any()
+
+private fun rotateIosLogFilesIfNeeded(fileManager: NSFileManager, path: String) {
+    val sizeNumber = fileManager.attributesOfItemAtPath(path, error = null)?.get(NSFileSize) as? NSNumber ?: return
+    if (sizeNumber.longLongValue < LOG_MAX_FILE_BYTES) return
+    val oldest = "$path.$LOG_MAX_BACKUPS"
+    if (fileManager.fileExistsAtPath(oldest)) {
+        fileManager.removeItemAtPath(oldest, error = null)
+    }
+    for (index in LOG_MAX_BACKUPS - 1 downTo 1) {
+        val src = "$path.$index"
+        if (fileManager.fileExistsAtPath(src)) {
+            fileManager.moveItemAtPath(src, toPath = "$path.${index + 1}", error = null)
+        }
+    }
+    if (!fileManager.moveItemAtPath(path, toPath = "$path.1", error = null)) {
+        fileManager.removeItemAtPath(path, error = null)
+    }
+}
+
 @OptIn(BetaInteropApi::class)
 actual fun appendLogToFile(line: String) {
     try {
-        val path = getLogFilePath()
-        val fileManager = NSFileManager.defaultManager
-        if (!fileManager.fileExistsAtPath(path)) {
-            fileManager.createFileAtPath(path, contents = null, attributes = null)
+        synchronized(iosLogFileLock) {
+            val path = getLogFilePath()
+            val fileManager = NSFileManager.defaultManager
+            if (fileManager.fileExistsAtPath(path)) {
+                rotateIosLogFilesIfNeeded(fileManager, path)
+            }
+            if (!fileManager.fileExistsAtPath(path)) {
+                fileManager.createFileAtPath(path, contents = null, attributes = null)
+            }
+            val fileHandle = NSFileHandle.fileHandleForWritingAtPath(path) ?: return
+            fileHandle.seekToEndOfFile()
+            val nsStr = "$line\n" as NSString
+            val data = nsStr.dataUsingEncoding(NSUTF8StringEncoding)
+            if (data != null) {
+                fileHandle.writeData(data)
+            }
+            fileHandle.closeFile()
         }
-        val fileHandle = NSFileHandle.fileHandleForWritingAtPath(path) ?: return
-        fileHandle.seekToEndOfFile()
-        val nsStr = "$line\n" as NSString
-        val data = nsStr.dataUsingEncoding(NSUTF8StringEncoding)
-        if (data != null) {
-            fileHandle.writeData(data)
-        }
-        fileHandle.closeFile()
     } catch (_: Throwable) {}
 }
 

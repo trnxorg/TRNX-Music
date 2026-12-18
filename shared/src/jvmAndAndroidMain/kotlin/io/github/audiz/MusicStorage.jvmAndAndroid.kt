@@ -735,11 +735,33 @@ actual fun getLogFilePath(): String {
     return file.absolutePath
 }
 
+private val logFileLock = Any()
+
+private fun rotateLogFilesIfNeeded(file: File) {
+    if (!file.exists() || file.length() < LOG_MAX_FILE_BYTES) return
+    val parent = file.parentFile ?: return
+    val oldest = File(parent, "${file.name}.$LOG_MAX_BACKUPS")
+    if (oldest.exists()) oldest.delete()
+    for (index in LOG_MAX_BACKUPS - 1 downTo 1) {
+        val src = File(parent, "${file.name}.$index")
+        if (src.exists()) {
+            src.renameTo(File(parent, "${file.name}.${index + 1}"))
+        }
+    }
+    val firstBackup = File(parent, "${file.name}.1")
+    if (!file.renameTo(firstBackup)) {
+        file.writeText("")
+    }
+}
+
 actual fun appendLogToFile(line: String) {
     try {
-        val file = File(getLogFilePath())
-        file.parentFile?.mkdirs()
-        file.appendText("$line\n")
+        kotlin.synchronized(logFileLock) {
+            val file = File(getLogFilePath())
+            file.parentFile?.mkdirs()
+            rotateLogFilesIfNeeded(file)
+            file.appendText("$line\n")
+        }
     } catch (_: Throwable) {}
 }
 
