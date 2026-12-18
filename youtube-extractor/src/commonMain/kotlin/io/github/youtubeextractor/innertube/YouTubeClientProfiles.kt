@@ -113,6 +113,17 @@ internal object YouTubeClientProfiles {
             requireJsPlayer = true,
             supportsCookies = true,
         ),
+        "web_music" to YouTubeClientProfile(
+            id = "web_music",
+            clientName = "WEB_REMIX",
+            clientVersion = "1.20260708.01.00",
+            clientNumber = "67",
+            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+            innertubeHost = "music.youtube.com",
+            configUrl = "https://music.youtube.com",
+            requireJsPlayer = true,
+            supportsCookies = true,
+        ),
         "android_vr" to YouTubeClientProfile(
             id = "android_vr",
             clientName = "ANDROID_VR",

@@ -130,6 +130,8 @@ class YouTubePlayerJsResolverTest {
         assertEquals("visionos", order.first())
         assertFalse("ios" in order)
         assertFalse("web_safari" in order)
+        assertTrue("web_music" in order)
+        assertTrue(order.indexOf("web_music") < order.indexOf("tv_downgraded"))
         assertTrue("tv_samsung" in order)
         assertTrue("tv_downgraded" in order)
     }
