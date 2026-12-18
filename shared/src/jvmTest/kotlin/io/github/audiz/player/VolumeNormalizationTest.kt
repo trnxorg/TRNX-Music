@@ -37,18 +37,66 @@ class VolumeNormalizationTest {
     }
 
     @Test
-    fun resolveTrackGainRespectsToggleAndPrefersLoudnessDb() {
+    fun resolveTrackGainRespectsSeparateSourceTogglesAndOffsets() {
         val loudR128 = TrackR128Info(-8.0, 0.0)
         assertEquals(
             1.0f,
-            VolumeNormalization.resolveTrackGain(enabled = false, loudnessDb = 6.0, r128 = loudR128),
+            VolumeNormalization.resolveTrackGain(
+                youtubeEnabled = false,
+                yandexEnabled = true,
+                loudnessDb = 6.0,
+                r128 = loudR128,
+                isYouTubeTrack = true,
+            ),
+        )
+        assertEquals(
+            1.0f,
+            VolumeNormalization.resolveTrackGain(
+                youtubeEnabled = true,
+                yandexEnabled = false,
+                loudnessDb = null,
+                r128 = loudR128,
+                isYouTubeTrack = false,
+            ),
         )
 
-        val fromYouTube = VolumeNormalization.resolveTrackGain(enabled = true, loudnessDb = 3.2, r128 = loudR128)
+        val fromYouTube = VolumeNormalization.resolveTrackGain(
+            youtubeEnabled = true,
+            yandexEnabled = false,
+            loudnessDb = 3.2,
+            r128 = loudR128,
+            isYouTubeTrack = true,
+        )
         assertTrue(abs(fromYouTube - 0.69f) < 0.02f)
 
-        val fromR128 = VolumeNormalization.resolveTrackGain(enabled = true, loudnessDb = null, r128 = loudR128)
+        val fromR128 = VolumeNormalization.resolveTrackGain(
+            youtubeEnabled = false,
+            yandexEnabled = true,
+            loudnessDb = null,
+            r128 = loudR128,
+            isYouTubeTrack = false,
+        )
         assertTrue(abs(fromR128 - 0.5f) < 0.01f)
+
+        val yandexWithOffset = VolumeNormalization.resolveTrackGain(
+            youtubeEnabled = false,
+            yandexEnabled = true,
+            loudnessDb = null,
+            r128 = loudR128,
+            yandexOffsetDb = 6.0,
+            isYouTubeTrack = false,
+        )
+        assertTrue(abs(yandexWithOffset - 1.0f) < 0.01f, "Expected ~1.0 when -8 LUFS and +6 dB offset cancel out, got $yandexWithOffset")
+
+        val yandexOffsetWithoutR128 = VolumeNormalization.resolveTrackGain(
+            youtubeEnabled = false,
+            yandexEnabled = true,
+            loudnessDb = null,
+            r128 = null,
+            yandexOffsetDb = -6.0206,
+            isYouTubeTrack = false,
+        )
+        assertTrue(abs(yandexOffsetWithoutR128 - 0.5f) < 0.01f)
     }
 
     @Test
@@ -63,32 +111,25 @@ class VolumeNormalizationTest {
         assertEquals(VolumeNormalization.MAX_GAIN, clamped)
 
         val ytResolved = VolumeNormalization.resolveTrackGain(
-            enabled = true,
+            youtubeEnabled = true,
+            yandexEnabled = false,
             loudnessDb = 6.0,
             r128 = null,
             youtubeOffsetDb = 6.0,
+            yandexOffsetDb = -6.0,
             isYouTubeTrack = true,
         )
         assertTrue(abs(ytResolved - 1.0f) < 0.01f)
 
         val nonYtCached = VolumeNormalization.resolveTrackGain(
-            enabled = true,
+            youtubeEnabled = false,
+            yandexEnabled = true,
             loudnessDb = 6.0206,
             r128 = null,
             youtubeOffsetDb = 6.0,
+            yandexOffsetDb = 0.0,
             isYouTubeTrack = false,
         )
         assertTrue(abs(nonYtCached - 0.5f) < 0.01f)
-
-        assertEquals(
-            1.0f,
-            VolumeNormalization.resolveTrackGain(
-                enabled = false,
-                loudnessDb = 6.0,
-                r128 = null,
-                youtubeOffsetDb = 6.0,
-                isYouTubeTrack = true,
-            ),
-        )
     }
 }

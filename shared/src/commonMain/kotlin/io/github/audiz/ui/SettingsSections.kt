@@ -295,6 +295,47 @@ private fun EqualizerSettings(actions: SettingsActions) {
 
 @Composable
 private fun VolumeNormalizationSettings(state: SettingsState, actions: SettingsActions) {
+    SourceVolumeNormalizationControl(
+        title = "Выравнивание громкости YouTube",
+        description = "Приводит треки YouTube к единому уровню с мягким лимитером.",
+        enabled = state.isYouTubeVolumeNormalizationEnabled,
+        onToggle = actions.onToggleYouTubeVolumeNormalization,
+        offsetTitle = "Коррекция громкости YouTube",
+        offsetDescription = "Подстраивает уровень YouTube под Яндекс Музыку (по умолчанию +${VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.roundToInt()} дБ). Изменение применяется сразу.",
+        offsetDb = state.youtubeLoudnessOffsetDb,
+        defaultOffsetDb = VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat(),
+        onSaveOffsetDb = actions.onSaveYouTubeLoudnessOffsetDb,
+    )
+
+    Spacer(modifier = Modifier.height(12.dp))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+    Spacer(modifier = Modifier.height(12.dp))
+
+    SourceVolumeNormalizationControl(
+        title = "Выравнивание громкости Яндекс Музыки",
+        description = "Дополнительное выравнивание треков Яндекс Музыки по R128 и ручная поправка уровня.",
+        enabled = state.isYandexVolumeNormalizationEnabled,
+        onToggle = actions.onToggleYandexVolumeNormalization,
+        offsetTitle = "Коррекция громкости Яндекс Музыки",
+        offsetDescription = "Ручная поправка уровня для треков Яндекс Музыки (по умолчанию ${VolumeNormalization.DEFAULT_YANDEX_OFFSET_DB.roundToInt()} дБ). Изменение применяется сразу.",
+        offsetDb = state.yandexLoudnessOffsetDb,
+        defaultOffsetDb = VolumeNormalization.DEFAULT_YANDEX_OFFSET_DB.toFloat(),
+        onSaveOffsetDb = actions.onSaveYandexLoudnessOffsetDb,
+    )
+}
+
+@Composable
+private fun SourceVolumeNormalizationControl(
+    title: String,
+    description: String,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    offsetTitle: String,
+    offsetDescription: String,
+    offsetDb: Float,
+    defaultOffsetDb: Float,
+    onSaveOffsetDb: (Float) -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -302,46 +343,45 @@ private fun VolumeNormalizationSettings(state: SettingsState, actions: SettingsA
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(
-                text = "Выравнивание громкости",
+                text = title,
                 style = MaterialTheme.typography.labelLarge,
             )
             Text(
-                text = "Приводит громкие и тихие треки YouTube и Яндекс Музыки к единому уровню с мягким лимитером.",
+                text = description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Switch(
-            checked = state.isVolumeNormalizationEnabled,
-            onCheckedChange = { actions.onToggleVolumeNormalization(it) },
+            checked = enabled,
+            onCheckedChange = onToggle,
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
         )
     }
 
-    if (state.isVolumeNormalizationEnabled) {
-        val defaultOffset = VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat()
-        val roundedOffset = state.youtubeLoudnessOffsetDb.roundToInt()
+    if (enabled) {
+        val roundedOffset = offsetDb.roundToInt()
         val formattedOffset = when {
             roundedOffset > 0 -> "+$roundedOffset дБ"
             roundedOffset < 0 -> "−${-roundedOffset} дБ"
             else -> "0 дБ"
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Коррекция громкости YouTube",
+                text = offsetTitle,
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.width(8.dp))
-            if (roundedOffset != defaultOffset.roundToInt()) {
+            if (roundedOffset != defaultOffsetDb.roundToInt()) {
                 Text(
                     text = "Сброс",
                     style = MaterialTheme.typography.labelSmall,
@@ -350,7 +390,7 @@ private fun VolumeNormalizationSettings(state: SettingsState, actions: SettingsA
                     maxLines = 1,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { actions.onSaveYouTubeLoudnessOffsetDb(defaultOffset) }
+                        .clickable { onSaveOffsetDb(defaultOffsetDb) }
                         .pointerHoverIcon(PointerIcon.Hand)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
@@ -367,15 +407,15 @@ private fun VolumeNormalizationSettings(state: SettingsState, actions: SettingsA
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = "Подстраивает уровень YouTube под Яндекс Музыку (по умолчанию +${defaultOffset.roundToInt()} дБ). Изменение применяется сразу.",
+            text = offsetDescription,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Slider(
             value = roundedOffset.toFloat(),
-            onValueChange = { actions.onSaveYouTubeLoudnessOffsetDb(it.roundToInt().toFloat()) },
-            valueRange = VolumeNormalization.MIN_YOUTUBE_OFFSET_DB.toFloat()..VolumeNormalization.MAX_YOUTUBE_OFFSET_DB.toFloat(),
-            steps = (VolumeNormalization.MAX_YOUTUBE_OFFSET_DB - VolumeNormalization.MIN_YOUTUBE_OFFSET_DB).roundToInt() - 1,
+            onValueChange = { onSaveOffsetDb(it.roundToInt().toFloat()) },
+            valueRange = VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat()..VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
+            steps = (VolumeNormalization.MAX_LOUDNESS_OFFSET_DB - VolumeNormalization.MIN_LOUDNESS_OFFSET_DB).roundToInt() - 1,
             modifier = Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand),
         )
     }

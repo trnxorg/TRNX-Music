@@ -374,18 +374,34 @@ class PlaybackManager(
 
     // 📻 Плавный переход между треками (Кроссфейд в секундах, 0 = Выкл / Умный стык)
     var crossfadeSeconds by mutableStateOf(loadAppConfig(AppConfigKeys.PLAYER_CROSSFADE_SECONDS)?.toIntOrNull() ?: 3)
-    var isVolumeNormalizationEnabled by mutableStateOf(
-        loadAppConfig(AppConfigKeys.PLAYER_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull() ?: true
+    var isYouTubeVolumeNormalizationEnabled by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YOUTUBE_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull()
+            ?: loadAppConfig(AppConfigKeys.PLAYER_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull()
+            ?: true
+    )
+        private set
+    var isYandexVolumeNormalizationEnabled by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YANDEX_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull() ?: false
     )
         private set
     var youtubeLoudnessOffsetDb by mutableStateOf(
         loadAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB)?.toFloatOrNull()
             ?.takeIf { it.isFinite() }
             ?.coerceIn(
-                VolumeNormalization.MIN_YOUTUBE_OFFSET_DB.toFloat(),
-                VolumeNormalization.MAX_YOUTUBE_OFFSET_DB.toFloat(),
+                VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat(),
+                VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
             )
             ?: VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat()
+    )
+        private set
+    var yandexLoudnessOffsetDb by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YANDEX_LOUDNESS_OFFSET_DB)?.toFloatOrNull()
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(
+                VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat(),
+                VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
+            )
+            ?: VolumeNormalization.DEFAULT_YANDEX_OFFSET_DB.toFloat()
     )
         private set
     private val streamLoudnessDbCache = LinkedHashMap<String, Double>()
@@ -640,28 +656,50 @@ class PlaybackManager(
         saveAppConfig(AppConfigKeys.PLAYER_CROSSFADE_SECONDS, clamped.toString())
     }
 
-    fun toggleVolumeNormalization(enabled: Boolean) {
-        isVolumeNormalizationEnabled = enabled
-        saveAppConfig(AppConfigKeys.PLAYER_VOLUME_NORMALIZATION, enabled.toString())
+    fun toggleYouTubeVolumeNormalization(enabled: Boolean) {
+        isYouTubeVolumeNormalizationEnabled = enabled
+        saveAppConfig(AppConfigKeys.PLAYER_YOUTUBE_VOLUME_NORMALIZATION, enabled.toString())
+        reapplyCurrentTrackNormalization()
+    }
+
+    fun toggleYandexVolumeNormalization(enabled: Boolean) {
+        isYandexVolumeNormalizationEnabled = enabled
+        saveAppConfig(AppConfigKeys.PLAYER_YANDEX_VOLUME_NORMALIZATION, enabled.toString())
+        reapplyCurrentTrackNormalization()
+    }
+
+    fun updateYouTubeLoudnessOffsetDb(offsetDb: Float) {
+        val rounded = sanitizeLoudnessOffsetDb(offsetDb)
+        youtubeLoudnessOffsetDb = rounded
+        saveAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB, rounded.toString())
+        if (isYouTubeVolumeNormalizationEnabled) {
+            reapplyCurrentTrackNormalization()
+        }
+    }
+
+    fun updateYandexLoudnessOffsetDb(offsetDb: Float) {
+        val rounded = sanitizeLoudnessOffsetDb(offsetDb)
+        yandexLoudnessOffsetDb = rounded
+        saveAppConfig(AppConfigKeys.PLAYER_YANDEX_LOUDNESS_OFFSET_DB, rounded.toString())
+        if (isYandexVolumeNormalizationEnabled) {
+            reapplyCurrentTrackNormalization()
+        }
+    }
+
+    private fun sanitizeLoudnessOffsetDb(offsetDb: Float): Float {
+        val clamped = offsetDb.coerceIn(
+            VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat(),
+            VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
+        )
+        return kotlin.math.round(clamped * 2f) / 2f
+    }
+
+    private fun reapplyCurrentTrackNormalization() {
         val currentId = trackId
         if (currentId != null) {
             applyTrackNormalizationGain(currentId)
         } else {
             audioPlayer.setTrackGain(VolumeNormalization.NEUTRAL_GAIN)
-        }
-    }
-
-    fun setYouTubeLoudnessOffsetDb(offsetDb: Float) {
-        val clamped = offsetDb.coerceIn(
-            VolumeNormalization.MIN_YOUTUBE_OFFSET_DB.toFloat(),
-            VolumeNormalization.MAX_YOUTUBE_OFFSET_DB.toFloat(),
-        )
-        val rounded = kotlin.math.round(clamped * 2f) / 2f
-        youtubeLoudnessOffsetDb = rounded
-        saveAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB, rounded.toString())
-        val currentId = trackId
-        if (currentId != null && isVolumeNormalizationEnabled) {
-            applyTrackNormalizationGain(currentId)
         }
     }
 
@@ -688,19 +726,23 @@ class PlaybackManager(
             ?: if (r128 == null) trackLoudnessStore?.findLoudnessDb(filePath, resolvedArtist, resolvedTitle) else null
         val isYouTubeTrack = io.github.audiz.external.isYouTubeTrackId(targetTrackId) ||
             loudnessDbOverride != null ||
-            streamLoudnessDbCache.containsKey(targetTrackId)
+            streamLoudnessDbCache.containsKey(targetTrackId) ||
+            (filePath != null && (filePath.contains("/YouTube/", ignoreCase = true) || filePath.contains("\\YouTube\\", ignoreCase = true)))
         val gain = VolumeNormalization.resolveTrackGain(
-            enabled = isVolumeNormalizationEnabled,
+            youtubeEnabled = isYouTubeVolumeNormalizationEnabled,
+            yandexEnabled = isYandexVolumeNormalizationEnabled,
             loudnessDb = loudnessDb,
             r128 = r128,
             youtubeOffsetDb = youtubeLoudnessOffsetDb.toDouble(),
+            yandexOffsetDb = yandexLoudnessOffsetDb.toDouble(),
             isYouTubeTrack = isYouTubeTrack,
         )
-        if (loudnessDb != null || r128 != null) {
-            val ytOffset = if (isYouTubeTrack) youtubeLoudnessOffsetDb else 0f
+        if (loudnessDb != null || r128 != null || gain != VolumeNormalization.NEUTRAL_GAIN) {
+            val activeEnabled = if (isYouTubeTrack) isYouTubeVolumeNormalizationEnabled else isYandexVolumeNormalizationEnabled
+            val activeOffset = if (isYouTubeTrack) youtubeLoudnessOffsetDb else yandexLoudnessOffsetDb
             io.github.audiz.util.AppLogger.d(
                 "PlaybackManager",
-                "🎚️ Нормализация [$targetTrackId]: enabled=$isVolumeNormalizationEnabled, loudnessDb=$loudnessDb, r128=${r128?.integratedLoudness}, ytOffset=$ytOffset, gain=$gain",
+                "🎚️ Нормализация [$targetTrackId]: source=${if (isYouTubeTrack) "YT" else "Yandex"}, enabled=$activeEnabled, loudnessDb=$loudnessDb, r128=${r128?.integratedLoudness}, offsetDb=$activeOffset, gain=$gain",
             )
         }
         audioPlayer.setTrackGain(gain)

@@ -64,8 +64,10 @@ data class SettingsState(
     val storageStatusMessage: String? = null,
     val uiMode: String = "mobile",
     val crossfadeSeconds: Int = 3,
-    val isVolumeNormalizationEnabled: Boolean = true,
+    val isYouTubeVolumeNormalizationEnabled: Boolean = true,
+    val isYandexVolumeNormalizationEnabled: Boolean = false,
     val youtubeLoudnessOffsetDb: Float = VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat(),
+    val yandexLoudnessOffsetDb: Float = VolumeNormalization.DEFAULT_YANDEX_OFFSET_DB.toFloat(),
     val isUiWatchdogActive: Boolean = false,
     val hasPlusSubscription: Boolean? = null,
     val aiFilterMode: AiFilterMode = AiFilterMode.LABELS,
@@ -121,8 +123,10 @@ data class SettingsActions(
     val onOpenLogs: (() -> Unit)? = null,
     val onSaveUiMode: (String) -> Unit = {},
     val onSaveCrossfade: (Int) -> Unit = {},
-    val onToggleVolumeNormalization: (Boolean) -> Unit = {},
+    val onToggleYouTubeVolumeNormalization: (Boolean) -> Unit = {},
+    val onToggleYandexVolumeNormalization: (Boolean) -> Unit = {},
     val onSaveYouTubeLoudnessOffsetDb: (Float) -> Unit = {},
+    val onSaveYandexLoudnessOffsetDb: (Float) -> Unit = {},
     val onToggleUiWatchdog: (Boolean) -> Unit = {},
     val onRefreshPlusSubscription: () -> Unit = {},
     val onProjectOpened: () -> Unit = {},
@@ -340,7 +344,13 @@ private enum class SettingsSection(
     fun summary(state: SettingsState): String? = when (this) {
         Sound -> {
             val crossfade = if (state.crossfadeSeconds == 0) "Стык" else "Переход ${state.crossfadeSeconds}с"
-            val norm = if (state.isVolumeNormalizationEnabled) "Выравнивание вкл" else "Выравнивание выкл"
+            val norm = when {
+                state.isYouTubeVolumeNormalizationEnabled && state.isYandexVolumeNormalizationEnabled ->
+                    "Выравнивание: YT + Яндекс"
+                state.isYouTubeVolumeNormalizationEnabled -> "Выравнивание: YT"
+                state.isYandexVolumeNormalizationEnabled -> "Выравнивание: Яндекс"
+                else -> "Выравнивание выкл"
+            }
             "$norm · $crossfade"
         }
         Downloads -> if (state.selectedQuality == "1") "Оптимальное качество" else "Максимальное качество"

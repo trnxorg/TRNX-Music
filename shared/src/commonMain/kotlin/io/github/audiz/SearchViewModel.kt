@@ -1239,11 +1239,17 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     val playerCrossfadeSeconds: Int get() = playbackManager.crossfadeSeconds
     fun changeCrossfade(seconds: Int) = playbackManager.changeCrossfade(seconds)
 
-    val isVolumeNormalizationEnabled: Boolean get() = playbackManager.isVolumeNormalizationEnabled
-    fun toggleVolumeNormalization(enabled: Boolean) = playbackManager.toggleVolumeNormalization(enabled)
+    val isYouTubeVolumeNormalizationEnabled: Boolean get() = playbackManager.isYouTubeVolumeNormalizationEnabled
+    fun toggleYouTubeVolumeNormalization(enabled: Boolean) = playbackManager.toggleYouTubeVolumeNormalization(enabled)
+
+    val isYandexVolumeNormalizationEnabled: Boolean get() = playbackManager.isYandexVolumeNormalizationEnabled
+    fun toggleYandexVolumeNormalization(enabled: Boolean) = playbackManager.toggleYandexVolumeNormalization(enabled)
 
     val youtubeLoudnessOffsetDb: Float get() = playbackManager.youtubeLoudnessOffsetDb
-    fun setYouTubeLoudnessOffsetDb(offsetDb: Float) = playbackManager.setYouTubeLoudnessOffsetDb(offsetDb)
+    fun setYouTubeLoudnessOffsetDb(offsetDb: Float) = playbackManager.updateYouTubeLoudnessOffsetDb(offsetDb)
+
+    val yandexLoudnessOffsetDb: Float get() = playbackManager.yandexLoudnessOffsetDb
+    fun setYandexLoudnessOffsetDb(offsetDb: Float) = playbackManager.updateYandexLoudnessOffsetDb(offsetDb)
 
     val playerTrackId: String? get() = playbackManager.trackId
     internal val playerTrackArtists by derivedStateOf {
