@@ -3,6 +3,7 @@
 package io.github.audiz
 
 import kotlinx.cinterop.*
+import platform.Foundation.*
 import platform.darwin.*
 import platform.posix.*
 import kotlinx.coroutines.IO
@@ -17,7 +18,7 @@ actual fun getPlatform(): Platform = IOSPlatform()
 actual fun currentTimeMillis(): Long = io.ktor.util.date.getTimeMillis()
 
 actual fun localTimezoneOffsetMs(): Long =
-    platform.Foundation.NSTimeZone.localTimeZone.secondsFromGMT * 1000L
+    NSTimeZone.localTimeZone.secondsFromGMT.toLong() * 1000L
 
 actual val DispatcherIO: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO
 
