@@ -24,7 +24,11 @@ object AiWaveRerankApplier {
         val pickSet = validPicks.toHashSet()
         // Never allow a track to be both picked and dropped, and guard against models dropping the whole pool.
         val rawDrops = response.drop.filter { it in 1..size && it !in pickSet }.distinct()
-        val maxAllowedDrops = ((size * 0.65f).toInt()).coerceAtLeast(1).coerceAtMost(size - 1)
+        val maxAllowedDrops = if (validPicks.isNotEmpty()) {
+            (size - validPicks.size).coerceAtMost(size - 1)
+        } else {
+            ((size * 0.65f).toInt()).coerceAtLeast(1).coerceAtMost(size - 1)
+        }
         val dropList = if (rawDrops.size <= maxAllowedDrops) rawDrops else rawDrops.take(maxAllowedDrops)
         val dropSet = dropList.toHashSet()
 

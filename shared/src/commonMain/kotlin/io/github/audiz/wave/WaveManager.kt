@@ -327,9 +327,11 @@ class WaveManager(
         try {
             saveAppConfig(
                 AppConfigKeys.LAST_AI_WAVE_CONTEXT,
-                waveJson.encodeToString(PersistedAiWaveContext(seed = seed, context = ctx)),
+                waveJson.encodeToString(PersistedAiWaveContext.from(seed, ctx)),
             )
-        } catch (_: Throwable) {}
+        } catch (e: Throwable) {
+            AppLogger.w("WaveManager", "Не удалось сохранить контекст ИИ-волны: ${e.message}")
+        }
     }
 
     internal fun restorePersistedAiWaveContext(seed: String): AiWaveSessionContext? {
@@ -338,7 +340,7 @@ class WaveManager(
         return try {
             waveJson.decodeFromString<PersistedAiWaveContext>(raw)
                 .takeIf { it.seed == seed }
-                ?.context
+                ?.toSessionContext()
         } catch (_: Throwable) {
             null
         }
@@ -1554,11 +1556,13 @@ class WaveManager(
                 recordBatchMoodFeedback(result)
                 if (batch.isNotEmpty()) {
                     applyOurWaveSourceState(result)
+                    waveTracks.clear()
+                    waveTracks.addAll(batch)
+                    waveCurrentIndex = 0
+                    isWaveMode = true
+                } else {
+                    AppLogger.w("WaveManager", "Наша Волна вернула пустую пачку — сохраняем режим волны без сброса")
                 }
-                waveTracks.clear()
-                waveTracks.addAll(batch)
-                waveCurrentIndex = 0
-                isWaveMode = batch.isNotEmpty()
                 playbackManager?.onQueueUpdated()
                 val pending = consumePendingAdvance()
                 val effSource = pending?.first ?: source

@@ -1,5 +1,6 @@
 package io.github.audiz.wave.ai
 
+import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
 import kotlinx.serialization.Serializable
 
@@ -98,10 +99,63 @@ data class AiWaveSessionContext(
 )
 
 @Serializable
+internal data class PersistedSeedTrack(
+    val id: String,
+    val title: String,
+    val artist: String = "",
+    val durationMs: Long = 0L,
+    val coverUri: String? = null,
+) {
+    fun toFullTrackInfo(): FullTrackInfo = FullTrackInfo(
+        id = id,
+        title = title,
+        artists = if (artist.isNotBlank()) listOf(FullArtistInfo(id = 0L, name = artist)) else emptyList(),
+        durationMs = durationMs,
+        coverUri = coverUri,
+    )
+
+    companion object {
+        fun from(track: FullTrackInfo): PersistedSeedTrack = PersistedSeedTrack(
+            id = track.id,
+            title = track.title,
+            artist = track.artists.joinToString(", ") { it.name },
+            durationMs = track.durationMs,
+            coverUri = track.coverUri,
+        )
+    }
+}
+
+@Serializable
 internal data class PersistedAiWaveContext(
     val seed: String,
-    val context: AiWaveSessionContext,
-)
+    val prompt: String,
+    val title: String,
+    val plan: AiWavePlan,
+    val seeds: List<PersistedSeedTrack>,
+    val providerLabel: String? = null,
+    val createdAtMs: Long = 0L,
+) {
+    fun toSessionContext(): AiWaveSessionContext = AiWaveSessionContext(
+        prompt = prompt,
+        title = title,
+        plan = plan,
+        resolvedSeeds = seeds.map { it.toFullTrackInfo() },
+        providerLabel = providerLabel,
+        createdAtMs = createdAtMs,
+    )
+
+    companion object {
+        fun from(seed: String, ctx: AiWaveSessionContext): PersistedAiWaveContext = PersistedAiWaveContext(
+            seed = seed,
+            prompt = ctx.prompt,
+            title = ctx.title,
+            plan = ctx.plan,
+            seeds = ctx.resolvedSeeds.take(6).map(PersistedSeedTrack::from),
+            providerLabel = ctx.providerLabel,
+            createdAtMs = ctx.createdAtMs,
+        )
+    }
+}
 
 data class AiSanitizeOutcome(
     val tracks: List<FullTrackInfo>,

@@ -509,6 +509,7 @@ internal object OurWaveRanker {
         lastPlayedAtByTasteKey: Map<String, Long> = emptyMap(),
         trackStats: TrackPlayStatsView = TrackPlayStatsView.EMPTY,
         aiPickedTrackIds: Set<String> = emptySet(),
+        focusedArtist: String? = null,
         nowMs: Long = 0L,
         random: Random = Random.Default,
     ): RankedWaveResult {
@@ -609,7 +610,8 @@ internal object OurWaveRanker {
                 }
                 else -> 0f
             }
-            val sessionCooldown = if (primaryArtist.isNotEmpty() && primaryArtist in sessionCooldownArtists) {
+            val isFocusedArtist = focusedArtist != null && primaryArtist == focusedArtist
+            val sessionCooldown = if (!isFocusedArtist && primaryArtist.isNotEmpty() && primaryArtist in sessionCooldownArtists) {
                 if (mode == OurWaveMode.AI_PROMPT && isAiPicked) -0.8f else -1.8f
             } else {
                 0f
@@ -657,10 +659,11 @@ internal object OurWaveRanker {
             for (i in scored.indices) {
                 val cand = scored[i]
                 val artist = cand.primaryArtist
+                val isFocused = focusedArtist != null && artist == focusedArtist
                 val batchCount = if (artist.isEmpty()) 0 else artistCountsInBatch[artist] ?: 0
                 val recentOccurrences = if (artist.isEmpty()) 0 else recentWindow.count { it == artist }
-                val familiarSpacingOk = !cand.isFamiliar || mode == OurWaveMode.OFFLINE || tracksSinceLastFamiliar >= FAMILIAR_MIN_SPACING
-                val satisfiesStrict = (artist.isEmpty() || (batchCount < maxPerArtistInBatch && recentOccurrences == 0)) && familiarSpacingOk
+                val familiarSpacingOk = isFocused || !cand.isFamiliar || mode == OurWaveMode.OFFLINE || tracksSinceLastFamiliar >= FAMILIAR_MIN_SPACING
+                val satisfiesStrict = isFocused || ((artist.isEmpty() || (batchCount < maxPerArtistInBatch && recentOccurrences == 0)) && familiarSpacingOk)
                 val clusterBonus = if (interleaveClusters && cand.originSeed != null) {
                     val originCount = originCountsInBatch[cand.originSeed] ?: 0
                     val coverageBoost = when (originCount) {
@@ -1389,6 +1392,52 @@ class OurWaveEngine internal constructor(
             }
         }
 
+        val dominantSeedArtistPair: Pair<String, String>? = if (mode == OurWaveMode.AI_PROMPT) {
+            val counts = LinkedHashMap<String, Pair<String, Int>>()
+            for (seed in seedTracks) {
+                val rawName = seed.artists.firstOrNull()?.name?.trim().orEmpty()
+                val norm = normalizeTrackTastePart(rawName)
+                if (norm.isNotEmpty()) {
+                    val prev = counts[norm]
+                    counts[norm] = (prev?.first ?: rawName) to ((prev?.second ?: 0) + 1)
+                }
+            }
+            val top = counts.entries.maxByOrNull { it.value.second }
+            if (top != null && (seedTracks.size == 1 || top.value.second * 2 >= seedTracks.size)) {
+                top.key to top.value.first
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        val exclusiveArtist: String? = if (
+            mode == OurWaveMode.AI_PROMPT &&
+            dominantSeedArtistPair != null &&
+            io.github.audiz.wave.ai.AiWavePromptBuilder.isStrictSingleArtistPrompt(aiContext?.prompt)
+        ) {
+            dominantSeedArtistPair.first
+        } else {
+            null
+        }
+
+        // Для строгого запроса одного артиста или истощённого пула AI-волны добираем треки прямым поиском.
+        if (mode == OurWaveMode.AI_PROMPT &&
+            dominantSeedArtistPair != null &&
+            (exclusiveArtist != null || combinedPool.size < batchSize)
+        ) {
+            try {
+                val extraTracks = repository.searchYouTubeTracks(dominantSeedArtistPair.second, limit = 30)
+                    .map { it.toFullTrackInfo() }
+                for (track in extraTracks) {
+                    addCandidate(track)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+
         // Если сеть недоступна — мягко откатываемся на офлайн-треки с диска.
         if (combinedPool.isEmpty() && downloaded.isNotEmpty()) {
             for (track in downloaded) {
@@ -1400,14 +1449,46 @@ class OurWaveEngine internal constructor(
         val tailLimit = (batchSize - anchorTracks.size).coerceAtLeast(0)
         val allowLowQualityUploads = mode == OurWaveMode.OFFLINE ||
             (mode == OurWaveMode.AI_PROMPT && OurWaveRanker.promptAllowsEdits(aiContext?.prompt))
-        val rawFiltered = filterCandidates(
+        val initialFiltered = filterCandidates(
             candidates = combinedPool.values.toList(),
             excludedNormalizedIds = excludedNormalized,
             excludedTasteKeys = excludedTasteKeys,
             likedKeys = profile.likedKeys,
             filterLowQualityUploads = !allowLowQualityUploads,
         )
+        // Если AI-волна исчерпала все неслушанные треки из пула, ослабляем исключения до последних 3 треков,
+        // чтобы волна не обрывалась с pool=0.
+        val rawFiltered = if (mode == OurWaveMode.AI_PROMPT && initialFiltered.isEmpty() && combinedPool.isNotEmpty()) {
+            val minimalExcludedIds = recentPastTracks.takeLast(3).mapTo(HashSet()) { normalizeCanonicalTrackId(it.id) }
+            val minimalExcludedKeys = recentPastTracks.takeLast(3).flatMapTo(HashSet()) { OurWaveRanker.trackTasteKeys(it) }
+            filterCandidates(
+                candidates = combinedPool.values.toList(),
+                excludedNormalizedIds = minimalExcludedIds,
+                excludedTasteKeys = minimalExcludedKeys,
+                likedKeys = profile.likedKeys,
+                filterLowQualityUploads = !allowLowQualityUploads,
+            )
+        } else {
+            initialFiltered
+        }
         val modeFiltered = when {
+            exclusiveArtist != null -> {
+                val exactArtist = rawFiltered.filter { track ->
+                    val primary = normalizeTrackTastePart(track.artists.firstOrNull()?.name.orEmpty())
+                    primary == exclusiveArtist
+                }
+                if (exactArtist.size >= 3) {
+                    exactArtist
+                } else {
+                    val looseArtist = rawFiltered.filter { track ->
+                        track.artists.any { a ->
+                            val norm = normalizeTrackTastePart(a.name)
+                            norm == exclusiveArtist || (exclusiveArtist.length >= 4 && exclusiveArtist in norm)
+                        }
+                    }
+                    looseArtist.ifEmpty { rawFiltered }
+                }
+            }
             mode == OurWaveMode.DISCOVER -> {
                 val nonLiked = rawFiltered.filterNot { track ->
                     OurWaveRanker.trackTasteKeys(track).any { it in profile.likedKeys }
@@ -1463,6 +1544,7 @@ class OurWaveEngine internal constructor(
             similarityGraph = onlineSimilarityGraph,
             trackStats = statsView,
             aiPickedTrackIds = sanitizeOutcome?.pickedTrackIds.orEmpty(),
+            focusedArtist = exclusiveArtist,
             nowMs = now,
         )
         val finalTracks = anchorTracks + tailResult.tracks

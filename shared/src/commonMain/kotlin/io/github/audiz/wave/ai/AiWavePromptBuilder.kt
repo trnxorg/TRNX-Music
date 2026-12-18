@@ -96,6 +96,11 @@ object AiWavePromptBuilder {
         return system to user
     }
 
+    fun isStrictSingleArtistPrompt(prompt: String?): Boolean {
+        val text = prompt?.trim().orEmpty()
+        return text.isNotEmpty() && STRICT_EXCLUSIVE_PROMPT_REGEX.containsMatchIn(text)
+    }
+
     fun buildBatchSanitizerPrompts(
         timeline: List<AiTimelineEntry>,
         candidates: List<FullTrackInfo>,
@@ -103,7 +108,17 @@ object AiWavePromptBuilder {
         userPrompt: String?,
     ): Pair<String, String> {
         val hasTargetVibe = !userPrompt.isNullOrBlank() || !vibeNote.isNullOrBlank()
-        val system = if (hasTargetVibe) {
+        val strictSingleArtist = isStrictSingleArtistPrompt(userPrompt)
+        val system = if (hasTargetVibe && strictSingleArtist) {
+            """
+                You are a strict music batch filter for an EXCLUSIVE single-artist/project request.
+                Given TARGET USER PROMPT / VIBE and numbered candidates (id|artist — title):
+                - pick: up to 12 best studio track IDs strictly by the requested artist/project (multiple tracks by the same requested artist ARE expected).
+                - drop: ALL tracks by other artists, tribute bands, amateur covers, or low-quality uploads (return [] if all fit).
+                Return ONLY integer IDs present in the list. Output STRICT JSON only:
+                {"pick":[...],"drop":[...],"vibe":"3-5 word summary"}
+            """.trimIndent()
+        } else if (hasTargetVibe) {
             """
                 You are a strict music batch reranker & off-vibe sanitizer.
                 Given TARGET USER PROMPT / VIBE, CURRENT SESSION CONTEXT, and numbered candidates (id|artist — title):
@@ -254,4 +269,8 @@ object AiWavePromptBuilder {
 
     private val THINK_BLOCK_REGEX = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE)
     private val CODE_FENCE_REGEX = Regex("```(?:json)?\\s*(\\{[\\s\\S]*\\})\\s*```", RegexOption.IGNORE_CASE)
+    private val STRICT_EXCLUSIVE_PROMPT_REGEX = Regex(
+        """(^|\s)(?:only|только|лишь|исключительно|purely)\b""",
+        RegexOption.IGNORE_CASE,
+    )
 }
