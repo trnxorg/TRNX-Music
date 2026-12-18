@@ -1219,7 +1219,14 @@ class WaveManager(
                         capturedSnapshot = ourWaveSessionMood.snapshot()
                         aiRecoverySeeds = recovery.resolvedSeeds
                         activeAiWaveContext?.let { ctx ->
-                            if (recovery.targetVibe.isNotBlank()) {
+                            val mergedSeeds = (recovery.resolvedSeeds + ctx.resolvedSeeds)
+                                .distinctBy { it.id }
+                                .take(6)
+                            if (ctx.prompt.isNotBlank()) {
+                                // Для целевой ИИ-волны не перезатираем исходный vibeNote и avoidGenres,
+                                // обновляем только сиды с сохранением исходных якорей.
+                                activeAiWaveContext = ctx.copy(resolvedSeeds = mergedSeeds)
+                            } else if (recovery.targetVibe.isNotBlank()) {
                                 activeAiWaveContext = ctx.copy(
                                     plan = ctx.plan.copy(
                                         vibeNote = recovery.targetVibe,

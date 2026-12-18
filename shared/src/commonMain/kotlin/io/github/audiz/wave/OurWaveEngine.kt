@@ -579,8 +579,9 @@ internal object OurWaveRanker {
             val isLiked = tasteKeys.any { it in profile.likedKeys }
             val isSoftLiked = !isLiked && tasteKeys.any { it in profile.softLikedKeys }
             val isVibeMatchedLike = isLiked && originSeed != null
-            val aiPickBoost = if (normTrackId in aiPickedTrackIds) {
-                if (mode == OurWaveMode.AI_PROMPT) 0.9f else 0.45f
+            val isAiPicked = normTrackId in aiPickedTrackIds
+            val aiPickBoost = if (isAiPicked) {
+                if (mode == OurWaveMode.AI_PROMPT) 2.2f else 0.45f
             } else {
                 0f
             }
@@ -608,7 +609,11 @@ internal object OurWaveRanker {
                 }
                 else -> 0f
             }
-            val sessionCooldown = if (primaryArtist.isNotEmpty() && primaryArtist in sessionCooldownArtists) -1.8f else 0f
+            val sessionCooldown = if (primaryArtist.isNotEmpty() && primaryArtist in sessionCooldownArtists) {
+                if (mode == OurWaveMode.AI_PROMPT && isAiPicked) -0.8f else -1.8f
+            } else {
+                0f
+            }
             val jitter = random.nextFloat() * 0.65f
             val baseScore = artistContribution + genreContribution + moodBreakdown.total + modeAdjustment +
                 freshnessAdjustment + sessionCooldown + jitter

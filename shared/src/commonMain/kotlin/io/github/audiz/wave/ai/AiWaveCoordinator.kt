@@ -423,7 +423,12 @@ internal class AiWaveCoordinator(
             .map { normalizeTrackTastePart(it) }
             .filter { it.isNotEmpty() }
             .toSet()
-        val strategy = resp.parsedStrategy()
+        // Targeted AI wave must stay inside the user's prompt instead of switching to an unrelated taste cluster.
+        val strategy = if (aiContext.prompt.isNotBlank()) {
+            AiRecoveryStrategy.CLEAN_CURRENT_CLUSTER
+        } else {
+            resp.parsedStrategy()
+        }
 
         traceLogger?.recordAiRecovery(
             AiRecoveryTrace(
@@ -687,6 +692,11 @@ internal class AiWaveCoordinator(
         private val SEED_QUERY_SEP_REGEX = Regex("""\s*(?:—|–)\s*|\s+-\s+""")
         private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|&|\bfeat\.?|\bft\.?)\s*""", RegexOption.IGNORE_CASE)
         private val EDIT_VERSION_REGEX = Regex("""\b(?:remix|live|cover|acoustic)\b""", RegexOption.IGNORE_CASE)
+        private val FULL_ALBUM_SEED_REGEX = Regex(
+            """\b(?:full\s+album|full\s+concert|megamix|nonstop|1\s*hour|2\s*hours?|compilation|playlist\s+mix|dj\s+set)\b|весь\s+альбом|полный\s+альбом""",
+            RegexOption.IGNORE_CASE,
+        )
+        private const val MAX_SEED_DURATION_MS = 12 * 60_000L
         private val SUSPICIOUS_SANITIZE_TITLE_REGEX = Regex(
             """\b(?:cover|tribute|megamix|nonstop|medley|playthrough|gameplay|no\s+copyright|background\s+music|type\s+beat|tiktok|phonk|drill|bass\s*boosted|dj\s+set|full\s+album|mashup|reverb|amv|gmv|ost\s+mix)\b|кавер|фонк|подборка|нарезка|мегамикс|басс""",
             RegexOption.IGNORE_CASE,
@@ -763,8 +773,11 @@ internal class AiWaveCoordinator(
 
             var best: FullTrackInfo? = null
             var bestScore = Int.MIN_VALUE
+            val expectedTitleWords = expectedTitle.split(' ').filter { it.length >= 3 }
             for (candidate in candidates) {
                 if (OurWaveRanker.isLowQualityUpload(candidate)) continue
+                if (candidate.durationMs > MAX_SEED_DURATION_MS) continue
+                if (FULL_ALBUM_SEED_REGEX.containsMatchIn(candidate.title)) continue
                 val candArtists = candidate.artists.flatMap { splitNormalizedArtists(it.name) }
                 var artistScore = 0
                 if (expectedArtists.isNotEmpty()) {
@@ -783,8 +796,20 @@ internal class AiWaveCoordinator(
                     if (!matched) continue
                 }
                 val candTitle = foldSeedText(candidate.title)
-                val titleScore = if (expectedTitle.length >= 3 && (expectedTitle in candTitle || candTitle in expectedTitle)) 4 else 0
-                val editPenalty = if (!queryAllowsEdits && EDIT_VERSION_REGEX.containsMatchIn(candidate.title)) -1 else 0
+                val titleMatched = expectedTitle.length < 3 ||
+                    expectedTitle in candTitle ||
+                    candTitle in expectedTitle ||
+                    (expectedTitleWords.isNotEmpty() &&
+                        expectedTitleWords.count { it in candTitle } * 2 >= expectedTitleWords.size)
+                if (expectedTitle.length >= 4 && !titleMatched) continue
+                val titleScore = if (expectedTitle.length >= 3 && (expectedTitle in candTitle || candTitle in expectedTitle)) {
+                    4
+                } else if (expectedTitle.length >= 3 && titleMatched) {
+                    2
+                } else {
+                    0
+                }
+                val editPenalty = if (!queryAllowsEdits && EDIT_VERSION_REGEX.containsMatchIn(candidate.title)) -2 else 0
                 val total = artistScore + titleScore + editPenalty
                 if (total > bestScore) {
                     bestScore = total

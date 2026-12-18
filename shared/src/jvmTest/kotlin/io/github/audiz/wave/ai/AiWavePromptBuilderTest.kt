@@ -93,4 +93,25 @@ class AiWavePromptBuilderTest {
         assertTrue(aiUsr.contains("TARGET USER PROMPT: Поп-рок 90-х для дороги"))
         assertTrue(aiUsr.contains("CURRENT SESSION CONTEXT"))
     }
+
+    @Test
+    fun skipRecoveryForTargetedPromptOmitsTasteDigestAndForbidsClusterSwitch() {
+        val digest = "USER TASTE DIGEST (100 likes): Top artists: Timecop1983(20), Dynatron(15)"
+        val timeline = listOf(
+            AiTimelineEntry("yt:1", "Gregorian", "One of Us", AiTimelineVerdict.DONE),
+            AiTimelineEntry("yt:2", "Stratovarius", "Forever", AiTimelineVerdict.SKIP),
+        )
+
+        val (sysPrompt, usrPrompt) = AiWavePromptBuilder.buildSkipRecoveryPrompts(
+            tasteDigest = digest,
+            timeline = timeline,
+            activePrompt = "Григориан",
+            avoidArtists = setOf("stratovarius"),
+        )
+        assertTrue(sysPrompt.contains("CLEAN_CURRENT_CLUSTER"))
+        assertFalse(sysPrompt.contains("SWITCH_CLUSTER"))
+        assertTrue(usrPrompt.contains("ACTIVE WAVE REQUEST: Григориан"))
+        assertFalse(usrPrompt.contains("Timecop1983"))
+        assertFalse(usrPrompt.contains("USER TASTE DIGEST"))
+    }
 }

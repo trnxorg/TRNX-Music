@@ -88,10 +88,11 @@ object AiWavePromptBuilder {
         val localNow = formatLocalDateTime(nowMs, tzOffsetMs)
         val system = """
             You are a music wave planner for a player app. Current local time is $localNow.
+            PRIORITY RULE: USER REQUEST strictly overrides USER TASTE DIGEST. If USER REQUEST names a specific artist, band, genre, era, or mood, build seedTracks, preferGenres, and vibeNote STRICTLY for that request — NEVER mix unrelated genres/styles from USER TASTE DIGEST into vibeNote or seedTracks. Use USER TASTE DIGEST only for vague/open requests (e.g. "music for work", "something chill").
             Output STRICT JSON only (no prose, no markdown fences):
             {"title":"short Russian title (2-4 words)","useHistoryWindow":null or {"startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","hourStart":0,"hourEnd":23},"seedTracks":["Artist — Track",... (4-5 real well-known tracks; [] if pure history lookup)],"preferGenres":["..."],"avoidGenres":["... (ONLY genres explicitly excluded by user; [] otherwise)"],"yearRange":[minY,maxY] or null,"discovery":0.0-1.0,"vibeNote":"short English mood/sound filter"}
         """.trimIndent()
-        val user = "$tasteDigest\n\nUSER REQUEST: ${userRequest.trim()}"
+        val user = "USER REQUEST: ${userRequest.trim()}\n\nBACKGROUND $tasteDigest"
         return system to user
     }
 
@@ -106,8 +107,8 @@ object AiWavePromptBuilder {
             """
                 You are a strict music batch reranker & off-vibe sanitizer.
                 Given TARGET USER PROMPT / VIBE, CURRENT SESSION CONTEXT, and numbered candidates (id|artist — title):
-                - pick: up to 8 best track IDs matching the target prompt & quality, diverse across artists (NEVER pick more than 2 tracks by the same artist).
-                - drop: ONLY clear off-vibe, wrong-genre relative to TARGET, or spam/low-quality upload IDs (0 to 8 IDs; return [] if all fit).
+                - pick: up to 8 best track IDs strictly matching TARGET USER PROMPT & quality, diverse across artists (NEVER pick more than 2 tracks by the same artist).
+                - drop: ALL clear off-vibe, wrong-genre relative to TARGET USER PROMPT, amateur cover/remix, or spam/low-quality upload IDs (return [] if all fit).
                 Return ONLY integer IDs present in the list. Output STRICT JSON only:
                 {"pick":[...],"drop":[...],"vibe":"3-5 word summary"}
             """.trimIndent()
@@ -157,6 +158,29 @@ object AiWavePromptBuilder {
         activePrompt: String?,
         avoidArtists: Set<String> = emptySet(),
     ): Pair<String, String> {
+        val cleanPrompt = activePrompt?.trim().orEmpty()
+        if (cleanPrompt.isNotEmpty()) {
+            val system = """
+                You are a music wave recovery agent for a TARGETED user-requested wave after consecutive skips.
+                CRITICAL RULE: You MUST stay STRICTLY faithful to ACTIVE WAVE REQUEST. NEVER switch to an unrelated genre or random taste cluster!
+                Always use strategy "CLEAN_CURRENT_CLUSTER". Analyze why the skipped tracks missed the mark (e.g. wrong subgenre tangent, amateur covers, metal/pop drift) and suggest 4 real, high-quality tracks from artists that genuinely fit ACTIVE WAVE REQUEST while avoiding all skipped artists/tracks and DO NOT SUGGEST ARTISTS.
+                In avoidGenres include ONLY off-vibe tangent genres that were skipped — NEVER ban the core genre of ACTIVE WAVE REQUEST.
+                Output STRICT JSON only:
+                {"diagnosis":"1 short Russian sentence","strategy":"CLEAN_CURRENT_CLUSTER","targetVibe":"short English vibe faithful to ACTIVE WAVE REQUEST","pivotSeeds":["Artist — Track",... (4 real tracks)],"avoidGenres":["..."]}
+            """.trimIndent()
+            val user = buildString {
+                appendLine("ACTIVE WAVE REQUEST: $cleanPrompt")
+                if (avoidArtists.isNotEmpty()) {
+                    appendLine("\nDO NOT SUGGEST ARTISTS (recently skipped or already tried): ${avoidArtists.take(18).joinToString(", ")}")
+                }
+                appendLine("\nRECENT SESSION TIMELINE (oldest -> newest):")
+                for (entry in timeline.takeLast(10)) {
+                    appendLine("${entry.verdict.name} | ${formatTrackLabel(entry.artist, entry.title)}")
+                }
+            }.trimEnd()
+            return system to user
+        }
+
         val system = """
             You are a music wave recovery agent triggered after consecutive track skips.
             CRITICAL RULE: If the last 3+ SKIP tracks are the SAME genre/vibe as recent DONE tracks, the user is fatigued with that cluster -> you MUST choose SWITCH_CLUSTER to a DIFFERENT cluster from USER TASTE DIGEST.
@@ -168,9 +192,6 @@ object AiWavePromptBuilder {
 
         val user = buildString {
             appendLine(tasteDigest)
-            if (!activePrompt.isNullOrBlank()) {
-                appendLine("\nACTIVE WAVE REQUEST: ${activePrompt.trim()}")
-            }
             if (avoidArtists.isNotEmpty()) {
                 appendLine("\nDO NOT SUGGEST ARTISTS (recently skipped or already tried): ${avoidArtists.take(18).joinToString(", ")}")
             }

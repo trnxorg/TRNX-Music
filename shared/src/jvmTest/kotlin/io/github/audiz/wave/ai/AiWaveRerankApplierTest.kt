@@ -106,6 +106,25 @@ class AiWaveRerankApplierTest {
             candidates = listOf(track("5", "Mylene Farmer", "Desenchantee")),
         )
         assertEquals("5", pickedDiacritic?.id)
+
+        assertNull(
+            AiWaveCoordinator.selectBestSeedCandidate(
+                rawQuery = "Gregorian — Masters of Chant",
+                candidates = listOf(
+                    track("6", "Gregorian", "Gregorian - Masters Of Chant (Full Album Visualizer)")
+                        .copy(durationMs = 52 * 60_000L),
+                ),
+            )
+        )
+        assertNull(
+            AiWaveCoordinator.selectBestSeedCandidate(
+                rawQuery = "swim school — Green Eyes (Want It All)",
+                candidates = listOf(
+                    track("7", "swim school", "swim school - BORED (live from the studio 2024)")
+                        .copy(durationMs = 210_000L),
+                ),
+            )
+        )
     }
 
     @Test
