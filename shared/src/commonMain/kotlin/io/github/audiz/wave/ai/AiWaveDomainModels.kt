@@ -87,6 +87,7 @@ data class AiTimelineEntry(
     val verdict: AiTimelineVerdict,
 )
 
+@Serializable
 data class AiWaveSessionContext(
     val prompt: String,
     val title: String,
@@ -94,6 +95,12 @@ data class AiWaveSessionContext(
     val resolvedSeeds: List<FullTrackInfo>,
     val providerLabel: String? = null,
     val createdAtMs: Long = 0L,
+)
+
+@Serializable
+internal data class PersistedAiWaveContext(
+    val seed: String,
+    val context: AiWaveSessionContext,
 )
 
 data class AiSanitizeOutcome(

@@ -43,6 +43,7 @@ object AppConfigKeys {
     const val LAST_UPDATE_CHECK_AT = "last_update_check_at"
     const val RECENT_THEMATIC_WAVES = "recent_thematic_waves"
     const val LAST_WAVE_STYLE = "last_wave_style"
+    const val LAST_AI_WAVE_CONTEXT = "last_ai_wave_context"
     const val WAVE_LOOP_PROTECTION = "wave_loop_protection"
     const val WAVE_LOOP_HISTORY_LIMIT = "wave_loop_history_limit"
     const val WAVE_SOUNDCLOUD_ENABLED = "wave_soundcloud_enabled"

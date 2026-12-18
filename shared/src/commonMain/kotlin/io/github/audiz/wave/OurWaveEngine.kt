@@ -1082,6 +1082,11 @@ class OurWaveEngine internal constructor(
                 }
                 (liveAnchors + baseAiSeeds).distinctBy { normalizeCanonicalTrackId(it.id) }.take(5)
             }
+            mode == OurWaveMode.AI_PROMPT && anchorTrack != null -> {
+                // Если AI-сессия восстановилась без сохранённого контекста (старый формат),
+                // держимся за восстановленный якорный трек вместо сваливания в общую персональную волну.
+                listOf(anchorTrack)
+            }
             else -> {
                 val historyTracks = recentPlaybackHistory.toUniqueTracksNewestFirst(onlyMeaningfulListens = true)
                 val avoidArtists = recentPastTracks

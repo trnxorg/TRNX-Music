@@ -40,6 +40,7 @@ import io.github.audiz.wave.ai.AiTimelineEntry
 import io.github.audiz.wave.ai.AiTimelineVerdict
 import io.github.audiz.wave.ai.AiWaveCoordinator
 import io.github.audiz.wave.ai.AiWaveSessionContext
+import io.github.audiz.wave.ai.PersistedAiWaveContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -320,6 +321,28 @@ class WaveManager(
 
     val recentThematicWaves: SnapshotStateList<ThematicWavePreset> = mutableStateListOf()
     private val waveJson = Json { ignoreUnknownKeys = true }
+
+    internal fun persistAiWaveContext(seed: String, ctx: AiWaveSessionContext) {
+        if (seed.isBlank()) return
+        try {
+            saveAppConfig(
+                AppConfigKeys.LAST_AI_WAVE_CONTEXT,
+                waveJson.encodeToString(PersistedAiWaveContext(seed = seed, context = ctx)),
+            )
+        } catch (_: Throwable) {}
+    }
+
+    internal fun restorePersistedAiWaveContext(seed: String): AiWaveSessionContext? {
+        if (seed.isBlank()) return null
+        val raw = loadAppConfig(AppConfigKeys.LAST_AI_WAVE_CONTEXT)?.takeIf { it.isNotBlank() } ?: return null
+        return try {
+            waveJson.decodeFromString<PersistedAiWaveContext>(raw)
+                .takeIf { it.seed == seed }
+                ?.context
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     fun loadSavedWaveStyle(): ThematicWavePreset? {
         return try {
@@ -863,9 +886,11 @@ class WaveManager(
                 }
                 activeAiWaveContext = ctx
                 val slug = "${currentTimeMillis()}"
+                val aiSeed = OurWaveSeeds.aiSeed(slug)
+                persistAiWaveContext(aiSeed, ctx)
                 startOurWaveBatch(
                     title = ctx.title,
-                    seeds = listOf(OurWaveSeeds.aiSeed(slug)),
+                    seeds = listOf(aiSeed),
                     autoPlay = autoPlay,
                     source = source,
                     restoredTrack = null,
@@ -903,9 +928,11 @@ class WaveManager(
                 }
                 activeAiWaveContext = ctx
                 val slug = card.id.ifBlank { "${currentTimeMillis()}" }
+                val aiSeed = OurWaveSeeds.aiSeed(slug)
+                persistAiWaveContext(aiSeed, ctx)
                 startOurWaveBatch(
                     title = ctx.title,
-                    seeds = listOf(OurWaveSeeds.aiSeed(slug)),
+                    seeds = listOf(aiSeed),
                     autoPlay = autoPlay,
                     source = source,
                     restoredTrack = null,
@@ -934,6 +961,10 @@ class WaveManager(
         val isAiSeed = OurWaveSeeds.isAiWaveSeeds(seeds)
         if (!isAiSeed) {
             activeAiWaveContext = null
+        } else if (activeAiWaveContext == null) {
+            seeds.firstOrNull()?.let { seed ->
+                activeAiWaveContext = restorePersistedAiWaveContext(seed)
+            }
         }
         recentAiTimeline.clear()
         outcomesSinceLastAiRecovery = AI_RECOVERY_MIN_GAP
@@ -1222,18 +1253,24 @@ class WaveManager(
                             val mergedSeeds = (recovery.resolvedSeeds + ctx.resolvedSeeds)
                                 .distinctBy { it.id }
                                 .take(6)
-                            if (ctx.prompt.isNotBlank()) {
+                            val updatedCtx = if (ctx.prompt.isNotBlank()) {
                                 // Для целевой ИИ-волны не перезатираем исходный vibeNote и avoidGenres,
                                 // обновляем только сиды с сохранением исходных якорей.
-                                activeAiWaveContext = ctx.copy(resolvedSeeds = mergedSeeds)
+                                ctx.copy(resolvedSeeds = mergedSeeds)
                             } else if (recovery.targetVibe.isNotBlank()) {
-                                activeAiWaveContext = ctx.copy(
+                                ctx.copy(
                                     plan = ctx.plan.copy(
                                         vibeNote = recovery.targetVibe,
                                         avoidGenres = (ctx.plan.avoidGenres + recovery.avoidGenres).distinct(),
                                     ),
                                     resolvedSeeds = recovery.resolvedSeeds.ifEmpty { ctx.resolvedSeeds },
                                 )
+                            } else {
+                                null
+                            }
+                            if (updatedCtx != null) {
+                                activeAiWaveContext = updatedCtx
+                                seeds.firstOrNull()?.let { persistAiWaveContext(it, updatedCtx) }
                             }
                         }
                     }
