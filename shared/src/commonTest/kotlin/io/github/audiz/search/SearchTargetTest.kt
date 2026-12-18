@@ -19,7 +19,11 @@ class SearchTargetTest {
 
     @Test
     fun clearingExternalSearchKeepsItsCatalogAndDoesNotUseYandexSuggestions() {
-        for ((source, key) in listOf(SearchSource.DEEZER to "deezer", SearchSource.YOUTUBE_VIDEO to "youtube", SearchSource.YOUTUBE_MUSIC to "ytm", SearchSource.SOUNDCLOUD to "soundcloud")) {
+        for ((source, key) in listOf(
+            SearchSource.DEEZER to "deezer", SearchSource.YOUTUBE_VIDEO to "youtube",
+            SearchSource.YOUTUBE_MUSIC to "ytm", SearchSource.SOUNDCLOUD to "soundcloud",
+            SearchSource.SPOTIFY to "spotify",
+        )) {
             val target = SearchTarget(source).clearQuery()
             assertEquals(source, target.source)
             assertFalse(target.showFilters("Air"))
@@ -42,7 +46,7 @@ class SearchTargetTest {
         assertEquals(SearchSource.YANDEX, SearchTarget().source)
         assertEquals(
             listOf(SearchSource.YANDEX, SearchSource.DEEZER, SearchSource.YOUTUBE_MUSIC,
-                SearchSource.YOUTUBE_VIDEO, SearchSource.SOUNDCLOUD),
+                SearchSource.YOUTUBE_VIDEO, SearchSource.SOUNDCLOUD, SearchSource.SPOTIFY),
             SearchSource.entries.toList(),
         )
     }

@@ -38,6 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -46,6 +50,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -53,8 +58,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -70,6 +78,9 @@ import io.github.audiz.wave.WaveCatalogOrganizer
 import io.github.audiz.wave.WaveGenreFamilyGroup
 import io.github.audiz.wave.WaveManager
 import io.github.audiz.wave.WaveTitleFormatter
+import kotlinx.coroutines.flow.first
+import org.trnx.music.handheld.HandheldDialogInput
+import org.trnx.music.handheld.LocalHandheldControls
 
 @Composable
 internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit) {
@@ -186,6 +197,22 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
 
     BackHandler(onBack = onDismiss)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        HandheldDialogInput(onBack = onDismiss)
+        val closeFocus = remember { FocusRequester() }
+        val personalFocus = remember { FocusRequester() }
+        val handheld = LocalHandheldControls.current != null
+        val window = LocalWindowInfo.current
+        val input = LocalInputModeManager.current
+        LaunchedEffect(Unit) {
+            if (handheld) {
+                snapshotFlow { window.isWindowFocused }.first { it }
+                withFrameNanos { }
+                if (input.inputMode == InputMode.Keyboard &&
+                    listState.layoutInfo.visibleItemsInfo.any { it.key == "personal" }) {
+                    personalFocus.requestFocus()
+                }
+            }
+        }
         BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
             val compact = maxWidth < 540.dp
             Card(
@@ -214,7 +241,7 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                                 Icon(Icons.Filled.Refresh, "Обновить подборки волны", modifier = Modifier.size(20.dp))
                             }
                         }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp).pointerHoverIcon(PointerIcon.Hand)) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.focusRequester(closeFocus).size(40.dp).pointerHoverIcon(PointerIcon.Hand)) {
                             Icon(Icons.Filled.Close, "Закрыть")
                         }
                     }
@@ -228,6 +255,7 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                     Spacer(Modifier.height(8.dp))
 
                     WaveThemesSearchBar(
+                        closeFocus = closeFocus,
                         query = searchQuery,
                         onQueryChange = { searchQuery = it },
                         onClear = { searchQuery = "" }
@@ -251,6 +279,7 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                                 if (showPersonalRow) {
                                     item(key = "personal") {
                                         WaveThemeItem(
+                                            modifier = Modifier.focusRequester(personalFocus),
                                             title = "Персональная",
                                             subtitle = "Под ваш вкус",
                                             theme = null,
@@ -716,6 +745,7 @@ private fun LazyListScope.waveGenreSection(
 
 @Composable
 private fun WaveThemesSearchBar(
+    closeFocus: FocusRequester,
     query: String,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit
@@ -724,6 +754,18 @@ private fun WaveThemesSearchBar(
     val isFocused by interactionSource.collectIsFocusedAsState()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val handheld = LocalHandheldControls.current != null
+    var editing by rememberSearchEditing(interactionSource)
+    LaunchedEffect(editing, isFocused) {
+        if (handheld && editing && isFocused) keyboardController?.show()
+    }
+    fun finishSearch() {
+        keyboardController?.hide()
+        if (handheld) {
+            editing = false
+            if (!focusManager.moveFocus(FocusDirection.Down)) closeFocus.requestFocus()
+        } else focusManager.clearFocus()
+    }
     val colors = MaterialTheme.colorScheme
     val borderColor = if (isFocused || query.isNotEmpty()) colors.primary.copy(alpha = 0.7f) else colors.outlineVariant.copy(alpha = 0.55f)
 
@@ -754,6 +796,7 @@ private fun WaveThemesSearchBar(
                 )
             }
             BasicTextField(
+                readOnly = !editing,
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
@@ -761,21 +804,30 @@ private fun WaveThemesSearchBar(
                 cursorBrush = SolidColor(colors.primary),
                 interactionSource = interactionSource,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                    }
-                ),
+                keyboardActions = KeyboardActions(onSearch = { finishSearch() }),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .searchNavigation(
+                        fallback = closeFocus,
+                        navigateHorizontally = !editing || query.isEmpty() ||
+                            (handheld && WindowInsets.ime.getBottom(LocalDensity.current) == 0),
+                        onConfirm = {
+                            val startEditing = !editing
+                            editing = true
+                            startEditing
+                        },
+                        onEscape = {
+                            val clear = query.isNotEmpty()
+                            if (clear) onClear()
+                            clear
+                        },
+                    )
                     .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.Escape && query.isNotEmpty()) {
-                            onClear()
+                        if (handheld && event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.Enter || event.key == Key.NumPadEnter)) {
+                            if (!editing) editing = true else finishSearch()
                             true
-                        } else {
-                            false
-                        }
+                        } else false
                     }
             )
         }
@@ -852,7 +904,7 @@ private fun WaveOptionFlowRow(
 }
 
 @Composable
-private fun WaveThemesHeading(text: String) {
+internal fun WaveThemesHeading(text: String) {
     Text(
         text,
         modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
@@ -865,7 +917,7 @@ private fun WaveThemesHeading(text: String) {
 }
 
 @Composable
-private fun WaveQuickActionChip(
+internal fun WaveQuickActionChip(
     title: String,
     selected: Boolean,
     enabled: Boolean,
@@ -922,12 +974,17 @@ private fun WaveThemeItem(
     subtitle: String? = null,
     theme: ThematicWavePreset?,
     viewModel: SearchViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val selected = viewModel.isWaveMode && viewModel.currentWaveSeeds == theme?.seeds.orEmpty()
+    var focused by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(10.dp)
     ListItem(
-        modifier = Modifier.clip(RoundedCornerShape(10.dp))
+        modifier = modifier.clip(shape)
+            .then(if (focused) Modifier.border(2.dp, accent, shape) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
             .clickable(enabled = !viewModel.isWaveLoading, role = Role.Button) {
                 viewModel.selectWaveTheme(theme)
                 onDismiss()

@@ -159,6 +159,7 @@ actual class AudioPlayer actual constructor() {
     }
 
     private fun requestAudioFocus(): Boolean {
+        io.github.audiz.search.SpotifyEntry.client?.releasePlayback()
         val context = AppContextHolder.appContext
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return true
 

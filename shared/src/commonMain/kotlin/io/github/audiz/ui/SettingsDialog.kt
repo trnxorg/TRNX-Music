@@ -16,7 +16,7 @@ import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Palette
@@ -28,6 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import io.github.audiz.search.MusicServices
+import io.github.audiz.search.SearchSource
+import org.jetbrains.compose.resources.DrawableResource
+import yandexmusicdownloader.shared.generated.resources.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -127,27 +131,35 @@ data class SettingsActions(
     val onToggleHomeRowCoversPinned: (Boolean) -> Unit = {},
     val onSaveHomeLayout: (HomeLayout) -> Unit = {},
     val onSaveHomeFreshSource: (String?) -> Unit = {},
+    val onServicesChanged: () -> Unit = {},
+    val onYoutubeLogout: () -> Unit = {},
+    val onCloudChanged: () -> Unit = {},
 )
 
 @Composable
-fun SettingsDialog(
+internal fun SettingsDialog(
     visible: Boolean,
     state: SettingsState,
     actions: SettingsActions,
     modifier: Modifier = Modifier,
     fromRuTrackerSearch: Boolean = false,
     fromYoutubeError: Boolean = false,
+    fromHome: SearchSource? = null,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var selectedSection by remember(fromRuTrackerSearch, fromYoutubeError) {
-        mutableStateOf(if (fromRuTrackerSearch || fromYoutubeError) SettingsSection.Account else null)
+    val direct = fromRuTrackerSearch || fromYoutubeError || fromHome != null
+    var selectedSection by remember(fromRuTrackerSearch, fromYoutubeError, fromHome) {
+        mutableStateOf(if (direct) SettingsSection.Account else null)
     }
     val currentSection = selectedSection
-    var selectedPage by remember(fromRuTrackerSearch, fromYoutubeError) {
+    var selectedPage by remember(fromRuTrackerSearch, fromYoutubeError, fromHome) {
         mutableStateOf(when {
             fromRuTrackerSearch -> SettingsPage.RuTracker
-            fromYoutubeError -> SettingsPage.Youtube
+            fromYoutubeError || fromHome == SearchSource.YOUTUBE_MUSIC -> SettingsPage.Youtube
+            fromHome == SearchSource.YANDEX -> SettingsPage.Yandex
+            fromHome == SearchSource.SOUNDCLOUD -> SettingsPage.SoundCloud
+            fromHome == SearchSource.DEEZER -> SettingsPage.Deezer
             else -> null
         })
     }
@@ -161,7 +173,7 @@ fun SettingsDialog(
     fun goBack() {
         clearFocus()
         when {
-            fromRuTrackerSearch || fromYoutubeError -> actions.onClose()
+            direct -> actions.onClose()
             currentPage != null -> selectedPage = null
             currentSection != null -> selectedSection = null
             else -> actions.onClose()
@@ -202,7 +214,7 @@ fun SettingsDialog(
                         if (currentSection != null) {
                             TopBarIconButton(
                                 icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = if (fromRuTrackerSearch || fromYoutubeError) "Назад" else currentPage?.section?.title ?: "К разделам настроек",
+                                contentDescription = if (direct) "Назад" else currentPage?.section?.title ?: "К разделам настроек",
                                 size = 40.dp,
                                 onClick = ::goBack,
                             )
@@ -239,9 +251,8 @@ fun SettingsDialog(
                                 SettingsSectionMenu(state, onOpen = { selectedSection = it })
                             } else if (currentSection.blocks.isEmpty() && currentPage == null) {
                                 SettingsPage.entries.filter { it.section == currentSection }.forEach { page ->
-                                    if (page == SettingsPage.SoundCloud && io.github.audiz.soundcloud.SoundCloud.client == null) return@forEach
-                                    if (page == SettingsPage.RuTracker && io.github.audiz.torrent.Trackers.direct == null) return@forEach
-                                    SettingsMenuRow(page.title, page.icon, page.summary(state)) {
+                                    if (!page.visible) return@forEach
+                                    SettingsMenuRow(page.title, page.icon, page.summary(state), page.logo) {
                                         selectedPage = page
                                     }
                                 }
@@ -270,24 +281,46 @@ fun SettingsDialog(
 }
 
 private enum class SettingsPage(
-    val section: SettingsSection, val title: String, val icon: ImageVector, val block: SettingsBlock,
+    val section: SettingsSection, val block: SettingsBlock, private val nameInMenu: String = "",
+    val icon: ImageVector? = null, private val source: SearchSource? = null,
 ) {
-    Yandex(SettingsSection.Account, "Яндекс Музыка", Icons.Filled.PersonOutline, SettingsBlock.YandexAccount),
-    Youtube(SettingsSection.Account, "YouTube", Icons.Filled.Login, SettingsBlock.Youtube),
-    Deezer(SettingsSection.Account, "Deezer", Icons.Filled.Login, SettingsBlock.Deezer),
-    SoundCloud(SettingsSection.Account, "SoundCloud", Icons.Filled.Login, SettingsBlock.SoundCloud),
-    RuTracker(SettingsSection.Account, "RuTracker", Icons.Filled.Download, SettingsBlock.RuTracker),
-    FckCensor(SettingsSection.Addons, "Версии треков", Icons.Filled.Lock, SettingsBlock.FckCensor),
-    AiFilter(SettingsSection.Addons, "Фильтр ИИ-музыки", Icons.Filled.GraphicEq, SettingsBlock.AiFilter);
+    Services(SettingsSection.Account, SettingsBlock.Services, "Сервисы", Icons.Filled.Checklist),
+    Yandex(SettingsSection.Account, SettingsBlock.YandexAccount, source = SearchSource.YANDEX),
+    Youtube(SettingsSection.Account, SettingsBlock.Youtube, source = SearchSource.YOUTUBE_VIDEO),
+    Deezer(SettingsSection.Account, SettingsBlock.Deezer, source = SearchSource.DEEZER),
+    SoundCloud(SettingsSection.Account, SettingsBlock.SoundCloud, source = SearchSource.SOUNDCLOUD),
+    Spotify(SettingsSection.Account, SettingsBlock.Spotify, source = SearchSource.SPOTIFY),
+    RuTracker(SettingsSection.Account, SettingsBlock.RuTracker, "RuTracker"),
+    FckCensor(SettingsSection.Addons, SettingsBlock.FckCensor, "Версии треков", Icons.Filled.Lock),
+    AiFilter(SettingsSection.Addons, SettingsBlock.AiFilter, "Фильтр ИИ-музыки", Icons.Filled.GraphicEq);
+
+    private val catalog get() = if (this == Youtube && SearchSource.YOUTUBE_VIDEO !in MusicServices.enabled)
+        SearchSource.YOUTUBE_MUSIC else source
+    val title get() = catalog?.label ?: nameInMenu
+    val logo get() = if (this == RuTracker) Res.drawable.mono_rutracker else catalog?.monoLogo
+    val visible get() = when (this) {
+        Yandex -> true // The main library still uses this account.
+        RuTracker -> MusicServices.current.torrents && io.github.audiz.torrent.Trackers.direct != null
+        else -> catalog?.let { it in MusicServices.enabled } ?: true
+    }
 
     fun summary(state: SettingsState): String = when (this) {
+        Services -> "Выбор источников для поиска и других версий треков"
         Yandex -> if (state.currentAccessToken.isBlank()) "Вход для доступа к коллекции" else "Аккаунт подключён"
-        Youtube -> if (io.github.audiz.fckcensor.YoutubeEngines.installed == null) "Аккаунт YouTube Music"
-                   else "Аккаунт YouTube Music и обновление yt-dlp"
+        Youtube -> when {
+            SearchSource.YOUTUBE_VIDEO !in MusicServices.enabled -> "Аккаунт и вход"
+            SearchSource.YOUTUBE_MUSIC !in MusicServices.enabled -> "Обновление yt-dlp"
+            else -> "Аккаунт YouTube Music и обновление yt-dlp"
+        }
         Deezer -> if (io.github.audiz.fckcensor.DeezerGateway.isLoggedIn) "Аккаунт подключён" else "Вход в Deezer"
         SoundCloud -> if (io.github.audiz.soundcloud.SoundCloud.client?.hasSession() == true)
             "Аккаунт подключён" else "Вход для Go+ и загрузки оригиналов"
         RuTracker -> "Вход и проверка сессии форума"
+        Spotify -> when (io.github.audiz.search.SpotifyEntry.signedIn) {
+            true -> io.github.audiz.search.SpotifyEntry.plan?.let { "Spotify $it" } ?: "Аккаунт подключён"
+            false -> "Вход в Spotify"
+            null -> "Вход и проверка аккаунта"
+        }
         FckCensor -> state.fckCensorControl.title
         AiFilter -> state.aiFilterMode.title
     }
@@ -341,9 +374,7 @@ private enum class SettingsSection(
         Home -> "${state.homeLayout.visibleSections.size} из ${HomeSection.entries.size} блоков на главной"
         MyWave -> if (state.waveLoopProtectionEnabled) "Защита от зацикливания включена" else null
         Addons -> "Версии треков · ${state.fckCensorControl.title}"
-        Account -> SettingsPage.entries.filter { it.section == Account &&
-            (it != SettingsPage.SoundCloud || io.github.audiz.soundcloud.SoundCloud.client != null) &&
-            (it != SettingsPage.RuTracker || io.github.audiz.torrent.Trackers.direct != null) }.joinToString(" · ") { it.title }
+        Account -> SettingsPage.entries.filter { it.section == Account && it.visible }.joinToString(" · ") { it.title }
         Diagnostics, Support -> null
     }
 }
@@ -358,7 +389,7 @@ private fun SettingsSectionMenu(state: SettingsState, onOpen: (SettingsSection) 
 }
 
 @Composable
-private fun SettingsMenuRow(title: String, icon: ImageVector, summary: String?, onClick: () -> Unit) {
+private fun SettingsMenuRow(title: String, icon: ImageVector?, summary: String?, logo: DrawableResource? = null, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -369,7 +400,8 @@ private fun SettingsMenuRow(title: String, icon: ImageVector, summary: String?, 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+        if (logo != null) ServiceLogo(logo)
+        else if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,

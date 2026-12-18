@@ -65,9 +65,9 @@ internal fun AnimatedPlayerCover(
     // «Дыхание» подсветки: только во время воспроизведения и на общей сетке ~30 fps
     val isActivelyPlaying = state.isActivelyPlaying
     val breathingAlphaState = remember { mutableFloatStateOf(0.50f) }
-    LaunchedEffect(isActivelyPlaying) {
-        if (!isActivelyPlaying) {
-            breathingAlphaState.floatValue = 0.50f
+    LaunchedEffect(isActivelyPlaying, state.animateCoverGlow) {
+        if (!isActivelyPlaying || !state.animateCoverGlow) {
+            breathingAlphaState.floatValue = if (isActivelyPlaying) 0.775f else 0.50f
             return@LaunchedEffect
         }
         val ticker = DecorFrameTicker()

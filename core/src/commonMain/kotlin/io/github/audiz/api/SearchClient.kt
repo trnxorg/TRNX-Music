@@ -109,18 +109,37 @@ class SearchClient(
         if (response.status.value !in 200..299) {
             throw IllegalStateException("Ошибка поиска Яндекс Музыки (HTTP ${response.status.value})")
         }
-        val result = runCatching {
-            json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]?.jsonObject
-        }.getOrNull() ?: return emptyList()
-        val arrayKey = when (type) {
-            "artist" -> "artists"
-            "album" -> "albums"
-            "playlist" -> "playlists"
-            "track" -> "tracks"
-            else -> "${type}s"
+        val result = json.parseToJsonElement(response.bodyAsText()).jsonObject["result"] as? JsonObject
+            ?: throw IllegalStateException("Яндекс Музыка не вернула результаты поиска")
+        return if (type == "all") guestResults(result) else section(result, type)
+    }
+
+    // The guest /search endpoint returns sections instead of the personalized mixed feed.
+    internal fun guestResults(result: JsonObject): List<TypedResult> {
+        val tracks = section(result, "track")
+        val artists = section(result, "artist")
+        val albums = section(result, "album")
+        val playlists = section(result, "playlist")
+        return buildList {
+            addAll(artists.take(1))
+            addAll(tracks.take(5))
+            addAll(albums.take(2))
+            addAll(playlists.take(1))
+            addAll(tracks.drop(5))
+            if (tracks.isEmpty()) {
+                addAll(artists.drop(1))
+                addAll(albums.drop(2))
+                addAll(playlists.drop(1))
+            }
         }
-        val wrapper = result[arrayKey]?.jsonObject
-        val items = wrapper?.get("results")?.jsonArray ?: result[arrayKey]?.jsonArray ?: return emptyList()
+    }
+
+    private fun section(result: JsonObject, type: String): List<TypedResult> {
+        val items = when (val section = result["${type}s"]) {
+            is JsonObject -> section["results"] as? JsonArray
+            is JsonArray -> section
+            else -> null
+        } ?: return emptyList()
         return items.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             try {
@@ -135,7 +154,7 @@ class SearchClient(
                         .let { TypedResult(type = "playlist", playlist = it) }
                     else -> null
                 }
-            } catch (_: Throwable) {
+            } catch (_: IllegalArgumentException) {
                 null
             }
         }

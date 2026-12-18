@@ -39,7 +39,13 @@ internal class YoutubeBackend(private val context: Context) : YoutubeEngine {
 
     @Synchronized private fun init(context: Context) {
         if (initialized) return
-        YoutubeDL.init(context)
+        try {
+            YoutubeDL.init(context)
+        } catch (e: LinkageError) {
+            throw YoutubeFailure("runtime", "Не удалось запустить yt-dlp. Проверьте обновления приложения.")
+        } catch (e: Exception) {
+            throw YoutubeFailure("runtime", "Не удалось распаковать yt-dlp. Проверьте свободное место и повторите поиск.")
+        }
         val previous = File(executable(context).path + ".previous")
         if (previous.exists()) Files.move(previous.toPath(), executable(context).toPath(), StandardCopyOption.REPLACE_EXISTING)
         val p = prefs(context)

@@ -53,7 +53,7 @@ internal fun PlayerTransportControls(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing),
     ) {
-        OutlineIconButton(
+        if (actions.onPrev == null) Spacer(Modifier.size(skipSize)) else OutlineIconButton(
             icon = Icons.Filled.SkipPrevious,
             contentDescription = "Предыдущий трек",
             modifier = controlModifier,
@@ -61,7 +61,7 @@ internal fun PlayerTransportControls(
             isLoading = state.isPrevLoading,
             onClick = { actions.onPrev?.invoke() },
         )
-        FilledIconButton(
+        if (!state.canPlayPause) Spacer(Modifier.size(playSize)) else FilledIconButton(
             icon = if (state.isActivelyPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
             contentDescription = if (state.isActivelyPlaying) "Пауза" else "Воспроизвести",
             modifier = controlModifier,
@@ -69,7 +69,7 @@ internal fun PlayerTransportControls(
             isLoading = state.isPlayLoading && !state.isActivelyPlaying,
             onClick = actions.onPlayPause,
         )
-        OutlineIconButton(
+        if (actions.onNext == null) Spacer(Modifier.size(skipSize)) else OutlineIconButton(
             icon = Icons.Filled.SkipNext,
             contentDescription = "Следующий трек",
             modifier = controlModifier,
@@ -88,6 +88,10 @@ internal fun PlayerShuffleButton(
     iconSize: Dp,
     modifier: Modifier = Modifier,
 ) {
+    if (onToggle == null) {
+        Spacer(modifier.size(size))
+        return
+    }
     GhostIconButton(
         icon = Icons.Filled.Shuffle,
         contentDescription = "Случайный порядок",
@@ -124,6 +128,17 @@ internal fun PlayerSeekBar(
     touchTargetHeight: Dp,
     thumbSize: Dp = 0.dp,
 ) {
+    if (!state.canSeek) {
+        Box(Modifier.fillMaxWidth().height(touchTargetHeight), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { state.progress },
+                modifier = Modifier.fillMaxWidth().height(barHeight),
+                drawStopIndicator = {},
+                gapSize = 0.dp,
+            )
+        }
+        return
+    }
     ThinSlider(
         value = preview ?: state.progress,
         onValueChange = { if (state.durationMs > 0) onPreviewChange(it) },

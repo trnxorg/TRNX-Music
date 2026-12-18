@@ -4,13 +4,14 @@ import io.github.audiz.SearchViewModel
 
 /** Блоки главного экрана, которые можно скрывать и переупорядочивать в настройках. */
 enum class HomeSection(val key: String, val title: String, val description: String) {
-    WAVE("wave", "Моя волна", "Заголовок волны с выбором темы"),
-    NEW_RELEASES("releases", "Новые релизы", "Подборка свежих альбомов"),
+    WAVE("wave", "Рекомендации", "Моя волна и подборки подключённых сервисов"),
     QUICK_ACCESS("quick", "Быстрый доступ", "Скачанное, Любимые, Подборки и чарты"),
     FRESH_TRACKS("fresh", "Свежие треки", "Первые три трека из выбранного плейлиста"),
     LIBRARY("library", "Медиатека, История, Устройства", "Дополнительные разделы"),
     CONTINUE("continue", "Продолжить", "Возврат к последнему плейлисту"),
-    LOCAL_LIBRARY("local", "Папки и плейлисты", "Локальные папки и плейлисты");
+    LOCAL_LIBRARY("local", "Папки и плейлисты", "Локальные папки и плейлисты"),
+    NEW_RELEASES("releases", "Новые релизы", "Свежие альбомы Яндекс Музыки"),
+    SOUNDCLOUD("drops", "Подборки SoundCloud", "Weekly Wave и Daily Drops");
 
     companion object {
         fun fromKey(key: String): HomeSection? = entries.firstOrNull { it.key == key }
@@ -60,6 +61,10 @@ data class HomeLayout(val entries: List<HomeSectionEntry> = defaultEntries()) {
                 HomeSectionEntry(section, parts.getOrNull(1)?.trim() != "0")
             }.distinctBy { it.section }
             val known = parsed.map { it.section }.toSet()
+            if (parsed.map { it.section.key } == listOf("wave", "releases", "quick", "fresh", "library", "continue", "local")) {
+                val old = parsed.associateBy { it.section }
+                return HomeLayout(defaultEntries().map { old[it.section] ?: it })
+            }
             // Новые блоки, появившиеся после сохранения настроек, добавляем в конец.
             return HomeLayout(parsed + HomeSection.entries.filter { it !in known }.map { HomeSectionEntry(it) })
         }

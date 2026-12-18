@@ -139,11 +139,14 @@ internal fun FullPlayerTrackInfo(
     animateTitle: Boolean = false,
     titleSize: TextUnit = 22.sp,
     artistSize: TextUnit = 15.sp,
+    titleLines: Int = 1,
+    singleArtistLine: Boolean = false,
 ) {
     Column(modifier) {
         val titleStyle = MaterialTheme.typography.titleLarge.copy(
             fontWeight = FontWeight.Bold,
-            fontSize = titleSize
+            fontSize = titleSize,
+            lineHeight = if (titleLines > 1) titleSize * 1.15f else MaterialTheme.typography.titleLarge.lineHeight,
         )
         if (animateTitle) {
             BouncingMarqueeText(
@@ -155,7 +158,7 @@ internal fun FullPlayerTrackInfo(
             Text(
                 text = state.trackTitle,
                 style = titleStyle,
-                maxLines = 1,
+                maxLines = titleLines,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -171,13 +174,13 @@ internal fun FullPlayerTrackInfo(
         val separatorStyle = artistStyle.copy(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (displayArtists.isEmpty()) {
+        if (displayArtists.isEmpty() || (singleArtistLine && onOpenArtist == null)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "Яндекс Музыка",
+                    text = if (displayArtists.isEmpty()) "Яндекс Музыка" else displayArtists.joinToString { it.name },
                     modifier = Modifier.weight(1f, fill = false),
                     style = artistStyle,
                     maxLines = 1,

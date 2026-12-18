@@ -52,6 +52,7 @@ import io.github.audiz.settings.interfaceModes
 import kotlin.math.roundToInt
 
 internal enum class SettingsBlock {
+    Services,
     Controls,
     RecordToDisk,
     Equalizer,
@@ -78,11 +79,13 @@ internal enum class SettingsBlock {
     Youtube,
     Deezer,
     SoundCloud,
+    Spotify,
     RuTracker;
 
     @Composable
     fun Content(state: SettingsState, actions: SettingsActions) {
         when (this) {
+            Services -> ServiceSettings(actions.onServicesChanged)
             Controls -> org.trnx.music.handheld.HandheldSettings()
             RecordToDisk -> RecordToDiskSettings(state, actions)
             Equalizer -> EqualizerSettings(actions)
@@ -107,11 +110,14 @@ internal enum class SettingsBlock {
             HomeFreshSource -> HomeFreshSourceSettings(state, actions)
             FckCensor -> FckCensorSettings(state, actions)
             Youtube -> {
-                YoutubeEngineSettings()
-                YtmAccountBlock()
+                if (io.github.audiz.search.SearchSource.YOUTUBE_VIDEO in io.github.audiz.search.MusicServices.enabled)
+                    YoutubeEngineSettings()
+                if (io.github.audiz.search.SearchSource.YOUTUBE_MUSIC in io.github.audiz.search.MusicServices.enabled)
+                    YtmAccountBlock(actions.onYoutubeLogout)
             }
             Deezer -> DeezerAccountBlock()
-            SoundCloud -> SoundCloudSettings()
+            SoundCloud -> SoundCloudSettings(actions.onCloudChanged)
+            Spotify -> SpotifyAccountBlock()
             RuTracker -> RuTrackerAccountBlock(actions.onRuTrackerReady)
         }
     }

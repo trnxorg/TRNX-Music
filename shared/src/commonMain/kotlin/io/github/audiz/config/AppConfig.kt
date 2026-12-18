@@ -1,6 +1,7 @@
 package io.github.audiz
 
 object AppConfigKeys {
+    const val DISABLED_SERVICES = "disabled_services"
     const val STAR_PROMPT_STATE = "star_prompt_state"
     // Preserve the mode selected before switching to the bundled database.
     const val AI_FILTER_MODE = "slopless_mode"
@@ -44,6 +45,7 @@ object AppConfigKeys {
     const val HOME_QUICK_PINNED_COVER = "home_quick_pinned_cover"
     const val HOME_SECONDARY_PINNED_COVER = "home_secondary_pinned_cover"
     const val HOME_LAYOUT = "home_layout"
+    const val HOME_MIXES = "home_mixes"
     const val HOME_FRESH_SOURCE = "home_fresh_source"
     const val EQ_ENABLED = "eq_enabled"
     const val EQ_HPF = "eq_hpf"

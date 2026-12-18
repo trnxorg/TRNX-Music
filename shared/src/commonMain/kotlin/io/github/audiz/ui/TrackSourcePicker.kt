@@ -148,7 +148,8 @@ internal fun TrackSourcePickerDialog(
                     }
 
 
-                    if (artist.isNotEmpty() && io.github.audiz.getPlatform().name.startsWith("Android")) {
+                    if (io.github.audiz.search.MusicServices.current.torrents && artist.isNotEmpty() &&
+                        io.github.audiz.getPlatform().name.startsWith("Android")) {
                         androidx.compose.runtime.key(track.id) {
                             ArtistReleases(track, artist, search, picker)
                         }

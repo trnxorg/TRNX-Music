@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import io.github.audiz.models.ChartPositionInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.isLocalTrackId
+import io.github.audiz.search.spotifyTrackId
 import io.github.audiz.LocalAudioFileInfo
 import io.github.audiz.DispatcherIO
 import io.github.audiz.inspectLocalAudioFile
@@ -110,6 +111,7 @@ internal fun PlaylistTrackRow(
     modifier: Modifier = Modifier,
     onAlbumClick: ((albumId: Long, albumTitle: String) -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
+    compact: Boolean = false,
 ) {
     val toggleLikeFromLocal = LocalToggleTrackLike.current
     val resolvedToggleLike = onToggleLike ?: if (toggleLikeFromLocal != null && track.favoriteId() != null) {
@@ -126,6 +128,7 @@ internal fun PlaylistTrackRow(
         bottomEnd = if (isLast) corner else 0.dp,
     )
     val title = track.title.ifBlank { "Без названия" }
+    val spotify = spotifyTrackId(track.id) != null
     val cloud = if (SoundCloud.id(track.id) != null) SoundCloud.row(track.id) else null
     val album = listOfNotNull(cloud?.subtitle, track.albums.firstOrNull()?.title?.takeIf(String::isNotBlank))
         .joinToString(" · ")
@@ -156,15 +159,20 @@ internal fun PlaylistTrackRow(
                 .background(if (isActive) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
                 .then(if (focused) Modifier.border(2.dp, colors.primary, shape) else Modifier)
                 .then(playbackModifier)
-                .padding(start = if (leadingContent != null) 4.dp else 12.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
-                .heightIn(min = 54.dp),
+                .padding(start = if (leadingContent != null) 4.dp else 12.dp, end = 2.dp)
+                .padding(vertical = if (compact) 3.dp else 8.dp)
+                .heightIn(min = if (compact) 44.dp else 54.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             leadingContent?.invoke()
             PlaylistTrackThumbnail(
                 track = track,
                 loadThumbnail = loadThumbnail,
-                displaySize = if (narrow) 44.dp else 52.dp,
+                displaySize = when {
+                    compact -> 40.dp
+                    narrow -> 44.dp
+                    else -> 52.dp
+                },
                 isLiked = isLiked,
                 isInPlaylist = isInPlaylist,
             )
@@ -179,6 +187,7 @@ internal fun PlaylistTrackRow(
                         if (chartPosition != null) {
                             ChartPositionBadge(chartPosition)
                         }
+                        if (spotify) Icon(SpotifyIcon, "Spotify", Modifier.size(16.dp), tint = colors.primary)
                         Text(
                             text = title,
                             modifier = Modifier.weight(1f, fill = false),
@@ -243,16 +252,16 @@ internal fun PlaylistTrackRow(
                             menuState = trackMenu,
                             cloudId = SoundCloud.selected(track.id),
                             onRadio = radio?.let { open -> { open(track.id, track.title) } },
-                            onAddToPlaylist = onAddToPlaylist,
-                            onQueue = onQueue,
-                            onRemove = onRemove,
+                            onAddToPlaylist = onAddToPlaylist.takeUnless { spotify },
+                            onQueue = onQueue.takeUnless { spotify },
+                            onRemove = onRemove.takeUnless { spotify },
                             isLiked = isLiked,
                             onToggleLike = resolvedToggleLike,
-                            extraMenuItems = extraMenuItems,
-                            onChooseSource = if (isLocalTrackId(track.id)) null else {
+                            extraMenuItems = extraMenuItems.takeUnless { spotify },
+                            onChooseSource = if (spotify || isLocalTrackId(track.id)) null else {
                                 { showVersions(track) }
                             },
-                            onDownload = if (isLocalTrackId(track.id)) null else onDownload,
+                            onDownload = if (spotify || isLocalTrackId(track.id)) null else onDownload,
                             onShowProperties = localFilePath?.let { { showFileProperties = true } },
                         )
                     }

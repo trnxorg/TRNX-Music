@@ -2,6 +2,7 @@ package io.github.audiz.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.view.ViewGroup.LayoutParams
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -160,6 +161,8 @@ actual fun WebLoginDialog(
                         cm.setAcceptCookie(true)
                         // A login must not clear unrelated accounts in the shared cookie store.
                         WebView(ctx).apply {
+                            // Keep the browser viewport independent of the page's intrinsic height.
+                            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             if (target == WebLoginTarget.SOUNDCLOUD) {

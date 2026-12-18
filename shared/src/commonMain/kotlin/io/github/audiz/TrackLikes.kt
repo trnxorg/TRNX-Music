@@ -5,11 +5,13 @@ import io.github.audiz.fckcensor.YtmCatalog
 import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.isLocalTrackId
+import io.github.audiz.search.spotifyLikes
+import io.github.audiz.search.spotifyTrackId
 import io.github.audiz.soundcloud.CloudLikes
 import io.github.audiz.soundcloud.SoundCloud
 
 // Likes belong to the catalogue entry, even when the user chose different audio.
-internal enum class TrackLikeSource { YANDEX, DEEZER, YOUTUBE, SOUNDCLOUD }
+internal enum class TrackLikeSource { YANDEX, DEEZER, YOUTUBE, SOUNDCLOUD, SPOTIFY }
 
 internal fun trackLikeSource(id: String?): TrackLikeSource? = when {
     id.isNullOrBlank() || isLocalTrackId(id) -> null
@@ -17,6 +19,7 @@ internal fun trackLikeSource(id: String?): TrackLikeSource? = when {
     DeezerClient.deezerIdOf(id) != null -> TrackLikeSource.DEEZER
     YtmCatalog.videoIdOf(id) != null -> TrackLikeSource.YOUTUBE
     SoundCloud.id(id) != null -> TrackLikeSource.SOUNDCLOUD
+    spotifyTrackId(id) != null -> TrackLikeSource.SPOTIFY
     else -> null
 }
 
@@ -34,6 +37,7 @@ internal inline fun isTrackFavorite(id: String?, yandex: (String) -> Boolean): B
         TrackLikeSource.DEEZER -> DeezerLikesStore.isTrackLiked(id)
         TrackLikeSource.YOUTUBE -> YtmLikesStore.isTrackLiked(id)
         TrackLikeSource.SOUNDCLOUD -> CloudLikes.liked(id)
+        TrackLikeSource.SPOTIFY -> spotifyLikes.liked(id)
         null -> false
     }
 }
@@ -50,6 +54,7 @@ internal fun catalogLikeCover(id: String): String? = when (trackLikeSource(id)) 
         YtmLikesStore.tracks.firstOrNull { it.videoId == key }?.coverUrl
     }
     TrackLikeSource.SOUNDCLOUD -> CloudLikes.tracks.firstOrNull { it.id == id }?.coverUri
+    TrackLikeSource.SPOTIFY -> spotifyLikes.tracks.firstOrNull { it.id == id }?.coverUri
     else -> null
 }?.takeIf { it.isNotBlank() }
 

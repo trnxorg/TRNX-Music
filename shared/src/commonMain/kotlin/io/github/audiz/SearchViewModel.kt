@@ -4,6 +4,8 @@ import io.github.audiz.soundcloud.SoundCloud
 import io.github.audiz.soundcloud.CloudSave
 import io.github.audiz.soundcloud.CloudLikes
 import io.github.audiz.fckcensor.YtmCatalog
+import io.github.audiz.fckcensor.DeezerGateway
+import io.github.audiz.search.HomeMix
 import io.github.audiz.fckcensor.YtmDiscovery
 import kotlin.concurrent.Volatile
 import androidx.compose.runtime.*
@@ -77,6 +79,11 @@ import io.github.audiz.tracklist.TrackListSortField
 import io.github.audiz.util.AppLogger
 import io.github.audiz.search.PlaylistTrackIndex
 import io.github.audiz.search.SearchSource
+import io.github.audiz.search.MusicServices
+import io.github.audiz.search.SpotifyEntry
+import io.github.audiz.search.SpotifyRow
+import io.github.audiz.search.spotifyTrackId
+import io.github.audiz.search.spotifyLikes
 import io.github.audiz.search.musicAlbumDetails
 import io.github.audiz.search.SearchTarget
 import io.github.audiz.search.SearchFilter
@@ -766,6 +773,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 durationMs = track.durationMs, coverUrl = track.coverUri, albumTitle = album?.title,
             ))
             TrackLikeSource.SOUNDCLOUD -> CloudLikes.toggle(track.copy(id = id))
+            TrackLikeSource.SPOTIFY -> spotifyLikes.toggle(track)
             TrackLikeSource.YANDEX -> playlistManager.toggleLike(id, album?.id)
             null -> return
         }
@@ -816,7 +824,8 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         val filePath = withContext(DispatcherIO) {
             sequenceOf(playingFilePath, track.realId, track.id)
                 .filterNotNull()
-                .filter(::isLocalTrackId)
+                // Keep this a lambda. D8 gives the callable reference and a desugared lambda the same name.
+                .filter { isLocalTrackId(it) }
                 .map { resolveLocalPath(it.removePrefix("local:")) }
                 .firstOrNull(::localFileExists)
                 ?: sequenceOf(track.artists.joinToString { it.name }, track.artists.firstOrNull()?.name.orEmpty())
@@ -1194,7 +1203,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         getSelectedQuality = { settingsManager.selectedQuality },
         isRecordToDisk = { downloadManager.isRecordToDiskActive },
         onTrackSavedToDisk = { downloadManager.incrementDownloadVersion() },
-        onPlaybackConfirmed = { trackId -> recentPlaybackHistory.record(trackId) },
+        onPlaybackConfirmed = { trackId ->
+            recentPlaybackHistory.record(trackId)
+            extendFlowIfNeeded(trackId)
+        },
         onTrackStarted = { trackId, title, artist, cover, isWave, source ->
             if (source == TrackPlaySource.NEXT && isTracksListVisible && !isPreviewingTrackList) {
                 requestScrollToPlayingTrack(trackId)
@@ -1265,25 +1277,30 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         coordinator.deezerRestoreHandler = handler@{ session, wasVisible ->
             when {
                 session.type == LastPlaybackType.ARTIST && SoundCloud.id(session.artistId) != null -> {
+                    if (SearchSource.SOUNDCLOUD !in MusicServices.enabled) return@handler true
                     loadSoundCloudCollection(SoundCloud.id(session.artistId)!!, false, session.artistName, wasVisible)
                     true
                 }
                 session.type == LastPlaybackType.ALBUM && session.uuid?.startsWith("yt:") == true -> {
+                    if (SearchSource.YOUTUBE_MUSIC !in MusicServices.enabled) return@handler true
                     openYoutubeList(session.uuid!!, session.title.orEmpty(), wasVisible)
                     true
                 }
                 session.type == LastPlaybackType.ALBUM && SoundCloud.albumId(session.albumId ?: 0L) != null -> {
+                    if (SearchSource.SOUNDCLOUD !in MusicServices.enabled) return@handler true
                     loadSoundCloudCollection(SoundCloud.albumId(session.albumId!!)!!, true, session.title, wasVisible)
                     true
                 }
                 session.type == LastPlaybackType.ARTIST &&
                     session.artistId?.startsWith(DeezerClient.ID_PREFIX) == true -> {
+                    if (SearchSource.DEEZER !in MusicServices.current) return@handler true
                     val dzId = DeezerClient.deezerIdOf(session.artistId!!) ?: return@handler false
                     loadDeezerArtist(dzId, session.artistName ?: session.title, showList = wasVisible)
                     true
                 }
                 session.type == LastPlaybackType.ARTIST &&
                     session.artistId?.startsWith("ytm:") == true -> {
+                    if (SearchSource.YOUTUBE_MUSIC !in MusicServices.current) return@handler true
                     loadYtmArtist(
                         session.artistId!!.removePrefix("ytm:"),
                         session.artistName ?: session.title,
@@ -1293,12 +1310,14 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 }
                 session.type == LastPlaybackType.ALBUM &&
                     YtmLikesStore.isYtmMarker(session.albumId ?: 0L) -> {
+                    if (SearchSource.YOUTUBE_MUSIC !in MusicServices.current) return@handler true
                     val browseId = YtmLikesStore.browseIdOfMarker(session.albumId!!)
                         ?: return@handler false
                     loadYtmAlbumTracks(browseId, session.title ?: "YouTube Music", showList = wasVisible)
                     true
                 }
                 session.type == LastPlaybackType.ALBUM && (session.albumId ?: 0L) < 0L -> {
+                    if (SearchSource.DEEZER !in MusicServices.current) return@handler true
                     loadDeezerAlbumTracks(-(session.albumId!!), session.title ?: "Deezer", showList = wasVisible)
                     true
                 }
@@ -1353,10 +1372,16 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
 
     val showingFavoriteTracks get() = !isShowingWaveQueue && currentScreenTitle == "Мне нравится" && likesTab == 0
 
+    // Spotify owns playback. Its bookmarks belong to the visible list only, never the
+    // Media3 queue, the Yandex playlist or a bulk download.
+    private val spotifyFavorites get() = if (SpotifyEntry.enabled && SpotifyEntry.client != null)
+        spotifyLikes.tracks else emptyList()
+    internal val favoriteCatalogCount get() = catalogLikedFullTracks.size + spotifyFavorites.size
+
     val displayedTracks: List<FullTrackInfo> by derivedStateOf {
         when {
             isShowingWaveQueue -> waveTracks.toList()
-            showingFavoriteTracks -> combineFavorites(catalogLikedFullTracks, loadedTracks)
+            showingFavoriteTracks -> combineFavorites(spotifyFavorites, catalogLikedFullTracks, loadedTracks)
             else -> loadedTracks.toList()
         }
     }
@@ -1648,6 +1673,11 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     private fun restoreLastPlaybackSession() {
         try {
             val session = playbackSessionManager.loadSession()
+            // A personal feed changes between sessions. Only ask for it on explicit selection.
+            if (HomeMix.fromKey(session?.uuid) != null) {
+                isTracksListVisible = false
+                return
+            }
             val wasTracksListVisible = loadAppConfig(AppConfigKeys.TRACKS_LIST_VISIBLE) == "true"
             val savedWaveStyle = waveManager.loadSavedWaveStyle()
 
@@ -1682,6 +1712,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     }
 
     fun resumeLastSession(session: LastPlaybackSession) {
+        HomeMix.fromKey(session.uuid)?.let {
+            recommendations.load(it, preview = true)
+            return
+        }
         if (session.type == LastPlaybackType.WAVE) {
             if (waveManager.waveTracks.isNotEmpty()) {
                 playWaveTrack(waveManager.waveCurrentIndex)
@@ -2051,8 +2085,17 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         highlightTrack(track.id)
     }
 
+    internal var spotifyQuery by mutableStateOf<String?>(null)
+        private set
+
     fun performSearch() {
         val query = searchQuery.trim()
+        if (searchTarget.source == SearchSource.SPOTIFY) {
+            cancelSearch()
+            errorMessage = null
+            spotifyQuery = query.takeIf { it.isNotBlank() }
+            return
+        }
         if (query.isBlank() || query == activeSearchQuery) return
 
         cancelSearch()
@@ -2080,32 +2123,29 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                     searchResult = YandexMusicResponse(result = SearchResult(text = query, results = localResults))
                 }
 
-                if (currentAccessToken.isBlank()) {
-                    if (localResults.isEmpty()) errorMessage = "На устройстве ничего не найдено."
-                    return@launchSafe
-                }
-
                 val onlineResult = withContext(DispatcherIO) {
-                    try {
+                    if (currentAccessToken.isBlank()) {
+                        val rows = repository.searchFull(query, "all", pageSize = 20)
+                        YandexMusicResponse(result = SearchResult(text = query, results = rows))
+                    } else {
                         repository.searchInstant(query)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
                     }
                 }
-                val result = onlineResult?.result
+                if (!isActive) return@launchSafe
+                val result = onlineResult.result
                 if (result != null) {
+                    val localIds = localResults.mapNotNull { it.track?.id?.removePrefix("local:") }.toSet()
                     searchResult = onlineResult.copy(
-                        result = result.copy(text = query, results = localResults + result.results)
+                        result = result.copy(text = query, results = localResults +
+                            result.results.filterNot { it.track?.id in localIds })
                     )
-                } else if (localResults.isEmpty()) {
-                    errorMessage = "На устройстве ничего не найдено. Поиск в Яндекс Музыке недоступен."
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errorMessage = e.message ?: e.toString()
+                if (!isActive) return@launchSafe
+                if (searchResult == null) searchResult = YandexMusicResponse(result = SearchResult(text = query))
+                errorMessage = e.message ?: "Не удалось выполнить поиск"
                 AppLogger.e("SearchViewModel", "Ошибка поиска: ${e.message}")
             } finally {
                 if (isActive) activeSearchQuery = null
@@ -2114,6 +2154,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     }
 
     private fun cancelSearch() {
+        spotifyQuery = null
         activeSearchQuery = null
         searchJob?.cancel()
         searchJob = null
@@ -2196,11 +2237,21 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
 
     internal val versionSearch = io.github.audiz.search.VersionSearch(repository) { selectedQuality }
 
-    internal var searchTarget by mutableStateOf(SearchTarget())
+    internal var searchTarget by mutableStateOf(SearchTarget(MusicServices.enabled.first()))
         private set
 
+    internal fun onServicesChanged() {
+        HomeMix.entries.filterNot { it.source in MusicServices.enabled }.forEach(recommendations::clearSelection)
+        if (searchTarget.source !in MusicServices.enabled) {
+            // Switching preferences must never re-submit the query to a different provider.
+            clearSearch()
+            searchTarget = SearchTarget(MusicServices.enabled.first())
+        }
+        if (!MusicServices.current.torrents) trackers.close()
+    }
+
     internal fun selectSearchSource(source: SearchSource) {
-        if (source != searchTarget.source) changeSearchTarget(SearchTarget(source))
+        if (source != searchTarget.source && source in MusicServices.enabled) changeSearchTarget(SearchTarget(source))
     }
 
     internal fun selectSearchFilter(filter: SearchFilter) {
@@ -2249,6 +2300,77 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         val key = playlist.playlistUuid
         if (key?.startsWith("yt:browse:") == true) openYoutubeList(key, playlist.title)
         else loadPlaylist(playlist)
+    }
+
+    internal val recommendations = io.github.audiz.search.HomeRecommendations(
+        scope = viewModelScope,
+        fromYoutube = { it.toFullTrackInfo() },
+        fromDeezer = { it.toFullTrackInfo() },
+        onMessage = ::showMessage,
+        onTracks = ::showMix,
+    )
+
+    private var flowRefill: Job? = null
+
+    private fun extendFlowIfNeeded(id: String) {
+        if (playbackSessionManager.currentSession?.uuid != HomeMix.FLOW.key ||
+            SearchSource.DEEZER !in MusicServices.enabled || flowRefill?.isActive == true) return
+        val queue = trackListNavigation.active
+        val index = queue.loadedTracks.indexOfFirst { it.id == id }
+        if (index < 0 || queue.loadedTracks.lastIndex - index > 2) return
+        flowRefill = viewModelScope.launch {
+            try {
+                val next = withContext(DispatcherIO) { DeezerGateway.flow().map { it.toFullTrackInfo() } }
+                if (queue !== trackListNavigation.active || playbackSessionManager.currentSession?.uuid != HomeMix.FLOW.key ||
+                    SearchSource.DEEZER !in MusicServices.enabled) return@launch
+                val existing = queue.loadedTracks.mapTo(mutableSetOf()) { it.id }
+                val fresh = next.filterNot { it.id in existing }
+                if (fresh.isNotEmpty()) {
+                    registerCatalogTracks(fresh)
+                    queue.appendCustomTracks(fresh)
+                    playbackManager.refreshUpNextPreload()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Retry only when a different track starts. A failed refill must not stop playback.
+            }
+        }
+    }
+
+    internal fun playHomeWave() {
+        recommendations.cancel()
+        if (isWaveMode && currentWaveTrack != null) togglePlayPauseWave()
+        else if (currentWaveSeeds.isNotEmpty()) startThematicWave(currentWaveTitle, currentWaveSeeds)
+        else resetToDefaultWave()
+    }
+
+    internal fun openHomeMix(mix: HomeMix, preview: Boolean = false) {
+        val session = playbackSessionManager.currentSession
+        if (!isWaveMode && hasPlaybackQueue && playerTrackId != null &&
+            session?.uuid == mix.key && session.title == recommendations.title(mix)) {
+            recommendations.cancel()
+            if (preview) openQueueView() else togglePlayPause()
+        } else {
+            recommendations.load(mix, preview)
+        }
+    }
+
+    internal fun showMix(mix: HomeMix, tracks: List<FullTrackInfo>, play: FullTrackInfo?) {
+        if (tracks.isEmpty() || mix.source !in MusicServices.enabled) return
+        registerCatalogTracks(tracks)
+        artistAlbums.clear()
+        artistAlbumsArtistId = null
+        openedYtmArtist = null
+        openedDeezerArtist = null
+        openedAlbum = null
+        val title = recommendations.title(mix)
+        val session = LastPlaybackSession(type = LastPlaybackType.ALBUM, uuid = mix.key, title = title)
+        browseTrackList(session) { it.loadCustomTracks(tracks, title) }
+        if (play != null) {
+            playTrackFromDisplayedList(play.id, play.title, play.artists.joinToString { it.name })
+            isTracksListVisible = false
+        }
     }
 
     private fun openYoutubeList(key: String, title: String, showList: Boolean = true) {
@@ -2673,7 +2795,28 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         coordinator.tracksListOrigin = if (searchResult != null) TracksListOrigin.SEARCH else origin
     }
 
+    private var spotifyFavoriteJob: Job? = null
+
     fun playTrackFromDisplayedList(trackId: String, trackTitle: String, artistName: String) {
+        spotifyFavoriteJob?.cancel()
+        val spotifyId = spotifyTrackId(trackId)
+        if (spotifyId != null) {
+            val client = SpotifyEntry.client?.takeIf { SpotifyEntry.enabled } ?: return
+            if (SpotifyEntry.signedIn == false) return showMessage("Войдите в Spotify в настройках аккаунтов.")
+            val row = SpotifyRow("track", spotifyId, trackTitle, artistName, catalogLikeCover(trackId))
+            spotifyFavoriteJob = launchSafe {
+                SpotifyEntry.message = null
+                try {
+                    client.select(row.uri, null, row)
+                    SpotifyEntry.message?.let(::showMessage)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    showMessage(e.message ?: "Не удалось включить трек Spotify.")
+                }
+            }
+            return
+        }
         if (trackListNavigation.isPreview) {
             val previousQueue = trackListNavigation.active
             val session = trackListNavigation.selectTrack()

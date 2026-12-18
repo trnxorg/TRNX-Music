@@ -79,7 +79,9 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
         path: String, vararg params: Pair<String, String?>, optional: Boolean = false,
     ): String {
         val base = requireNotNull(apiUrl(if (path.startsWith("https://")) path else "https://$API/$path"))
-        val privateRequest = path == "me" || path.endsWith("/download")
+        val personal = path == "mixed-selections" || path.startsWith("system-playlists/") ||
+            (path == "resolve" && params.any { it.second?.startsWith("https://soundcloud.com/discover/sets/") == true })
+        val privateRequest = path == "me" || path.endsWith("/download") || personal
         // Only /me can decide whether the WebView session is still valid.
         // Rechecking it must work even after the same cookie was rejected.
         var token = if (path == "me") session() else login.active()
@@ -106,8 +108,9 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
                     key = clientId(key)
                     refreshed = true
                 }
-                optional && status in listOf(401, 403, 404) -> return "{}"
+                optional && (status == 404 || (!personal && status in listOf(401, 403))) -> return "{}"
                 status == 401 && privateRequest -> {
+                    if (personal) error("Проверьте вход в SoundCloud")
                     if (path == "me") login.rejected(checkNotNull(token))
                     error(if (path == "me") "Сайт открыт, но SoundCloud не подтвердил вход. Проверьте аккаунт в браузере."
                         else "SoundCloud не разрешил скачать оригинал. Проверьте вход.")
@@ -183,6 +186,39 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
     private suspend fun trackDetails(ids: List<Long>) =
         JSONArray(api("tracks", "ids" to ids.joinToString(","))).objects()
 
+    override suspend fun mixes() = io {
+        val home = JSONObject(api("mixed-selections", "limit" to "30", "linked_partitioning" to "1"))
+        SoundCloudProtocol.mixes(home)
+    }
+
+    override suspend fun recommendations(daily: Boolean, urn: String?): List<CloudTrack> = io {
+        val feed = if (daily) "new-for-you" else "weekly"
+        val set = if (urn == null) {
+            val user = JSONObject(api("me"))
+            val permalink = user.getString("permalink")
+            require(permalink.matches(Regex("[a-zA-Z0-9_-]+")))
+            val link = "https://soundcloud.com/discover/sets/$feed::$permalink"
+            val resolved = JSONObject(api("resolve", "url" to link, optional = true))
+            if (SoundCloudProtocol.mixType(resolved.optString("urn")) == feed && resolved.has("tracks")) resolved
+            else {
+                val id = user.getLong("id")
+                JSONObject(api("system-playlists/soundcloud:system-playlists:$feed:$id", optional = true))
+            }
+        } else {
+            require(SoundCloudProtocol.mixType(urn) != null)
+            JSONObject(api("system-playlists/$urn"))
+        }
+        if (urn == null && SoundCloudProtocol.mixType(set.optString("urn")) != feed) return@io emptyList()
+        playlistRows(set).mapNotNull(SoundCloudProtocol::track).distinctBy { it.track.id }
+    }
+
+    private suspend fun playlistRows(set: JSONObject): List<JSONObject> {
+        val entries = set.optJSONArray("tracks").objects()
+        val missing = entries.filterNot { it.has("media") }.map { it.optLong("id") }.filter { it > 0 }
+        val details = missing.distinct().chunked(40).flatMap { trackDetails(it) }.associateBy { it.optLong("id") }
+        return entries.map { details[it.optLong("id")] ?: it }
+    }
+
     override suspend fun collection(id: Long, album: Boolean): CloudResults = io {
         require(id > 0)
         if (!album) {
@@ -192,10 +228,7 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
             return@io CloudResults(songs, title = user.await())
         }
         val set = JSONObject(api("playlists/$id"))
-        val entries = set.optJSONArray("tracks").objects()
-        val missing = entries.filterNot { it.has("media") }.map { it.optLong("id") }.filter { it > 0 }
-        val details = missing.distinct().chunked(40).flatMap { trackDetails(it) }.associateBy { it.optLong("id") }
-        val rows = entries.map { details[it.optLong("id")] ?: it }
+        val rows = playlistRows(set)
         // Only on opening a release. Never fan out a request per song in search or playlists.
         val duplicates = if (set.optBoolean("is_album") || set.optString("set_type") == "album") {
             rows.mapNotNull(SoundCloudProtocol::duplicateQuery).distinct().take(2).associateWith { q ->

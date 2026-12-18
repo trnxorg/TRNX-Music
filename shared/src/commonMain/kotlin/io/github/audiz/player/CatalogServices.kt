@@ -14,17 +14,19 @@ import io.github.audiz.fckcensor.YtmDeviceAuth
 import io.github.audiz.fckcensor.YtmFallback
 import io.github.audiz.loadAppConfig
 import io.github.audiz.saveAppConfig
+import androidx.compose.runtime.snapshotFlow
+import io.github.audiz.search.MusicServices
+import io.github.audiz.search.SearchSource
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 internal fun startCatalogServices(scope: CoroutineScope, repository: MusicRepository) {
     installYouTubeAccount()
-    UncensorSources.startListRefresh(scope)
     DeezerLikesStore.init()
     YtmLikesStore.init()
-    scope.launch { runCatching { DeezerLikesStore.repairBlankMetadata() } }
-    scope.launch { runCatching { DeezerLikesStore.repairBlankArtistPictures() } }
     YtmFallback.cacheStore = object : YtmFallback.CacheStore {
         override fun loadRaw(): String? = loadAppConfig(AppConfigKeys.YTM_RESOLVE_CACHE)
         override fun saveRaw(raw: String) = saveAppConfig(AppConfigKeys.YTM_RESOLVE_CACHE, raw)
@@ -35,7 +37,17 @@ internal fun startCatalogServices(scope: CoroutineScope, repository: MusicReposi
             saveAppConfig(AppConfigKeys.DZ_ARL, arl.orEmpty())
         }
     }
-    scope.launch { runCatching { DeezerGateway.restoreSession() } }
+    scope.launch {
+        snapshotFlow { SearchSource.DEEZER in MusicServices.current }.collectLatest { enabled ->
+            if (enabled) coroutineScope {
+                launch { runCatching { DeezerGateway.restoreSession() } }
+                launch { runCatching { DeezerLikesStore.repairBlankMetadata() } }
+                launch { runCatching { DeezerLikesStore.repairBlankArtistPictures() } }
+            }
+        }
+    }
+    if (SearchSource.YOUTUBE_MUSIC in MusicServices.current || SearchSource.YOUTUBE_VIDEO in MusicServices.current)
+        UncensorSources.startListRefresh(scope)
     startCommunityDatabases(scope, repository)
 }
 

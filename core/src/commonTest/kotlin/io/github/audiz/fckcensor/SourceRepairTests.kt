@@ -26,6 +26,36 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SourceRepairTests {
+    @Test
+    fun pirateBayOnlyAcceptsMusicAndLosslessWithValidHashes() {
+        val hash = "ABCDEF0123456789".repeat(2) + "01020304"
+        val rows = TorrentSearch.parsePirateBay("""[
+            {"category":"104","name":"Album","info_hash":"$hash","size":"4300000000","seeders":"71"},
+            {"category":101,"name":"Song","info_hash":"${"b".repeat(40)}","seeders":6},
+            {"category":102,"name":"Book","info_hash":"$hash"},
+            {"category":101,"name":"Empty","info_hash":"${"0".repeat(40)}"},
+            {"category":101,"name":"Bad","info_hash":"${"x".repeat(40)}"},
+            {"name":"No results returned","id":"0"},null
+        ]""")
+        assertEquals(listOf("Album", "Song"), rows.map { it.title })
+        assertEquals(4_300_000_000L, rows.first().sizeBytes)
+        assertEquals(71, rows.first().seeds)
+        assertEquals(hash.lowercase(), rows.first().infoHash)
+        assertTrue(rows.first().magnet.startsWith("magnet:?xt=urn:btih:${hash.lowercase()}"))
+    }
+
+    @Test
+    fun rarbgParsesMusicRowsAndIgnoresOtherCategories() {
+        val hash = "abcd".repeat(10)
+        val rows = TorrentSearch.parseRarbg("""{"results":[
+            {"n":"Альбом","c":"Music","h":"$hash","s":1001,"se":5},
+            {"n":"Video","c":"Movies","h":"$hash"},
+            {"n":"Broken","c":"Music","h":null}
+        ]}""")
+        assertEquals(TorrentSearch.Result("Альбом", hash, 1001L, 5, "TheRARBG"), rows.single())
+        assertTrue(TorrentSearch.parseRarbg("""{"results":[]}""").isEmpty())
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
@@ -134,23 +164,6 @@ class SourceRepairTests {
         ).jsonObject
         assertNull(DeezerGateway.gatewayError(empty))
         assertTrue(DeezerGateway.gatewayError(objectError)?.contains("bad token") == true)
-    }
-
-    @Test
-    fun torrent1337ParserSupportsMultilineHtmlAndActualMirror() {
-        val html = """
-            <td class="coll-1 name">
-              <a href="/sub/20/"><span>MP3</span></a>
-              <a href="/torrent/123/Album/">Artist — Album [FLAC]</a>
-              <td class="coll-2 seeds">42</td>
-              <td class="coll-3 size">700.0 MB</td>
-            </td>
-        """.trimIndent()
-        val rows = TorrentSearch.parse1337xList(html, "https://x1337x.ws/")
-        assertEquals(1, rows.size)
-        assertEquals("https://x1337x.ws/torrent/123/Album/", rows.single().second)
-        assertEquals(42, rows.single().first.seeds)
-        assertEquals(700L * 1024L * 1024L, rows.single().first.sizeBytes)
     }
 
     @Test
@@ -395,32 +408,6 @@ class SourceRepairTests {
         assertEquals("HTTP 403 (Cloudflare)", cloudflare)
         assertFalse("box-sizing" in cloudflare)
         assertEquals("HTTP 402: шлюз требует оплату", TorrentSearch.httpErrorSummary(402, "{\"error\":\"Payment required\"}"))
-    }
-
-    @Test
-    fun torrent1337ParserHandlesCellsEntitiesAndNestedTitleMarkup() {
-        val html = """
-            <table><tr>
-              <td data-kind="audio" class="name coll-1">
-                <a class="icon" href="/sub/20/"><i>MP3</i></a>
-                <a title='Album' href='/torrent/987/Artist-Album/'><span>Artist &amp; &#x41;lbum</span> [FLAC]</a>
-              </td>
-              <td class="seeds coll-2"><span>1,024</span></td>
-              <td class="coll-3 size">1.5 GiB<span>uploaded</span></td>
-            </tr></table>
-        """.trimIndent()
-        val row = TorrentSearch.parse1337xList(html, "https://x1337x.eu").single()
-        assertEquals("Artist & Album [FLAC]", row.first.title)
-        assertEquals(1024, row.first.seeds)
-        assertEquals(1536L * 1024L * 1024L, row.first.sizeBytes)
-        assertEquals("https://x1337x.eu/torrent/987/Artist-Album/", row.second)
-    }
-
-    @Test
-    fun torrent1337DistinguishesEmptyCatalogFromUnknownPage() {
-        assertTrue(TorrentSearch.isEmpty1337xPage("<table class='table-list'></table>"))
-        assertFalse(TorrentSearch.isEmpty1337xPage("<html><body>Unexpected challenge</body></html>"))
-        assertFalse(TorrentSearch.isEmpty1337xPage("<table class='table-list'><a href='/torrent/1/x/'>X</a></table>"))
     }
 
     @Test

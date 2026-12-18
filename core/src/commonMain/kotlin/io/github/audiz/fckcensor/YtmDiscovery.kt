@@ -42,6 +42,66 @@ object YtmDiscovery {
         return radioTracks(root, id)
     }
 
+    data class Mix(val id: String, val title: String) {
+        val supermix get() = title.lowercase().filter { it.isLetterOrDigit() } in
+            setOf("mysupermix", "мойсупермикс", "супермикс", "супермиксдлявас", "вашсупермикс")
+    }
+
+    private val mixId = Regex("RD[A-Za-z0-9_-]+")
+    internal fun mixes(root: JsonElement): List<Mix> =
+        renderers(root, "musicTwoRowItemRenderer", "musicResponsiveListItemRenderer").mapNotNull { item ->
+            val title = textRuns(item["title"] ?: flexCol(item, 0)).trim()
+            val endpoint = item.child("navigationEndpoint")
+            val id = endpoint?.child("browseEndpoint")?.value("browseId")?.removePrefix("VL")
+                ?: endpoint?.child("watchPlaylistEndpoint")?.value("playlistId")
+                ?: endpoint?.child("watchEndpoint")?.value("playlistId")
+                ?: YtmCatalog.browseIdOf(item, 0)?.removePrefix("VL")
+            if (id == null || !mixId.matches(id) || title.isEmpty()) return@mapNotNull null
+            Mix(id, title)
+        }.distinctBy { it.id }
+
+    suspend fun personalMixes(): List<Mix> {
+        if (!YtmCatalog.isAuthorized) return emptyList()
+        val root = YtmCatalog.discoveryRequest("browse", buildJsonObject {
+            put("browseId", "FEmusic_mixed_for_you")
+        }) ?: error("YouTube Music")
+        return mixes(root)
+    }
+
+    // The personalised playlist can be missing from Mixed for you even when its own page works.
+    // It's a shared catalogue ID. Only the signed-in account supplies the tracks.
+    private const val SUPER_MIX = "RDTMAK5uy_kset8DisdE7LSD4TNjEVvrKRTmG7a56sY"
+
+    suspend fun supermixTracks(): List<YtmTrack> {
+        if (!YtmCatalog.isAuthorized) return emptyList()
+        val page = YtmCatalog.discoveryRequest("browse", buildJsonObject {
+            put("browseId", "VL$SUPER_MIX")
+        }) ?: return emptyList()
+        return parseSupermix(page)
+    }
+
+    internal fun parseSupermix(page: JsonElement): List<YtmTrack> {
+        val header = renderers(page, "musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer")
+            .firstOrNull() ?: return emptyList()
+        if (!Mix(SUPER_MIX, textRuns(header["title"])).supermix) return emptyList()
+        val shelf = renderers(page, "musicPlaylistShelfRenderer").firstOrNull() ?: return emptyList()
+        return renderers(shelf, "musicResponsiveListItemRenderer")
+            .filterNot { it.value("musicItemRendererDisplayPolicy") == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT" }
+            .mapNotNull(YtmCatalog::trackOf)
+            .filter { video.matches(it.videoId) }.distinctBy { it.videoId }
+    }
+
+    suspend fun mixTracks(id: String): List<YtmTrack> {
+        if (!mixId.matches(id) || !YtmCatalog.isAuthorized) return emptyList()
+        val response = YtmCatalog.discoveryRequest("next", buildJsonObject {
+            put("playlistId", id)
+            put("isAudioOnly", true)
+        })
+        val tracks = response?.let { radioTracks(it, "") }.orEmpty()
+        if (tracks.isNotEmpty()) return tracks
+        return YtmCatalog.browsePlaylistTracks("VL$id", 50)
+    }
+
     private fun JsonObject.child(key: String) = this[key] as? JsonObject
     private fun JsonObject.value(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.cover(): String? {

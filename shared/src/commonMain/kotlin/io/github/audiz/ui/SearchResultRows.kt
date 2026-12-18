@@ -195,6 +195,7 @@ internal fun SearchTrackRow(
         isPlaying = state.isPlaying,
         chartPosition = null,
         narrow = narrow,
+        compact = org.trnx.music.handheld.LocalCompactSearch.current,
         onActivate = if (state.isActive) actions.onTogglePlayPause else actions.onPlay,
         onAddToPlaylist = null,
         onQueue = null,

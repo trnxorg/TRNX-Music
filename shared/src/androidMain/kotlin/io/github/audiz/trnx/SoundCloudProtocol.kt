@@ -18,6 +18,26 @@ internal class CloudChoice(
 )
 
 internal object SoundCloudProtocol {
+    private val mixUrn = Regex("soundcloud:system-playlists:(weekly|new-for-you|personalized-tracks|your-moods|artist-stations):[A-Za-z0-9_:-]+")
+    fun mixType(urn: String): String? = mixUrn.matchEntire(urn)?.groupValues?.get(1)
+
+    fun mixes(home: JSONObject): List<CloudMix> =
+        home.optJSONArray("collection").objects()
+            .filterNot { it.optString("title").lowercase() in setOf("recently played", "недавно прослушано") }
+            .flatMap { it.optJSONObject("items")?.optJSONArray("collection").objects() }
+            .mapNotNull { item ->
+                if (item.optString("kind") != "system-playlist") return@mapNotNull null
+                val urn = item.optString("urn")
+                val kind = when (mixType(urn)) {
+                    "personalized-tracks" -> CloudMixKind.RELATED
+                    "your-moods" -> CloudMixKind.MIX
+                    "artist-stations" -> CloudMixKind.STATION
+                    else -> return@mapNotNull null
+                }
+                val title = item.stringOrNull("title")?.removePrefix("Related tracks: ") ?: return@mapNotNull null
+                CloudMix(urn, title, kind)
+            }.distinctBy { it.urn }.sortedBy { it.kind }
+
     const val API = "api-v2.soundcloud.com"
     private val rate = Regex("""(?:^|_)(\d{2,4})k$""")
     private val slug = Regex("[A-Za-z0-9_:-]+")

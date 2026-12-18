@@ -135,6 +135,8 @@ object DeezerGateway {
         val fresh = fetchUserData(clean) ?: return false
         val (userId, userName, license, sessionId) = fresh
         if (userId <= 0L) {
+            // Only a confirmed rejection should invalidate saved credentials.
+            if (sessionStore?.load() == clean) sessionStore?.save(null)
             lastError = "Deezer не принял ARL: сессия анонимная или срок входа истёк"
             CoreLogger.d("DeezerGateway", "ARL не принят: анонимная сессия (userId=$userId)")
             return false
@@ -161,10 +163,7 @@ object DeezerGateway {
     suspend fun restoreSession() {
         if (session != null) return
         val arl = runCatching { sessionStore?.load() }.getOrNull()?.takeIf { it.isNotBlank() } ?: return
-        if (!loginWithArl(arl)) {
-            // ARL протух — чистим, чтобы не долбиться при каждом запуске
-            runCatching { sessionStore?.save(null) }
-        }
+        loginWithArl(arl)
     }
 
     fun logout() {
@@ -356,6 +355,44 @@ object DeezerGateway {
             )
             !apiToken.isNullOrBlank()
         }
+    }
+
+    suspend fun flow(): List<DeezerClient.DeezerTrack> {
+        val account = session ?: return emptyList()
+        repeat(2) { attempt ->
+            if (apiToken.isNullOrBlank() || attempt > 0) {
+                if (!refreshApiToken(account)) return emptyList()
+            }
+            val active = session?.takeIf { it.userId == account.userId } ?: return emptyList()
+            val token = apiToken ?: return emptyList()
+            val response = client.post("$GW_URL?method=radio.getUserRadio&input=3&api_version=1.0&api_token=$token") {
+                header("User-Agent", BROWSER_UA)
+                header("Cookie", gatewayCookie(active.arl, active.sessionId))
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { put("user_id", active.userId.toString()) }.toString())
+            }
+            check(response.status.value in 200..299)
+            val root = json.parseToJsonElement(response.bodyAsText()).jsonObject
+            if (gatewayError(root) == null) return parseFlow(root)
+        }
+        error("Deezer не вернул Flow")
+    }
+
+    internal fun parseFlow(root: JsonObject): List<DeezerClient.DeezerTrack> {
+        val results = root["results"]
+        val data = results as? JsonArray ?: (results as? JsonObject)?.get("data") as? JsonArray
+        return data.orEmpty().filterIsInstance<JsonObject>().mapNotNull { song ->
+            fun value(key: String) = (song[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val cover = value("ALB_PICTURE")?.takeIf { it.matches(Regex("[a-fA-F0-9]{32}")) }
+            DeezerClient.DeezerTrack(
+                id = value("SNG_ID")?.toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null,
+                title = listOfNotNull(value("SNG_TITLE") ?: return@mapNotNull null, value("VERSION")).joinToString(" "),
+                durationSec = value("DURATION")?.toLongOrNull() ?: 0,
+                artistName = value("ART_NAME").orEmpty(),
+                albumTitle = value("ALB_TITLE"),
+                coverUrl = cover?.let { "https://e-cdns-images.dzcdn.net/images/cover/$it/500x500-000000-80-0-0.jpg" },
+            )
+        }.distinctBy { it.id }
     }
 
     /** deezer.pageTrack → DATA (токены трека). null при ошибке/протухшем токене. */

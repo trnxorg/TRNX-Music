@@ -1,12 +1,12 @@
 package io.github.audiz.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -24,24 +24,17 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.audiz.search.SearchSource
+import io.github.audiz.search.MusicServices
+import org.jetbrains.compose.resources.painterResource
+import yandexmusicdownloader.shared.generated.resources.*
 
-private const val BIT_TORRENT_PATH =
-    "M12.0002.0014C5.3735.0004.001 5.3718 0 11.9984a11.9986 11.9986 0 0 0 1.7006 6.1593.132.132 0 0 0 .1128.0384c.0288 0 .048-.0696.048-.1104a.739.739 0 0 0-.0336-.1296 22.14 22.14 0 0 1-.4224-2.2941 9.8389 9.8389 0 0 1 .4272-3.866c1.1014-3.3956 3.3332-5.6993 6.664-6.9376a10.302 10.302 0 0 1 3.398-.5951.7823.7823 0 0 1 .8567.763c0 .4488-.3431.7368-.8495.7656a12.853 12.853 0 0 0-1.6078.1656 8.6918 8.6918 0 0 0-4.8642 2.6397C3.3468 10.8169 2.55 13.4566 3.03 16.4539a8.6846 8.6846 0 0 0 2.4454 4.785 8.9414 8.9414 0 0 0 6.3688 2.7597h.156a11.9507 11.9507 0 0 0 5.613-1.3918h-5.5938a8.3988 8.3988 0 0 1-1.4086-.1296c-4.1387-.7467-6.915-4.673-6.2393-8.8238.5627-3.5271 3.4722-6.2073 7.0336-6.4793a7.6407 7.6407 0 0 1 2.1597.1368.7487.7487 0 0 1 .6168.876.7847.7847 0 0 1-.96.6023 6.0836 6.0836 0 0 0-.8014-.1152 6.328 6.328 0 0 0-2.899.504c-2.5052 1.0803-4.0095 3.6719-3.705 6.3832.3566 3.1366 3.0056 5.5091 6.1624 5.5194h6.9904c.6791 0 .84.0144 1.1375-.24.382-.3525.742-.7284 1.0775-1.1255h-9.3302a4.3483 4.3483 0 0 1-2.0733-.516c-2.4037-1.1787-3.3968-4.0828-2.218-6.4865s4.0828-3.3968 6.4866-2.218c.1195.0586.2365.122.3508.1903a.7511.7511 0 0 1 .3168 1.044.7655.7655 0 0 1-1.0655.2711c-1.5988-.9125-3.6346-.356-4.547 1.2428a3.3332 3.3332 0 0 0-.3964 2.1792c.2433 1.6186 1.6388 2.8127 3.2756 2.8029 3.3596.0336 6.7193 0 10.0789 0a.4224.4224 0 0 0 .2807-.144c3.3584-5.7126 1.45-13.0661-4.2626-16.4245a11.9986 11.9986 0 0 0-6.0802-1.655z"
-
-private val BitTorrentIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "BitTorrent",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).addPath(
-        pathData = PathParser().parsePathString(BIT_TORRENT_PATH).toNodes(),
-        fill = SolidColor(Color.White),
+// https://github.com/simple-icons/simple-icons/blob/develop/icons/spotify.svg
+internal val SpotifyIcon by lazy {
+    ImageVector.Builder("Spotify", 24.dp, 24.dp, 24f, 24f).addPath(
+        pathData = PathParser().parsePathString("M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z").toNodes(),
+        fill = SolidColor(Color.Black),
     ).build()
 }
 
@@ -53,6 +46,7 @@ internal fun SearchEngineSelector(
     onSourceChange: (SearchSource) -> Unit,
     onTorrentClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -83,8 +77,8 @@ internal fun SearchEngineSelector(
                     if (!focused) focus.clearFocus()
                     expanded = true
                 }
-                .padding(start = 9.dp, end = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                .padding(start = if (compact) 3.dp else 9.dp, end = if (compact) 0.dp else 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SourceIcon(source)
@@ -94,9 +88,7 @@ internal fun SearchEngineSelector(
             Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            SearchSource.entries.forEach { item ->
-                if (item == SearchSource.SOUNDCLOUD && io.github.audiz.soundcloud.SoundCloud.client == null) return@forEach
-                if (item == SearchSource.YOUTUBE_VIDEO && io.github.audiz.fckcensor.YoutubeEngines.installed == null) return@forEach
+            MusicServices.enabled.forEach { item ->
                 DropdownMenuItem(
                     text = { Text(item.label, maxLines = 1) },
                     leadingIcon = { SourceIcon(item) },
@@ -109,9 +101,9 @@ internal fun SearchEngineSelector(
                     },
                 )
             }
-            DropdownMenuItem(
-                text = { Text("Поиск торрентов") },
-                leadingIcon = { RoundIcon(Color(0xFF1677A8), BitTorrentIcon) },
+            if (MusicServices.current.torrents) DropdownMenuItem(
+                text = { Text("Торренты") },
+                leadingIcon = { Image(painterResource(Res.drawable.source_rutracker), null, Modifier.size(24.dp)) },
                 onClick = {
                     expanded = false
                     onTorrentClick()
@@ -122,23 +114,14 @@ internal fun SearchEngineSelector(
 }
 
 @Composable
-private fun SourceIcon(source: SearchSource) {
-    when (source) {
-        SearchSource.YANDEX -> RoundIcon(Color(0xFFFC3F1D), null)
-        SearchSource.DEEZER -> RoundIcon(Color(0xFFA238FF), Icons.Default.BarChart)
-        SearchSource.SOUNDCLOUD -> RoundIcon(Color(0xFFFF5500), Icons.Default.Cloud)
-        SearchSource.YOUTUBE_VIDEO -> RoundIcon(Color(0xFFFF0000), Icons.Default.PlayArrow)
-        SearchSource.YOUTUBE_MUSIC -> RoundIcon(Color(0xFFCE1742), Icons.Default.MusicNote)
+internal fun SourceIcon(source: SearchSource) {
+    val logo = when (source) {
+        SearchSource.YANDEX -> Res.drawable.source_yandex_music
+        SearchSource.DEEZER -> Res.drawable.source_deezer
+        SearchSource.SOUNDCLOUD -> Res.drawable.source_soundcloud
+        SearchSource.SPOTIFY -> Res.drawable.source_spotify
+        SearchSource.YOUTUBE_VIDEO -> Res.drawable.source_youtube
+        SearchSource.YOUTUBE_MUSIC -> Res.drawable.source_youtube_music
     }
-}
-
-@Composable
-private fun RoundIcon(background: Color, icon: ImageVector?) {
-    Box(Modifier.size(24.dp).background(background, CircleShape), contentAlignment = Alignment.Center) {
-        if (icon != null) {
-            Icon(icon, null, Modifier.size(17.dp), tint = Color.White)
-        } else {
-            Text("Я", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 16.sp)
-        }
-    }
+    Image(painterResource(logo), null, Modifier.size(24.dp))
 }

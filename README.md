@@ -4,6 +4,10 @@
 
 <h1 align="center">TRNX Music</h1>
 
+<p align="center">
+  <img src="docs/icons/services.svg" width="408" alt="Яндекс Музыка, Deezer, YouTube Music, YouTube, SoundCloud, Spotify и RuTracker">
+</p>
+
 Музыкальный клиент для Android на базе [YamSync](https://github.com/yamsync/YamSync). Основной сервис — Яндекс Музыка с «Моей волной», лайками и плейлистами. Поиск по дополнительным каталогам, замена треков и интеграции с Deezer и YouTube Music перенесены из [YamSync-Uncensored](https://github.com/KennyMcc-c/YamSync-Uncensored/tree/7cc264db0ebede367dc1eac5c26c3c3ee299f867).
 
 По умолчанию включён **Handheld**. Это отдельный режим на основе автомобильного интерфейса YamSync, адаптированный для управления с геймпада на портативных консолях с квадратными и горизонтальными экранами.
@@ -17,72 +21,133 @@
 <table>
   <tr>
     <td width="50%" align="center"><strong>Плеер</strong></td>
-    <td width="50%" align="center"><strong>Другие версии трека</strong></td>
+    <td width="50%" align="center"><strong>Медиатека</strong></td>
   </tr>
   <tr>
-    <td><a href="docs/screenshots/hammer/player.png"><img src="docs/screenshots/hammer/player.png" alt="Воспроизведение One More Time в полноэкранном плеере Handheld"></a></td>
-    <td><a href="docs/screenshots/hammer/versions.png"><img src="docs/screenshots/hammer/versions.png" alt="Поиск других версий One More Time из плеера"></a></td>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-player.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-player.png" alt="One More Time в полноэкранном плеере Handheld"></a></td>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-home.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-home.png" alt="Четыре подборки на главной странице медиатеки"></a></td>
   </tr>
   <tr>
     <td align="center"><strong>Выбор источника</strong></td>
-    <td align="center"><strong>Deezer</strong></td>
+    <td align="center"><strong>Выбор трека из раздачи</strong></td>
   </tr>
   <tr>
-    <td><a href="docs/screenshots/hammer/sources.png"><img src="docs/screenshots/hammer/sources.png" alt="Меню источников справа от строки поиска"></a></td>
-    <td><a href="docs/screenshots/hammer/deezer.png"><img src="docs/screenshots/hammer/deezer.png" alt="Deezer — фрагмент Get Lucky группы Daft Punk с отметкой «Любимые»"></a></td>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-sources.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-sources.png" alt="Список сервисов справа от строки поиска"></a></td>
+    <td><a href="docs/screenshots/hammer/torrent-files.png"><img src="docs/screenshots/hammer/torrent-files.png" alt="В дискографии Daft Punk раскрыт альбом Human After All, для скачивания выбран трек Emotion.flac"></a></td>
+  </tr>
+</table>
+
+<details>
+<summary>Ещё 10 скриншотов — подборки, поиск, настройки и торренты</summary>
+
+<table>
+  <tr>
+    <td width="50%" align="center"><strong>Подборки YouTube Music</strong></td>
+    <td width="50%" align="center"><strong>Подборки SoundCloud</strong></td>
+  </tr>
+  <tr>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-yt-mixes.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-yt-mixes.png" alt="Мой супермикс и персональные миксы YouTube Music"></a></td>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-sc-mixes.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-sc-mixes.png" alt="В вашем вкусе, рекомендации по треку и персональные миксы SoundCloud"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Deezer</strong></td>
+    <td align="center"><strong>Spotify</strong></td>
+  </tr>
+  <tr>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-deezer.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-deezer.png" alt="Get Lucky в поиске Deezer"></a></td>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-spotify.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-spotify.png" alt="Around the World в результатах поиска Daft Punk с кнопками предыдущего и следующего трека"></a></td>
   </tr>
   <tr>
     <td align="center"><strong>YouTube Music</strong></td>
-    <td align="center"><strong>SoundCloud</strong></td>
+    <td align="center"><strong>Другие версии трека</strong></td>
   </tr>
   <tr>
-    <td><a href="docs/screenshots/hammer/youtube-music.png"><img src="docs/screenshots/hammer/youtube-music.png" alt="YouTube Music — Veridis Quo группы Daft Punk с отметкой «Любимые»"></a></td>
-    <td><a href="docs/screenshots/hammer/soundcloud.png"><img src="docs/screenshots/hammer/soundcloud.png" alt="SoundCloud — Around the World группы Daft Punk с отметкой «Любимые»"></a></td>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-youtube-music.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-youtube-music.png" alt="Instant Crush в поиске YouTube Music"></a></td>
+    <td><a href="docs/screenshots/hammer/versions.png"><img src="docs/screenshots/hammer/versions.png" alt="Другие версии One More Time из плеера"></a></td>
   </tr>
   <tr>
-    <td align="center"><strong>Плейлисты YouTube Music</strong></td>
+    <td align="center"><strong>Настройки сервисов</strong></td>
     <td align="center"><strong>Настройки геймпада</strong></td>
   </tr>
   <tr>
-    <td><a href="docs/screenshots/hammer/playlists.png"><img src="docs/screenshots/hammer/playlists.png" alt="Поиск плейлистов Daft Punk в YouTube Music"></a></td>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-services.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-services.png" alt="Список доступных источников с отключённым Spotify"></a></td>
     <td><a href="docs/screenshots/hammer/controls.png"><img src="docs/screenshots/hammer/controls.png" alt="Подсказки, проверка кнопок и выбор раскладки Xbox или Nintendo"></a></td>
   </tr>
   <tr>
+    <td align="center"><strong>SoundCloud</strong></td>
     <td align="center"><strong>Поиск на RuTracker</strong></td>
-    <td align="center"><strong>Выбор трека из дискографии</strong></td>
   </tr>
   <tr>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-soundcloud.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-soundcloud.png" alt="Around the World в поиске SoundCloud"></a></td>
     <td><a href="docs/screenshots/hammer/rutracker.png"><img src="docs/screenshots/hammer/rutracker.png" alt="Поиск раздач Daft Punk на RuTracker"></a></td>
-    <td><a href="docs/screenshots/hammer/torrent-files.png"><img src="docs/screenshots/hammer/torrent-files.png" alt="Папки Homework и Discovery свёрнуты, в альбоме Human After All выбран трек Emotion"></a></td>
   </tr>
 </table>
+
+</details>
+
+## Сервисы
+
+Источник поиска можно выбрать справа от строки ввода. По умолчанию открыт Яндекс. Список источников настраивается в разделе «Настройки → Аккаунты и источники → Сервисы».
+
+<table>
+  <thead>
+    <tr><th width="144" align="left">Сервис</th><th align="left">Возможности</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Яндекс&nbsp;Музыка</strong></td><td>«Моя волна», лайки, плейлисты и радио по треку.</td></tr>
+    <tr><td><strong>Deezer</strong></td><td>Поиск и Flow. Без входа доступны фрагменты длиной около 30 секунд. После входа — в зависимости от аккаунта.</td></tr>
+    <tr><td><strong>YouTube&nbsp;Music</strong></td><td>«Мой супермикс», радио по треку, плейлисты и релизы исполнителей.</td></tr>
+    <tr><td><strong>YouTube</strong></td><td>Поиск видео через yt-dlp и сохранение аудио.</td></tr>
+    <tr><td><strong>SoundCloud</strong></td><td>«В вашем вкусе», персональные миксы и поиск полных треков.</td></tr>
+    <tr><td><strong>Spotify</strong></td><td>Поиск, воспроизведение и локальные лайки. По умолчанию выключен.</td></tr>
+    <tr><td><strong>Торренты</strong></td><td>Поиск на открытых трекерах и RuTracker, выбор отдельных файлов из раздачи.</td></tr>
+  </tbody>
+</table>
+
+### Рекомендации
+
+На главной странице медиатеки нажмите на карточку, чтобы запустить подборку. Для персональных рекомендаций нужен вход в соответствующий сервис.
+
+Удерживайте кнопку подтверждения или саму карточку. В Яндекс Музыке можно сменить тему волны, в YouTube Music и SoundCloud — выбрать другой микс. Приложение запомнит выбор. Доступные подборки зависят от аккаунта.
+
+### Spotify — экспериментальная функция
+
+TRNX Music автоматически читает страницу веб-плеера. [Правила Spotify](https://www.spotify.com/us/legal/user-guidelines/) запрещают такой доступ, есть риски блокировки аккаунта.
+
+Подписка Premium не требуется. TRNX Music использует встроенный веб-плеер Spotify. Устанавливать Spotify отдельно не нужно.
+
+[Как подключить Spotify и какие есть ограничения](docs/spotify.md)
 
 ## Управление в Handheld
 
 По умолчанию используется раскладка Xbox. В разделе «Настройки → Управление» можно выбрать Nintendo, переназначить кнопки и отключить подсказки внизу экрана.
 
-| Кнопка | В плеере | В медиатеке |
-| --- | --- | --- |
-| A | Воспроизведение или пауза | Выбрать |
-| B | Поставить или снять лайк | Назад |
-| X | Открыть медиатеку | Воспроизведение или пауза |
-| Y | Другие версии трека | Свернуть медиатеку |
-| ← → | Переключить трек, удерживать для перемотки | Переместить выделение |
-| ↑ ↓ | Громкость мультимедиа Android | Переместить выделение |
-| L1 / R1 | Предыдущий или следующий трек | Предыдущий или следующий трек |
-| L2 / R2 | Назад или вперёд на 15 секунд | На страницу вверх или вниз |
+<table>
+  <thead>
+    <tr><th width="82" align="left">Кнопка</th><th align="left">В плеере</th><th align="left">В медиатеке</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>A</td><td>Пуск / пауза</td><td>Выбрать</td></tr>
+    <tr><td>B</td><td>Поставить или снять лайк</td><td>Назад</td></tr>
+    <tr><td>X</td><td>Открыть медиатеку</td><td>Пуск / пауза</td></tr>
+    <tr><td>Y</td><td>Другие версии трека</td><td>Свернуть медиатеку</td></tr>
+    <tr><td>←&nbsp;→</td><td>Сменить трек, удерживать для перемотки</td><td>Переместить выделение</td></tr>
+    <tr><td>↑&nbsp;↓</td><td>Громкость мультимедиа Android</td><td>Переместить выделение</td></tr>
+    <tr><td>L1&nbsp;/&nbsp;R1</td><td>Предыдущий или следующий трек</td><td>Предыдущий или следующий трек</td></tr>
+    <tr><td>L2&nbsp;/&nbsp;R2</td><td>Назад или вперёд на 15 секунд</td><td>На страницу вверх или вниз</td></tr>
+  </tbody>
+</table>
 
 Чтобы открыть меню «⋮» трека, удерживайте кнопку подтверждения (по умолчанию **A**). Короткое нажатие запускает трек. Чтобы вызвать клавиатуру, выделите строку поиска и нажмите кнопку подтверждения или коснитесь поля.
 
 **Select** открывает очередь, **Start** — настройки.
 
-## Поиск и воспроизведение
+## Другие версии и лайки
 
-- Справа от строки поиска можно выбрать Яндекс, Deezer, YouTube Music, YouTube, SoundCloud или торренты. По умолчанию открыт Яндекс.
-- Без входа в Deezer доступны фрагменты длиной около 30 секунд. После входа — в зависимости от аккаунта.
-- В YouTube Music можно искать плейлисты и открывать релизы исполнителей. Очистите строку поиска, чтобы увидеть новинки и запустить радио по текущему или последнему понравившемуся треку YouTube. Для другой песни выберите «Радио по треку» в её меню.
 - В плеере можно найти другую запись песни по кнопке «Другие версии». Приложение запоминает выбор для каждого трека. Автозамена работает по ID из включённых баз FckCensorData и YM Liberty.
-- Сердечко добавляет трек в «Любимые». Лайки Яндекс Музыки синхронизируются с аккаунтом. Лайки треков из Deezer, YouTube, YouTube Music и SoundCloud хранятся только на устройстве. Треки этих сервисов можно добавить в локальный плейлист. В плейлисты Яндекса попадают только записи из его каталога.
+- Сердечко добавляет трек в «Любимые». Лайки Яндекс Музыки синхронизируются с аккаунтом. Лайки из Deezer, YouTube, YouTube Music, SoundCloud и Spotify хранятся только на устройстве.
+- При отключении Spotify его треки скрываются из «Любимых». Включите сервис снова, чтобы их увидеть.
+- Треки Deezer, YouTube, YouTube Music и SoundCloud можно добавить в локальный плейлист. В плейлисты Яндекса попадают только записи из его каталога.
 
 ## Загрузки
 

@@ -32,7 +32,7 @@ internal class TrackerSearchController(
     var error by mutableStateOf<String?>(null)
         private set
 
-    /** Отчёт по движкам последнего поиска («Nyaa: 3 · Solid: недоступен …»). */
+    /** Число найденных раздач или причина ошибки по каждому источнику. */
     var engineReport by mutableStateOf("")
         private set
 

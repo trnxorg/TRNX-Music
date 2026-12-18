@@ -76,24 +76,36 @@ fun HandheldLayout(
                     horizontal -> Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.5f).padding(start = 1.dp)
                     else -> Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.5f).padding(top = 1.dp)
                 }
-                LibraryPanel(bounds, isPanelOpen, blocked, onCollapse = { onPanelOpenChange(false) }, content = content)
+                val panelHeight = if (horizontal) maxHeight else maxHeight / 2
+                LibraryPanel(bounds, isPanelOpen, blocked, useCompactSearch(panelHeight), content)
+                if (isPanelOpen) {
+                    // Keep the floating control over the gutter, outside the scrolling rows.
+                    CollapseLibraryButton(
+                        modifier = Modifier.align(if (horizontal) Alignment.BottomCenter else Alignment.CenterStart),
+                        onCollapse = { onPanelOpenChange(false) },
+                    )
+                }
             }
         }
         if (config.hints && !blocked) {
             val play = if (playback.playing) "Пауза" else "Играть"
+            val previous = if (isPanelOpen) Command.PanelPrevious else Command.Previous
+            val next = if (isPanelOpen) Command.PanelNext else Command.Next
             PadHints(config, buildList {
                 if (isPanelOpen) {
                     add(Command.Accept to "Выбрать")
                     add(Command.Back to "Назад")
-                    add(Command.PanelPlay to play)
+                    if (playback.canPlayPause) add(Command.PanelPlay to play)
                     add(Command.Collapse to "Свернуть")
                 } else {
-                    add(Command.Play to play)
+                    if (playback.canPlayPause) add(Command.Play to play)
                     if (playback.like != null) add(Command.Like to if (playback.liked) "Убрать лайк" else "Лайк")
                     add(Command.Library to "Медиатека")
                     if (playback.versions != null) add(Command.Versions to "Версии")
                 }
-            }, if (isPanelOpen) Command.PanelPrevious to Command.PanelNext else Command.Previous to Command.Next)
+                if (playback.canGoBack && !playback.canGoForward) add(previous to "Предыдущий")
+                if (playback.canGoForward && !playback.canGoBack) add(next to "Следующий")
+            }, if (playback.canGoBack && playback.canGoForward) previous to next else null)
         }
     }
 }
@@ -186,13 +198,14 @@ private fun LibraryHandle(onOpen: () -> Unit) {
 
 // Keep list focus while collapsed, but detach text input from the hidden panel.
 val LocalLibraryVisible = compositionLocalOf { true }
+val LocalCompactSearch = compositionLocalOf { false }
 
 @Composable
 private fun LibraryPanel(
     modifier: Modifier,
     open: Boolean,
     blocked: Boolean,
-    onCollapse: () -> Unit,
+    compactSearch: Boolean,
     content: @Composable () -> Unit,
 ) {
     Box(modifier.clipToBounds()) {
@@ -200,24 +213,32 @@ private fun LibraryPanel(
         Box(Modifier.fillMaxSize().then(focusGuard)
             .handheldFocusGroup(open && !blocked, library = true)
         ) {
-            CompositionLocalProvider(LocalLibraryVisible provides (open && !blocked), content = content)
+            CompositionLocalProvider(
+                LocalLibraryVisible provides (open && !blocked),
+                LocalCompactSearch provides compactSearch,
+                content = content,
+            )
         }
-        Box(
-            Modifier.align(Alignment.BottomStart).padding(2.dp).size(44.dp)
-                .focusProperties { canFocus = false }
-                .clickable(role = Role.Button, onClickLabel = "Свернуть медиатеку", onClick = onCollapse)
-                .pointerHoverIcon(PointerIcon.Hand),
-            contentAlignment = Alignment.Center,
+    }
+}
+
+@Composable
+private fun CollapseLibraryButton(modifier: Modifier, onCollapse: () -> Unit) {
+    Box(
+        modifier.size(44.dp)
+            .focusProperties { canFocus = false }
+            .clickable(role = Role.Button, onClickLabel = "Свернуть медиатеку", onClick = onCollapse)
+            .pointerHoverIcon(PointerIcon.Hand),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            shadowElevation = 3.dp,
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                shadowElevation = 3.dp,
-            ) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Свернуть медиатеку",
-                    Modifier.size(32.dp).padding(5.dp))
-            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Свернуть медиатеку",
+                Modifier.size(28.dp).padding(4.dp))
         }
     }
 }

@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
         AppContextHolder.appContext = applicationContext
         io.github.audiz.trnx.installTrnxServices(applicationContext)
+        installSpotify(this)
 
         MediaPlaybackBridge.closeAppHandler = {
             try {

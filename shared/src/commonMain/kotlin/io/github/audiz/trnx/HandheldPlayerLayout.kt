@@ -40,7 +40,10 @@ internal fun HandheldPlayerLayout(
         playback = HandheldPlayback(
             track = state.trackId,
             position = state.currentPositionMs,
-            duration = state.durationMs,
+            duration = if (state.canSeek) state.durationMs else 0,
+            canPlayPause = state.canPlayPause,
+            canGoBack = actions.onPrev != null,
+            canGoForward = actions.onNext != null,
             playing = state.isActivelyPlaying,
             liked = state.isFavorite,
             play = actions.onPlayPause,
@@ -60,10 +63,13 @@ internal fun HandheldPlayerLayout(
                 onSettings = actions.onConfigClick,
                 onChooseVersion = actions.onChooseVersion,
                 playlist = { size -> actions.onOpenPlayingPlaylist?.let { PlayingPlaylistButton(it, size) } },
-                contextLabel = { FullPlayerContextLabel(state) },
+                contextLabel = { showGeneric ->
+                    if (showGeneric || state.isWave) FullPlayerContextLabel(state)
+                },
                 cover = { AnimatedPlayerCover(state, it) },
-                trackInfo = { bounds, title, artist ->
-                    FullPlayerTrackInfo(state, bounds, titleSize = title, artistSize = artist)
+                trackInfo = { bounds, title, artist, lines ->
+                    FullPlayerTrackInfo(state, bounds, titleSize = title, artistSize = artist,
+                        titleLines = lines, singleArtistLine = split || lines > 1)
                 },
                 favorite = if (toggleFavorite == null) null else { bounds ->
                     FavoriteButton(state.isFavorite, bounds, size = 48.dp, onClick = toggleFavorite)

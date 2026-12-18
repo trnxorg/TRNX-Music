@@ -164,7 +164,9 @@ internal fun DeezerAccountBlock() {
                         userName = DeezerGateway.currentUserName
                         error = null
                     } else {
-                        error = "Токен получен, но вход не подтвердился — попробуй ещё раз"
+                        error = if (DeezerGateway.lastError?.contains("timeout", ignoreCase = true) == true)
+                            "Deezer не ответил вовремя. Проверьте подключение и повторите вход."
+                        else "Не удалось подтвердить вход в Deezer. Проверьте подключение и аккаунт."
                     }
                 }
             },
@@ -197,11 +199,11 @@ internal fun DeezerAccountBlock() {
             }
         } else {
             Button(
-                onClick = { showWebLogin = true },
+                onClick = { error = null; showWebLogin = true },
                 enabled = !busy,
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             ) {
-                Text("Войти в Deezer")
+                Text(if (busy) "Проверка входа…" else "Войти в Deezer")
             }
             Text(
                 "Если вход через Google не работает, используйте почту и пароль на странице Deezer.",
@@ -259,7 +261,7 @@ internal fun DeezerAccountBlock() {
  * 3) ручная вставка cookie-строки.
  */
 @Composable
-internal fun YtmAccountBlock() {
+internal fun YtmAccountBlock(onLogout: () -> Unit) {
     var manual by remember { mutableStateOf(false) }
     var authorized by remember { mutableStateOf(YtmCatalog.isAuthorized) }
     var cookie by remember { mutableStateOf("") }
@@ -284,6 +286,7 @@ internal fun YtmAccountBlock() {
         saveAppConfig(AppConfigKeys.YTM_REFRESH_TOKEN, "")
         saveAppConfig(AppConfigKeys.YTM_TOKEN_EXPIRES_AT, "")
         authorized = false
+        onLogout()
         deviceUserCode = null
     }
 

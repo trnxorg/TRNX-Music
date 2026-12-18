@@ -54,6 +54,9 @@ data class HandheldPlayback(
     val versions: (() -> Unit)?,
     val settings: (() -> Unit)?,
     val queue: (() -> Unit)?,
+    val canPlayPause: Boolean = true,
+    val canGoBack: Boolean = true,
+    val canGoForward: Boolean = true,
 )
 
 internal enum class PadMode { Player, Library, Overlay, Capture }
@@ -156,7 +159,27 @@ internal fun playerInput(
     return preview
 }
 
-/** A Compose dialog has its own Android window. Do not send its events to the player. */
+/** Keep the library key map when the content is an Android browser. */
+@Composable
+fun HandheldBrowserInput(
+    back: () -> Unit,
+    close: () -> Unit,
+    toggle: () -> Unit,
+    previous: () -> Unit,
+    next: () -> Unit,
+) {
+    val config = LocalHandheldControls.current?.config ?: return
+    PadWindow(PadMode.Overlay, config, onBack = back) { event ->
+        if (!event.down) when (config.action(event.key, true)) {
+            Command.PanelPlay -> toggle()
+            Command.PanelPrevious -> previous()
+            Command.PanelNext -> next()
+            Command.Collapse -> close()
+            else -> Unit
+        }
+    }
+}
+
 @Composable
 fun HandheldDialogInput(
     onBack: () -> Unit,

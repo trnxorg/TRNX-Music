@@ -79,7 +79,7 @@ internal class VersionSearch(private val repository: MusicRepository, private va
         else SoundCloud.backend.stream(id).format.let { YtmFallback.soundCloudVersion(id, it.codec, it.kbps) }
     }
 
-    fun sources(track: FullTrackInfo): List<VersionLookup> = buildList {
+    fun sources(track: FullTrackInfo, services: ServiceSelection = MusicServices.current): List<VersionLookup> = buildList {
         val query = VersionQuery.from(track)
         if (query.title.isBlank()) return@buildList
         fun catalog(label: String, fetch: suspend () -> List<VersionRow>) {
@@ -100,7 +100,7 @@ internal class VersionSearch(private val repository: MusicRepository, private va
                     .map { VersionRow(it.videoId, it.title, it.uploader, it.durationSec, label) }
             }
         }
-        SoundCloud.client?.let { client ->
+        if (SearchSource.SOUNDCLOUD in services) SoundCloud.client?.let { client ->
             catalog("SoundCloud") {
                 client.search(query.song, songsOnly = true).songs.filter { it.track.id != track.id }.map { row ->
                     val t = row.track
@@ -114,11 +114,11 @@ internal class VersionSearch(private val repository: MusicRepository, private va
                 }
             }
         }
-        catalog("Deezer") {
+        if (SearchSource.DEEZER in services) catalog("Deezer") {
             DeezerClient.searchTracksChecked(query.song, 12).filter { it.id != DeezerClient.deezerIdOf(track.id) }
                 .map { VersionRow("dz:${it.id}", it.title, it.artistName, it.durationSec, "Deezer", it.albumTitle) }
         }
-        catalog("Яндекс") {
+        if (SearchSource.YANDEX in services) catalog("Яндекс") {
             repository.searchFull(query.song, SearchFilter.TRACK.key, pageSize = 12).mapNotNull { item ->
                 val t = item.track ?: return@mapNotNull null
                 val id = t.id.substringBefore(':')
@@ -126,14 +126,14 @@ internal class VersionSearch(private val repository: MusicRepository, private va
                 VersionRow("ym:$id", t.title, t.artists.joinToString(", ") { it.name }, t.durationMs / 1000, "Яндекс", t.version)
             }
         }
-        youtube("YouTube Music") { YtmCatalog.songVersions(query.song) }
-        YoutubeEngines.installed?.let { engine ->
+        if (SearchSource.YOUTUBE_MUSIC in services) youtube("YouTube Music") { YtmCatalog.songVersions(query.song) }
+        if (SearchSource.YOUTUBE_VIDEO in services) YoutubeEngines.installed?.let { engine ->
             youtube("YouTube") { engine.search(query.song) }
         }
     }
 
     fun torrentSources(artist: String): List<VersionLookup> = buildList {
-        if (artist.isNotBlank()) {
+        if (MusicServices.current.torrents && artist.isNotBlank()) {
             fun torrents(label: String, fetch: suspend () -> List<TorrentSearch.Result>) {
                 add(VersionLookup(label) {
                     val releases = withContext(DispatcherIO) { fetch() }

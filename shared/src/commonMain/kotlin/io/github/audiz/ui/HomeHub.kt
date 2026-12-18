@@ -8,14 +8,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -24,8 +20,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -41,10 +35,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,9 +57,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.audiz.DispatcherIO
 import io.github.audiz.SearchViewModel
+import io.github.audiz.search.MusicServices
+import io.github.audiz.search.SearchSource
+import io.github.audiz.search.HomeMix
 import io.github.audiz.TracksListOrigin
 import io.github.audiz.isPlatformPickerSupported
 import io.github.audiz.launchDirectoryPicker
@@ -182,6 +175,7 @@ internal val LocalHeroTextShadow = compositionLocalOf<Shadow?> { null }
 @Composable
 internal fun HomeHub(
     viewModel: SearchViewModel,
+    onAccount: (SearchSource) -> Unit,
     scrollState: ScrollState,
     onOpenMediaLibrary: () -> Unit,
     onOpenDevices: () -> Unit,
@@ -193,16 +187,23 @@ internal fun HomeHub(
     modifier: Modifier = Modifier,
 ) {
     val layout = viewModel.homeLayout
+    DisposableEffect(viewModel) { onDispose { viewModel.recommendations.cancel() } }
     val freshTracks = rememberHomeFreshTracks(viewModel, layout.isVisible(HomeSection.FRESH_TRACKS))
     val lastSession = viewModel.playbackSessionManager.currentSession
-    val hasContinue = lastSession != null && lastSession.type != LastPlaybackType.WAVE && !viewModel.playerIsPlaying
+    val lastMix = HomeMix.fromKey(lastSession?.uuid)
+    val hasContinue = lastSession != null && lastSession.type != LastPlaybackType.WAVE && !viewModel.playerIsPlaying &&
+        (lastMix == null || lastMix.source in MusicServices.enabled)
     val hasNewReleases = viewModel.editorialNewReleases.any { !it.coverUri.isNullOrBlank() }
     val hasLocalLibrary = viewModel.localPlaylists.isNotEmpty() || viewModel.customMediaSources.isNotEmpty() ||
         isPlatformPickerSupported
 
+    val enabled = MusicServices.enabled
+    val cards = HomeMix.cards(enabled)
     val sections = layout.visibleSections.filter {
         when (it) {
-            HomeSection.NEW_RELEASES -> hasNewReleases
+            HomeSection.WAVE -> cards.isNotEmpty()
+            HomeSection.NEW_RELEASES -> hasNewReleases && SearchSource.YANDEX in enabled
+            HomeSection.SOUNDCLOUD -> SearchSource.SOUNDCLOUD in enabled
             HomeSection.FRESH_TRACKS -> freshTracks != null
             HomeSection.CONTINUE -> hasContinue
             HomeSection.LOCAL_LIBRARY -> hasLocalLibrary
@@ -258,7 +259,8 @@ internal fun HomeHub(
                             LocalHeroTextShadow provides if (index <= 1) heroTextShadow else null
                         ) {
                             when (section) {
-                                HomeSection.WAVE -> HomeWaveSection(viewModel, hasHeroCover = hasHeroCover, modifier = positionModifier)
+                                HomeSection.WAVE -> RecommendationGrid(viewModel, cards, onAccount, positionModifier)
+                                HomeSection.SOUNDCLOUD -> SoundCloudShelf(viewModel, onAccount, positionModifier)
                                 HomeSection.NEW_RELEASES -> HomeNewReleasesShelf(
                                     viewModel = viewModel,
                                     onOpenAll = onOpenCollections,
@@ -389,168 +391,6 @@ private fun HomeFreshTracksSection(
     }
 }
 
-@Composable
-private fun HomeWaveSection(
-    viewModel: SearchViewModel,
-    hasHeroCover: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    var showThemes by remember { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
-    val isDark = colors.surface.luminance() < 0.5f
-    val accent = lerp(colors.primary, colors.onSurfaceVariant, 0.20f)
-    val isCurrentTrackFromWave = viewModel.isWaveMode && !viewModel.playbackManager.isPlayingUpNextTrack &&
-        viewModel.currentWaveTrack?.let { PlaybackQueueManager.isSameTrack(it, viewModel.playerTrackId) } == true
-    val isWavePaused = isCurrentTrackFromWave && viewModel.playerIsPaused
-    val personalWaveTitle = "Персональная"
-    val hasThematicWave = viewModel.currentWaveSeeds.isNotEmpty()
-    val activeWaveDisplay = if (hasThematicWave) viewModel.currentWaveDisplay else null
-    val themeTitle = activeWaveDisplay?.compactTitle?.takeIf { it.isNotBlank() }
-        ?: viewModel.currentWaveTitle?.takeIf { hasThematicWave && it.isNotBlank() }
-        ?: personalWaveTitle
-    val activeTags = activeWaveDisplay?.tags.orEmpty()
-    val eyebrowText = when {
-        viewModel.isWaveLoading -> "МОЯ ВОЛНА · ЗАГРУЗКА…"
-        isWavePaused -> "МОЯ ВОЛНА · НА ПАУЗЕ"
-        else -> "МОЯ ВОЛНА"
-    }
-
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val topBreath = if (hasHeroCover) 4.dp else 0.dp
-        val bottomBreath = if (hasHeroCover) 2.dp else 0.dp
-
-        val textShadow = LocalHeroTextShadow.current
-        val interactionSource = remember { MutableInteractionSource() }
-        // Отделяем слой клика с clip от Column, чтобы внешнее размытие теней букв не обрезалось по краям карточки.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = topBreath, bottom = bottomBreath)
-        ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .indication(interactionSource, LocalIndication.current)
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = { showThemes = true },
-                    )
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    WaveEqualizerIcon(
-                        color = accent,
-                        shadow = textShadow,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = eyebrowText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 0.9.sp,
-                            fontSize = 11.sp,
-                            shadow = textShadow,
-                        ),
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (activeTags.size > 1) {
-                        val tagsScrollState = rememberScrollState()
-                        val fadeRight = tagsScrollState.canScrollForward
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                                .drawWithContent {
-                                    drawContent()
-                                    if (fadeRight) {
-                                        val fadeWidthPx = 28.dp.toPx().coerceAtMost(size.width * 0.35f)
-                                        val startX = (size.width - fadeWidthPx).coerceAtLeast(0f)
-                                        drawRect(
-                                            brush = Brush.horizontalGradient(
-                                                colors = listOf(Color.Black, Color.Transparent),
-                                                startX = startX,
-                                                endX = size.width,
-                                            ),
-                                            blendMode = BlendMode.DstIn,
-                                        )
-                                    }
-                                }
-                                .horizontalScroll(tagsScrollState),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            activeTags.forEach { tag ->
-                                Surface(
-                                    shape = RoundedCornerShape(7.dp),
-                                    color = if (hasHeroCover) {
-                                        colors.surfaceContainerLow.copy(alpha = if (isDark) 0.56f else 0.76f)
-                                    } else {
-                                        lerp(colors.surfaceContainerLow, accent, 0.14f)
-                                    },
-                                    border = BorderStroke(1.dp, accent.copy(alpha = if (hasHeroCover) 0.42f else 0.35f)),
-                                ) {
-                                    Text(
-                                        text = tag,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = accent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = themeTitle,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 17.sp,
-                                shadow = textShadow,
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    ShadowedIcon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = "Настроить волну",
-                        tint = colors.onSurface.copy(alpha = 0.72f),
-                        shadow = textShadow,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-    }
-
-    if (showThemes) WaveThemesDialog(viewModel, onDismiss = { showThemes = false })
-}
 
 @Composable
 private fun ShadowedIcon(
@@ -578,54 +418,6 @@ private fun ShadowedIcon(
     }
 }
 
-private fun DrawScope.drawEqualizerBars(color: Color) {
-    val tops = floatArrayOf(0.52f, 0.28f, 0.02f, 0.24f, 0.52f)
-    val bottoms = floatArrayOf(0.82f, 0.82f, 0.92f, 1.00f, 0.82f)
-    val count = tops.size
-    val barWidth = size.width * 0.1075f
-    val gap = size.width * 0.0975f
-    val totalWidth = barWidth * count + gap * (count - 1)
-    val startX = (size.width - totalWidth) / 2f
-    val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
-
-    for (i in 0 until count) {
-        val top = size.height * tops[i]
-        val bottom = size.height * bottoms[i]
-        val barHeight = (bottom - top).coerceAtLeast(barWidth)
-        val left = startX + i * (barWidth + gap)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(left, top),
-            size = Size(barWidth, barHeight),
-            cornerRadius = radius,
-        )
-    }
-}
-
-@Composable
-private fun WaveEqualizerIcon(
-    color: Color,
-    shadow: Shadow? = null,
-    modifier: Modifier = Modifier,
-) {
-    if (shadow == null) {
-        Canvas(modifier = modifier) { drawEqualizerBars(color) }
-    } else {
-        val blurDp = with(LocalDensity.current) { (shadow.blurRadius * 0.45f).toDp() }.coerceAtLeast(3.dp)
-        val shadowColor = shadow.color.copy(alpha = shadow.color.alpha * 0.85f)
-        Box(modifier = modifier) {
-            Canvas(
-                modifier = Modifier
-                    .matchParentSize()
-                    .offset(y = 0.5.dp)
-                    .blur(radius = blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-            ) {
-                drawEqualizerBars(shadowColor)
-            }
-            Canvas(modifier = Modifier.matchParentSize()) { drawEqualizerBars(color) }
-        }
-    }
-}
 
 @Composable
 private fun HomeNewReleasesShelf(
@@ -712,7 +504,9 @@ private fun HomeNewReleasesShelf(
                 visibleReleases.forEach { release ->
                     key(release.id) {
                         HomeReleaseMiniCard(
-                            release = release,
+                            title = release.title,
+                            artistLine = release.artists.joinToString(", ").ifBlank { null },
+                            coverUri = release.coverUri,
                             compactCoverHeight = isWide,
                             onClick = {
                                 viewModel.loadAlbumTracks(
@@ -731,15 +525,16 @@ private fun HomeNewReleasesShelf(
 }
 
 @Composable
-private fun HomeReleaseMiniCard(
-    release: NewReleaseAlbum,
+internal fun HomeReleaseMiniCard(
+    title: String,
+    artistLine: String?,
+    coverUri: String?,
     compactCoverHeight: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val cover = rememberCoverBitmap(release.coverUri, size = 200)
-    val artistLine = release.artists.joinToString(", ").takeIf { it.isNotBlank() }
+    val cover = rememberCoverBitmap(coverUri, size = 200)
 
     Column(
         modifier = modifier
@@ -781,7 +576,7 @@ private fun HomeReleaseMiniCard(
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
-                text = release.title,
+                text = title,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface,

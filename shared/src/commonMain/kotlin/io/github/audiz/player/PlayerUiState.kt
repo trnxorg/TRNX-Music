@@ -40,6 +40,9 @@ data class PlayerUiState(
     val trackId: String? = null,
     val trackArtists: List<FullArtistInfo> = emptyList(),
     val isSpectrumVisualizerEnabled: Boolean = true,
+    val canSeek: Boolean = true,
+    val canPlayPause: Boolean = true,
+    val animateCoverGlow: Boolean = true,
 ) {
     val isActivelyPlaying: Boolean
         get() = isPlaying && !isPaused

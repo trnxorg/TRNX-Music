@@ -25,6 +25,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.SolidColor
@@ -47,6 +51,7 @@ import io.github.audiz.getPlatform
 import io.github.audiz.search.SearchSource
 import io.github.audiz.search.SearchTarget
 import io.github.audiz.search.SearchSuggestion
+import io.github.audiz.search.SearchSuggestionType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -89,7 +94,16 @@ internal fun SearchInputField(
     }
     var suggestionsDismissed by remember(source, query, isFocused) { mutableStateOf(false) }
     var selectedSuggestion by remember(query, suggestions) { mutableStateOf(-1) }
-    val suggestionsExpanded = editingFocused && !isLink && !suggestionsDismissed && suggestions.isNotEmpty()
+    var anchorHeight by remember { mutableIntStateOf(0) }
+    var anchorBottom by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val showSuggestions = editingFocused && !isLink && !suggestionsDismissed && suggestions.isNotEmpty()
+    val space = if (showSuggestions && anchorHeight > 0) {
+        val inset = maxOf(WindowInsets.ime.getBottom(density), WindowInsets.safeDrawing.getBottom(density))
+        val windowBottom = visibleSearchBottom(LocalWindowInfo.current.containerSize.height - inset)
+        with(density) { (windowBottom - anchorBottom).toDp() }
+    } else 0.dp
+    val suggestionsExpanded = space >= 52.dp
 
     LaunchedEffect(editingFocused) {
         if (editingFocused && isMobile && (handheld || inputMode.inputMode == androidx.compose.ui.input.InputMode.Touch)) {
@@ -100,7 +114,10 @@ internal fun SearchInputField(
     LaunchedEffect(source, query, editingFocused, isLink, suggestionsDismissed) {
         suggestions = emptyList()
         if (editingFocused && query.isNotBlank() && !isLink && !suggestionsDismissed) {
-            loadSuggestions(query).collect { suggestions = it }
+            loadSuggestions(query).collect { rows ->
+                // Enter and the search button already submit the text in the field.
+                suggestions = rows.filterNot { it.type == SearchSuggestionType.QUERY }
+            }
         }
     }
 
@@ -171,6 +188,7 @@ internal fun SearchInputField(
                                 source == SearchSource.YOUTUBE_VIDEO -> "Поиск видео"
                                 source == SearchSource.YOUTUBE_MUSIC -> "YouTube Music"
                                 source == SearchSource.SOUNDCLOUD -> "SoundCloud"
+                                source == SearchSource.SPOTIFY -> "Spotify"
                                 else -> "Поиск музыки"
                             },
                         maxLines = 1,
@@ -373,16 +391,21 @@ internal fun SearchInputField(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val isCompact = maxWidth < 520.dp
         val narrow = maxWidth < 300.dp
+        val compactSource = handheld && maxWidth < 220.dp
         val showSourceLabel = maxWidth >= 640.dp
         // Одна и та же иерархия при любом состоянии, иначе поле теряет фокус при вводе первого символа
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().onGloballyPositioned {
+                anchorHeight = it.size.height
+                anchorBottom = it.positionInWindow().y.toInt() + it.size.height
+            },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (narrow) 4.dp else 8.dp)
         ) {
             inputField(narrow, isCompact)
             SearchEngineSelector(
                 modifier = Modifier.focusRequester(sourceFocus),
+                compact = compactSource,
                 source = source,
                 showLabel = showSourceLabel,
                 onSourceChange = onSourceChange,
@@ -415,6 +438,8 @@ internal fun SearchInputField(
             query = query,
             selectedIndex = selectedSuggestion,
             width = maxWidth,
+            anchorHeight = anchorHeight,
+            available = space,
             onDismiss = { suggestionsDismissed = true },
             onSelect = selectSuggestion
         )

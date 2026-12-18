@@ -83,6 +83,11 @@ import io.github.audiz.ui.EqualizerDialog
 import io.github.audiz.settings.HANDHELD_MODE
 import io.github.audiz.settings.hasPlayerPanel
 import io.github.audiz.trnx.HandheldPlayerLayout
+import io.github.audiz.search.SpotifyEntry
+import io.github.audiz.search.spotifyFavorite
+import io.github.audiz.search.spotifyLikes
+import io.github.audiz.search.MusicServices
+import io.github.audiz.search.SearchSource
 import io.github.audiz.ui.CarPlayerLayout
 import io.github.audiz.ui.SplitPlayerLayout
 import io.github.audiz.ui.MobileFullPlayerSheet
@@ -166,7 +171,7 @@ fun App() {
         DeepLinkHandler.pendingMagnet.collect { magnet ->
             if (magnet != null) {
                 DeepLinkHandler.consumeMagnet()
-                trackers.open(magnet)
+                if (MusicServices.current.torrents) trackers.open(magnet)
             }
         }
     }
@@ -209,6 +214,11 @@ fun App() {
         }
     }
 
+    DisposableEffect(searchViewModel) {
+        SpotifyEntry.onSpotifyPlayback = { searchViewModel.playbackManager.pause() }
+        onDispose { SpotifyEntry.onSpotifyPlayback = null }
+    }
+
     val handheldControls = if (searchViewModel.uiMode == HANDHELD_MODE) remember {
         val key = "handheld_controls"
         org.trnx.music.handheld.HandheldControls(loadAppConfig(key)) {
@@ -226,7 +236,8 @@ fun App() {
         io.github.audiz.ui.LocalTrackTitleMarqueeMode provides searchViewModel.trackTitleMarqueeMode,
         io.github.audiz.ui.LocalLikedTrackIds provides searchViewModel.likedTrackIds,
         io.github.audiz.ui.LocalPlaylistTrackKeys provides playlistTrackKeys,
-        io.github.audiz.ui.LocalYoutubeRadio provides searchViewModel::youtubeRadio,
+        io.github.audiz.ui.LocalYoutubeRadio provides
+            (if (SearchSource.YOUTUBE_MUSIC in MusicServices.current) searchViewModel::youtubeRadio else null),
         io.github.audiz.ui.LocalToggleTrackLike provides searchViewModel::toggleLikeTrack,
         LocalWallpaperDim provides searchViewModel.wallpaperDim,
         io.github.audiz.ui.LocalShowVersions provides { track -> versionTrack = track },
@@ -245,7 +256,8 @@ fun App() {
             val displayedTracks = searchViewModel.displayedTracks
             val showTracksScreen = searchViewModel.isTracksListVisible &&
                 (searchViewModel.isPreviewingTrackList || isWaveQueue || displayedTracks.isNotEmpty() || searchViewModel.isLoading)
-            val isSearchVisible = searchViewModel.searchResult != null || searchViewModel.activeSearchQuery != null
+            val spotifyQuery = searchViewModel.spotifyQuery
+            val isSearchVisible = spotifyQuery != null || searchViewModel.searchResult != null || searchViewModel.activeSearchQuery != null
             val searchResultsState = rememberSearchResultsState(searchViewModel.searchResult, searchViewModel.searchTarget.source)
             val nav = rememberAppNavigationState()
             var appTopInRoot by remember { mutableFloatStateOf(0f) }
@@ -257,6 +269,7 @@ fun App() {
             // Не входит в [dialog]: открывается и по входящей ссылке поверх любого открытого окна.
             var youtubeSettings by remember { mutableStateOf(false) }
             var trackerSettings by remember { mutableStateOf(false) }
+            var homeAccount by remember { mutableStateOf<io.github.audiz.search.SearchSource?>(null) }
             var showYamSyncDialog by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
@@ -282,7 +295,10 @@ fun App() {
                 }
             }
 
-            val playerState = searchViewModel.playerUiState(showWavePreview = !showTracksScreen).copy(
+            val spotify = SpotifyEntry.player
+            val playerState = spotify?.copy(isConfigActive = nav.settingsExpanded, isMobile = isMobileUi,
+                isFavorite = spotifyLikes.liked(spotify.trackId))
+                ?: searchViewModel.playerUiState(showWavePreview = !showTracksScreen).copy(
                 isConfigActive = nav.settingsExpanded,
                 isEqualizerActive = eqState.isEnabled,
                 isQueueOpen = dialog is AppDialog.UpNext || (showTracksScreen && !searchViewModel.isPreviewingTrackList),
@@ -303,7 +319,21 @@ fun App() {
                 }
             }
 
-            val playerActions = PlayerActions(
+            val playerActions = if (spotify != null) {
+                val commands = SpotifyEntry.controls
+                val remote = SpotifyEntry.client
+                PlayerActions(
+                    onToggleFavorite = if (playerState.canToggleFavorite) ({
+                        spotify.spotifyFavorite()?.let(searchViewModel::toggleLikeTrack)
+                    }) else null,
+                    onPlayPause = { remote?.transport(if (spotify.isActivelyPlaying) "PAUSE" else "PLAY") },
+                    onNext = if ("NEXT" in commands) ({ remote?.transport("NEXT"); Unit }) else null,
+                    onPrev = if ("PREVIOUS" in commands) ({ remote?.transport("PREVIOUS"); Unit }) else null,
+                    onSeek = { if ("SEEK" in commands) remote?.transport("SEEK", it) },
+                    onConfigClick = { nav.settingsExpanded = !nav.settingsExpanded },
+                    onExpandMobilePlayer = { nav.updateMobilePlayerExpanded(true) },
+                )
+            } else PlayerActions(
                 onVolumeChange = { searchViewModel.changeVolume(it) },
                 onPlayPause = { searchViewModel.togglePlayPause() },
                 onSeek = { searchViewModel.seekPlayer(it) },
@@ -364,10 +394,11 @@ fun App() {
                 }
             )
 
-            val settingsVisible = nav.settingsExpanded || trackerSettings || youtubeSettings
+            val settingsVisible = nav.settingsExpanded || trackerSettings || youtubeSettings || homeAccount != null
             val browserVisible = uiMode != HANDHELD_MODE ||
                 (isPlayerPanelOpen && !settingsVisible && !trackers.isOpen)
             val mainContent: @Composable () -> Unit = {
+                val compactSearch = isSearchVisible && org.trnx.music.handheld.LocalCompactSearch.current
                 val isHomeHeroVisible = !showTracksScreen && !isSearchVisible && !nav.showCollections &&
                     searchViewModel.isHomeHeroBackdropEnabled
                 val displayedHeroCover = if (isHomeHeroVisible) {
@@ -427,7 +458,11 @@ fun App() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = if (showTracksScreen) 8.dp else 16.dp)
-                            .padding(top = if (showTracksScreen) 6.dp else 16.dp)
+                            .padding(top = when {
+                                showTracksScreen -> 6.dp
+                                compactSearch -> 8.dp
+                                else -> 16.dp
+                            })
                     ) {
                         if (!showTracksScreen) {
                             BackHandler(enabled = browserVisible && (isSearchVisible || nav.showCollections)) {
@@ -531,6 +566,7 @@ fun App() {
                                         }
                                         HomeHub(
                                             viewModel = searchViewModel,
+                                            onAccount = { homeAccount = it },
                                             scrollState = homeScrollState,
                                             hasHeroCover = showHeroCoverBackdrop,
                                             heroBackdropProtection = heroBackdropProtection,
@@ -561,7 +597,7 @@ fun App() {
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(if (compactSearch) 8.dp else 16.dp))
 
                             searchViewModel.errorMessage?.let { error ->
                                 val displayText = if (error.startsWith("⚠️")) error else "⚠️ Ошибка: $error"
@@ -666,7 +702,10 @@ fun App() {
                                 Spacer(modifier = Modifier.height(8.dp))
                             }
 
-                            if (isSearchVisible) {
+                            if (spotifyQuery != null) {
+                                key(spotifyQuery) { io.github.audiz.ui.SpotifyResults(spotifyQuery, searchViewModel::clearSearch) }
+                            } else if (isSearchVisible && (searchViewModel.errorMessage == null ||
+                                    searchViewModel.searchResult?.result?.results?.isNotEmpty() == true)) {
                                 val response = searchViewModel.searchResult
                                 SearchResultsList(
                                     state = searchResultsState,
@@ -776,13 +815,13 @@ fun App() {
                             onPlayTrack = { trackId, trackTitle, artistName ->
                                 searchViewModel.playTrackFromDisplayedList(trackId, trackTitle, artistName)
                             },
-                            playingTrackId = searchViewModel.playerTrackId,
-                            isPlaying = searchViewModel.playerIsPlaying,
-                            isPaused = searchViewModel.playerIsPaused,
-                            onTogglePlayPause = { searchViewModel.togglePlayPause() },
+                            playingTrackId = spotify?.trackId ?: searchViewModel.playerTrackId,
+                            isPlaying = spotify?.isPlaying ?: searchViewModel.playerIsPlaying,
+                            isPaused = spotify?.isPaused ?: searchViewModel.playerIsPaused,
+                            onTogglePlayPause = playerActions.onPlayPause,
                             totalTracksCount = when {
                                 isWaveQueue -> displayedTracks.size
-                                searchViewModel.showingFavoriteTracks -> searchViewModel.totalTracksCount + searchViewModel.catalogLikedFullTracks.size
+                                searchViewModel.showingFavoriteTracks -> searchViewModel.totalTracksCount + searchViewModel.favoriteCatalogCount
                                 else -> searchViewModel.totalTracksCount
                             },
                             isLoading = if (isWaveQueue) searchViewModel.isWaveLoading else searchViewModel.isLoading,
@@ -871,7 +910,7 @@ fun App() {
                             },
                             // FckCensor: торрент — кнопка «С торрента» в шапке экрана,
                             torrentQuery = searchViewModel.torrentQueryForCurrentScreen(),
-                            torrentMenuItems = { track, dismiss ->
+                            torrentMenuItems = if (!MusicServices.current.torrents) null else { track, dismiss ->
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = { Text("Найти на трекерах") },
                                     onClick = {
@@ -880,7 +919,7 @@ fun App() {
                                     },
                                 )
                             },
-                            onOpenTorrentSearch = { q -> trackers.open(q) },
+                            onOpenTorrentSearch = if (!MusicServices.current.torrents) null else { q -> trackers.open(q) },
                             onDownloadAllTracks = if (!isWaveQueue && !searchViewModel.isDownloadedTracksScreen) {
                                 { searchViewModel.downloadCurrentTrackListToLocal() }
                             } else null,
@@ -927,7 +966,7 @@ fun App() {
                             isSaved = playerState.isLocalTrack || playerState.isSavedToDisk
                         )
                         PlayerBar(
-                            state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
+                            state = if (spotify != null) playerState else playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
                             actions = playerActions,
                             modifier = if (isMobileUi) {
                                 Modifier.onGloballyPositioned { miniPlayerTopInRoot = it.positionInRoot().y }
@@ -938,9 +977,12 @@ fun App() {
             ) { paddingValues ->
                 if (uiMode == HANDHELD_MODE) {
                     HandheldPlayerLayout(
-                        state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
+                        state = if (spotify != null) playerState else playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
                         actions = playerActions,
-                        previous = { searchViewModel.playbackManager.playPrevTrack(restartCurrent = false) },
+                        previous = {
+                            if (spotify != null) playerActions.onPrev?.invoke()
+                            else searchViewModel.playbackManager.playPrevTrack(restartCurrent = false)
+                        },
                         blocked = settingsVisible || trackers.isOpen || searchViewModel.cloudDownload != null ||
                             dialog != null || showYamSyncDialog || versionTrack != null ||
                             searchViewModel.lastPlaylistDownloadReport?.failedTracks?.isNotEmpty() == true,
@@ -951,7 +993,7 @@ fun App() {
                     )
                 } else if (uiMode == "car") {
                     CarPlayerLayout(
-                        state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
+                        state = if (spotify != null) playerState else playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
                         actions = playerActions,
                         isPanelOpen = isPlayerPanelOpen,
                         onPanelOpenChange = { isPlayerPanelOpen = it },
@@ -960,7 +1002,7 @@ fun App() {
                     )
                 } else if (isLandscapeMobile) {
                     SplitPlayerLayout(
-                        state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
+                        state = if (spotify != null) playerState else playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
                         actions = playerActions,
                         modifier = Modifier.padding(paddingValues),
                         mobileControls = true,
@@ -1011,7 +1053,7 @@ fun App() {
                         ) Modifier.clipAboveMiniPlayer(miniPlayerTop) else Modifier
                         Box(Modifier.fillMaxSize().then(overlayModifier)) {
                             MobileFullPlayerSheet(
-                                state = playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
+                                state = if (spotify != null) playerState else playerState.copy(currentPositionMs = searchViewModel.playerPositionMs),
                                 actions = playerActions,
                                 onDismiss = { nav.updateMobilePlayerExpanded(false) },
                                 modifier = Modifier.offset {
@@ -1086,6 +1128,7 @@ fun App() {
             SettingsDialog(
                 visible = settingsVisible,
                 fromYoutubeError = youtubeSettings,
+                fromHome = homeAccount,
                 fromRuTrackerSearch = trackerSettings,
                 state = SettingsState(
                     isRecordToDiskActive = searchViewModel.isRecordToDiskActive,
@@ -1133,9 +1176,12 @@ fun App() {
                     homeFreshSources = searchViewModel.homeFreshSources(),
                 ),
                 actions = SettingsActions(
+                    onYoutubeLogout = { searchViewModel.recommendations.clearSelection(io.github.audiz.search.HomeMix.SUPER) },
+                    onCloudChanged = { searchViewModel.recommendations.clearSelection(io.github.audiz.search.HomeMix.CLOUD) },
                     onClose = {
                         trackerSettings = false
                         youtubeSettings = false
+                        homeAccount = null
                         nav.settingsExpanded = false
                     },
                     onRuTrackerReady = {
@@ -1190,6 +1236,7 @@ fun App() {
                     onToggleHomeRowCoversPinned = searchViewModel::toggleHomeRowCoversPinned,
                     onSaveHomeLayout = searchViewModel::saveHomeLayout,
                     onSaveHomeFreshSource = searchViewModel::saveHomeFreshSource,
+                    onServicesChanged = searchViewModel::onServicesChanged,
                 )
             )
 

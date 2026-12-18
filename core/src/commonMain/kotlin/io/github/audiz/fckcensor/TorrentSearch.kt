@@ -13,40 +13,21 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.CancellationException
+import io.ktor.http.encodeURLParameter
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import io.github.audiz.core.PortableConcurrentMap
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/**
- * Поиск торрентов для «Воспроизвести/скачать с торрента».
- *
- * Протокол BitTorrent (DHT, пиры, магниты) в РФ не блокируется — работает
- * без VPN. А вот поисковые сайты блокируются, поэтому здесь пул движков
- * с зеркалами: берётся первый ответивший, результаты сливаются и
- * дедуплицируются по infohash. Каждый движок отдаёт infohash — magnet
- * собираем сами, никаких прямых ссылок на сайты в результате нет.
- *
- * Движки:
- *  - Nyaa RSS (nyaa.si + зеркала) — lossless-музыка, API в виде RSS;
- *  - SolidTorrents JSON API — агрегатор, отдаёт infohash напрямую;
- *  - Knaben JSON API — агрегатор TPB и др., отдаёт infohash напрямую;
- *  - RuTor scrape — русскоязычная музыка, infohash берётся из magnet;
- *  - NNM-Club scrape — гостевая выдача и прямые .torrent-файлы;
- *  - RuTracker scrape — используется только при фактически доступной гостевой выдаче;
- *  - 1337x scrape (зеркала) — классика, magnet добирается со страницы.
- *
- * Любой движок может отвалиться/уйти в блок — это нормально, остальные
- * продолжают. Статус каждого движка пишется в [lastEngineReport], чтобы
- * пользователь видел фактический ответ движка: пустую выдачу, Cloudflare,
- * HTTP-ошибку или нераспознанную разметку.
- *
- * Полный запрос («Исполнитель — Название (feat. ...) [2024]») и упрощённый
- * вариант всегда объединяются: точная выдача дополняется более широкой.
- */
+/** Объединяем музыкальные раздачи по infohash. Поиск не запускает скачивание. */
 object TorrentSearch {
 
     data class Result(
@@ -88,13 +69,7 @@ object TorrentSearch {
     }
 
     /** Хосты-зеркала по движкам: первый живой побеждает. */
-    private val NYAA_MIRRORS = listOf("https://nyaa.si", "https://nyaa.iss.ink")
-    private val SOLID_MIRRORS = listOf("https://solidtorrents.to", "https://solidtorrents.net")
     private val KNABEN_API = "https://api.knaben.org/v1"
-    private val X1337_MIRRORS = listOf(
-        "https://1337x.to", "https://1337x.st", "https://x1337x.ws",
-        "https://x1337x.eu", "https://x1337x.cc",
-    )
     private val RUTOR_MIRRORS = listOf("https://rutor.is", "https://rutor.info")
     private val NNM_MIRRORS = listOf("https://nnmclub.to")
     // Пользовательская сессия и все части запроса сначала идут на .org:
@@ -112,7 +87,7 @@ object TorrentSearch {
 
     /**
      * Статус движков после последнего поиска, одной строкой для UI:
-     * «Nyaa: 3 · Solid: недоступен · Knaben: 0 · 1337x: ошибка (HttpRequestTimeout)».
+     * «The Pirate Bay: 3 · TheRARBG: нет ответа · Knaben: 0».
      * Пустая строка — поиск ещё не выполнялся.
      */
     @kotlin.concurrent.Volatile
@@ -182,17 +157,14 @@ object TorrentSearch {
             if (idx > 0) {
                 CoreLogger.d("TorrentSearch", "Добавляю результаты упрощённого запроса: «$variant»")
             }
-            // Движки независимы: ждём их параллельно, а не складываем четыре
-            // сетевых таймаута. Слияние остаётся детерминированным.
             val outcomes = coroutineScope {
                 val jobs = listOf(
-                    async { runEngine("Nyaa", variant) { searchNyaa(it) } },
-                    async { runEngine("Solid", variant) { searchSolid(it) } },
+                    async { runEngine("The Pirate Bay", variant, ::searchPirateBay) },
+                    async { runEngine("TheRARBG", variant, ::searchRarbg) },
                     async { runEngine("Knaben", variant) { searchKnaben(it) } },
                     async { runEngine("RuTor", variant) { searchRuTor(it) } },
                     async { runEngine("NNM-Club", variant) { searchNnmClub(it) } },
                     if (includeRuTracker) async { runEngine("RuTracker", variant) { searchRuTracker(it) } } else null,
-                    async { runEngine("1337x", variant) { search1337x(it) } },
                 )
                 jobs.filterNotNull().map { it.await() }
             }
@@ -227,7 +199,11 @@ object TorrentSearch {
         block: suspend (String) -> List<Result>,
     ): EngineOutcome {
         val found = try {
-            block(query)
+            if (name == "RuTracker") block(query)
+            else withTimeoutOrNull(7_000) { block(query) }
+                ?: return EngineOutcome(name, "нет ответа", emptyList())
+        } catch (e: EngineResponseException) {
+            return EngineOutcome(name, e.message ?: "ошибка ответа", emptyList())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -287,98 +263,62 @@ object TorrentSearch {
     private fun malformedBody(body: String, expected: String): String = when {
         isCloudflare(body) -> "Cloudflare"
         expected == "JSON" && body.trimStart().startsWith("<") -> "не-JSON (HTML)"
-        expected == "RSS" && "<rss" !in body.lowercase() && "<feed" !in body.lowercase() -> "не-RSS ответ"
         else -> "некорректный $expected"
     }
 
-    /** Nyaa: RSS с infohash в каждой записи. category 2_0 — Audio. */
-    internal suspend fun searchNyaa(query: String): List<Result> {
-        val enc = formEncode(query.replace(" ", "+"))
-        var responded = false
-        var problem: String? = null
-        for (base in NYAA_MIRRORS) {
-            try {
-                val xml = client.get("$base/?page=rss&c=2_0&f=0&q=$enc") {
-                    header("User-Agent", BROWSER_UA)
-                    header("Accept", "application/rss+xml, application/xml;q=0.9, */*;q=0.8")
-                }.let { checkedBody(it) }
-                if ("<rss" !in xml.lowercase() && "<feed" !in xml.lowercase()) {
-                    problem = malformedBody(xml, "RSS")
-                    continue
-                }
-                responded = true
-                val parsed = parseNyaaRss(xml)
-                if (parsed.isNotEmpty()) return parsed
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                problem = e.message ?: e::class.simpleName
-            }
-        }
-        engineFail("Nyaa", responded, problem)
-        return emptyList()
+    private suspend fun publicJson(url: String): String {
+        val text = checkedBody(client.get(url) {
+            header("Accept", "application/json")
+            header("User-Agent", BROWSER_UA)
+        })
+        if (text.trimStart().startsWith("<")) throw EngineResponseException(malformedBody(text, "JSON"))
+        return text
     }
 
-    /** Разбор RSS Nyaa: <item>…<nyaa:infoHash>…</nyaa:infoHash>…. */
-    internal fun parseNyaaRss(xml: String): List<Result> {
-        val out = ArrayList<Result>()
-        val items = xml.split("<item>").drop(1)
-        for (item in items) {
-            val title = tagText(item, "title") ?: continue
-            val hash = runCatching {
-                // пространство имён может быть nyaa:/nyaa2: — ищем по суффиксу
-                val m = Regex("<[A-Za-z0-9_]*:?infoHash>([^<]+)</").find(item)
-                m?.groupValues?.get(1)?.trim()
-            }.getOrNull()?.takeIf { it.length == 40 } ?: continue
-            val size = humanSizeToBytes(tagText(item, "size") ?: "")
-            val seeds = tagText(item, "seeders")?.toIntOrNull() ?: 0
-            out.add(Result(title = decodeEntities(title), infoHash = hash.lowercase(), sizeBytes = size, seeds = seeds, source = "Nyaa"))
-        }
-        return out
+    private suspend fun searchPirateBay(query: String): List<Result> {
+        val url = "https://apibay.org/q.php?q=${query.encodeURLParameter()}&cat=101,104"
+        return parsePirateBay(publicJson(url))
     }
 
-    /** SolidTorrents: публичный JSON API. */
-    internal suspend fun searchSolid(query: String): List<Result> {
-        val enc = formEncode(query.replace(" ", "+"))
-        var responded = false
-        var problem: String? = null
-        for (base in SOLID_MIRRORS) {
-            try {
-                val text = client.get("$base/api/v1/search?q=$enc&limit=20&sort=seeders") {
-                    header("User-Agent", BROWSER_UA)
-                    header("Accept", "application/json")
-                }.let { checkedBody(it) }
-                if (!text.trimStart().startsWith("{")) {
-                    problem = malformedBody(text, "JSON")
-                    continue
-                }
-                responded = true
-                val parsed = parseSolidJson(text)
-                if (parsed.isNotEmpty()) return parsed
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                problem = e.message ?: e::class.simpleName
-            }
+    internal fun parsePirateBay(text: String): List<Result> =
+        json.parseToJsonElement(text).jsonArray.mapNotNull { item ->
+            val row = item as? JsonObject ?: return@mapNotNull null
+            // The API also returns a dummy row for an empty search.
+            if (row.field("category") !in musicCategories) return@mapNotNull null
+            row.audioResult("The Pirate Bay", "name", "info_hash", "size", "seeders")
         }
-        engineFail("Solid", responded, problem)
-        return emptyList()
+
+    private suspend fun searchRarbg(query: String): List<Result> {
+        // The API encodes options as colon-separated segments in the URL path.
+        val keywords = query.replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+        if (keywords.isBlank()) return emptyList()
+        val path = "order:-se:category:Music:keywords:${keywords.encodeURLParameter()}:paginate_by:100:format:json"
+        return parseRarbg(publicJson("https://therarbg.to/get-posts/$path/"))
     }
 
-    /** Разбор ответа SolidTorrents: {"results":[{"title","infoHash","size","seeders"}]}. */
-    internal fun parseSolidJson(text: String): List<Result> {
-        val root = json.parseToJsonElement(text).jsonObject
-        val arr = root["results"]?.jsonArray ?: return emptyList()
-        val out = ArrayList<Result>()
-        for (el in arr) {
-            val o = el.jsonObject
-            val hash = o["infoHash"]?.jsonPrimitive?.content?.trim()?.takeIf { it.length == 40 } ?: continue
-            val title = o["title"]?.jsonPrimitive?.content ?: continue
-            val size = o["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
-            val seeds = o["seeders"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-            out.add(Result(title = title, infoHash = hash.lowercase(), sizeBytes = size, seeds = seeds, source = "Solid"))
+    internal fun parseRarbg(text: String): List<Result> {
+        val items = json.parseToJsonElement(text).jsonObject["results"] as? JsonArray
+            ?: throw EngineResponseException("неизвестный формат ответа")
+        return items.mapNotNull { item ->
+            val row = item as? JsonObject ?: return@mapNotNull null
+            if (row.field("c") != "Music") return@mapNotNull null
+            row.audioResult("TheRARBG", "n", "h", "s", "se")
         }
-        return out
+    }
+
+    private val musicCategories = setOf("101", "104")
+    private val btih = Regex("[0-9a-fA-F]{40}")
+
+    private fun JsonObject.field(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull?.trim()
+
+    private fun JsonObject.audioResult(
+        source: String, titleKey: String, hashKey: String, sizeKey: String, seedKey: String,
+    ): Result? {
+        val title = field(titleKey)?.takeIf { it.isNotBlank() } ?: return null
+        val hash = field(hashKey)?.takeIf { btih.matches(it) && it.any { c -> c != '0' } } ?: return null
+        val size = field(sizeKey)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        val seeds = field(seedKey)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        return Result(title, hash.lowercase(), size, seeds, source)
     }
 
     /** Knaben: актуальная snake_case-схема API, категория 1000000 — Audio. */
@@ -829,129 +769,6 @@ object TorrentSearch {
         return out.distinctBy { it.downloadUrl }
     }
 
-    /** 1337x: HTML-выдача, magnet добираем со страниц торрентов (топ-8). */
-    internal suspend fun search1337x(query: String): List<Result> {
-        val slug = query.trim().replace(Regex("\\s+"), "-")
-        var validEmptyResponse = false
-        var problem: String? = null
-        for (base in X1337_MIRRORS) {
-            try {
-                val html = client.get("$base/search/$slug/1/") {
-                    header("User-Agent", BROWSER_UA)
-                    header("Accept", "text/html,application/xhtml+xml")
-                }.let { checkedBody(it) }
-                if (isCloudflare(html) && "coll-1 name" !in html) {
-                    problem = "Cloudflare"
-                    continue
-                }
-                val rows = parse1337xList(html, base)
-                if (rows.isEmpty()) {
-                    if (isEmpty1337xPage(html)) {
-                        validEmptyResponse = true
-                        problem = null
-                    } else {
-                        problem = "страница не распознана"
-                    }
-                    continue
-                }
-                // Страницы раздач тоже загружаются параллельно: до восьми
-                // отдельных таймаутов больше не складываются в один долгий.
-                val out = coroutineScope {
-                    rows.take(8).map { row ->
-                        async {
-                            try {
-                                val page = client.get(row.second) {
-                                    header("User-Agent", BROWSER_UA)
-                                    header("Accept", "text/html,application/xhtml+xml")
-                                }.let { checkedBody(it) }
-                                val magnet = Regex("magnet:\\?xt=urn:btih:([0-9a-fA-F]{40})").find(page)
-                                    ?: return@async null
-                                row.first.copy(infoHash = magnet.groupValues[1].lowercase())
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                null
-                            }
-                        }
-                    }.mapNotNull { it.await() }
-                }
-                if (out.isNotEmpty()) return out
-                validEmptyResponse = false
-                problem = "magnet-ссылки не найдены"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                problem = e.message ?: e::class.simpleName
-            }
-        }
-        engineFail("1337x", validEmptyResponse, problem)
-        return emptyList()
-    }
-
-    internal fun isEmpty1337xPage(html: String): Boolean {
-        val lower = html.lowercase()
-        if (listOf("no results", "nothing found", "0 results", "ничего не найдено").any { it in lower }) {
-            return true
-        }
-        return "table-list" in lower && "/torrent/" !in lower && "coll-1" !in lower
-    }
-
-    /** Строки выдачи 1337x: Pair(черновик Result без infoHash, URL страницы). */
-    internal fun parse1337xList(html: String, base: String = X1337_MIRRORS.first()): List<Pair<Result, String>> {
-        val options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-        val trRe = Regex("<tr\\b[^>]*>(.*?)</tr>", options)
-        val cellRe = Regex("<td\\b([^>]*)>(.*?)</td>", options)
-        val classRe = Regex("class\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
-        val linkRe = Regex(
-            "<a\\b[^>]*href\\s*=\\s*[\"']([^\"']*/torrent/[^\"']+)[\"'][^>]*>(.*?)</a>",
-            options,
-        )
-        val rowBlocks = trRe.findAll(html).map { it.groupValues[1] }.toList().ifEmpty { listOf(html) }
-        val out = ArrayList<Pair<Result, String>>()
-        for (block in rowBlocks) {
-            val cells = cellRe.findAll(block).toList()
-            val nameCell = cells.firstOrNull { cell ->
-                val classes = classRe.find(cell.groupValues[1])?.groupValues?.get(1)?.lowercase().orEmpty()
-                "coll-1" in classes || Regex("\\bname\\b").containsMatchIn(classes)
-            } ?: continue
-            val link = linkRe.find(nameCell.groupValues[2]) ?: continue
-            val pagePath = decodeEntities(link.groupValues[1].trim())
-            val title = decodeEntities(stripHtml(link.groupValues[2])).trim()
-            if (title.isBlank()) continue
-
-            fun cellText(predicate: (String) -> Boolean): String = cells.firstOrNull { cell ->
-                val classes = classRe.find(cell.groupValues[1])?.groupValues?.get(1)?.lowercase().orEmpty()
-                predicate(classes)
-            }?.groupValues?.get(2)?.let { decodeEntities(stripHtml(it)).trim() }.orEmpty()
-
-            val seedsText = cellText { "coll-2" in it || "seeds" in it }.ifBlank {
-                // Старые/повреждённые шаблоны иногда вкладывают следующий <td>
-                // внутрь name-ячейки. Сохраняем совместимость с такой разметкой.
-                Regex(
-                    "<td\\b[^>]*class\\s*=\\s*[\"'][^\"']*(?:coll-2|seeds)[^\"']*[\"'][^>]*>(.*?)</td>",
-                    options,
-                ).find(block)?.groupValues?.get(1)?.let { decodeEntities(stripHtml(it)).trim() }.orEmpty()
-            }
-            val seeds = seedsText.filter(Char::isDigit).toIntOrNull() ?: 0
-            val sizeText = cellText { "coll-3" in it || "size" in it }.ifBlank {
-                Regex(
-                    "<td\\b[^>]*class\\s*=\\s*[\"'][^\"']*(?:coll-3|size)[^\"']*[\"'][^>]*>(.*?)</td>",
-                    options,
-                ).find(block)?.groupValues?.get(1)?.let { decodeEntities(stripHtml(it)).trim() }.orEmpty()
-            }
-            val size = humanSizeToBytes(sizeText)
-            val host = base.trimEnd('/')
-            val pageUrl = when {
-                pagePath.startsWith("http", ignoreCase = true) -> pagePath
-                pagePath.startsWith("//") -> "https:$pagePath"
-                pagePath.startsWith("/") -> "$host$pagePath"
-                else -> "$host/$pagePath"
-            }
-            out.add(Result(title = title, infoHash = "", sizeBytes = size, seeds = seeds, source = "1337x") to pageUrl)
-        }
-        return out.distinctBy { it.second }
-    }
-
     /** Подходит ли файл под «аудио» по имени. */
     fun isAudioFileName(name: String): Boolean {
         val lower = name.lowercase()
@@ -1049,11 +866,6 @@ object TorrentSearch {
         }
         return (num * mult).toLong()
     }
-
-    /** Текст тега; префикс пространства имён опционален (<size> или <nyaa:size>). */
-    private fun tagText(item: String, tag: String): String? =
-        Regex("<[A-Za-z0-9_]*:?${Regex.escape(tag)}>([^<]*)</[A-Za-z0-9_]*:?${Regex.escape(tag)}>")
-            .find(item)?.groupValues?.get(1)
 
     private fun jsonQuote(s: String): String = buildString {
         append('"')

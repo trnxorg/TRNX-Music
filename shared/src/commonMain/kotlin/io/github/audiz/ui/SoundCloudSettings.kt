@@ -10,7 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun SoundCloudSettings() {
+internal fun SoundCloudSettings(onSessionChanged: () -> Unit) {
     val client = SoundCloud.client ?: return
     var browserSession by remember { mutableStateOf(client.hasBrowserSession()) }
     var signedIn by remember { mutableStateOf(false) }
@@ -59,6 +59,7 @@ internal fun SoundCloudSettings() {
             if (browserSession) {
                 TextButton(onClick = {
                     client.logout()
+                    onSessionChanged()
                     browserSession = client.hasBrowserSession()
                     signedIn = false
                     message = if (browserSession) "Не удалось выйти из аккаунта" else "Выполнен выход из SoundCloud"
@@ -69,6 +70,7 @@ internal fun SoundCloudSettings() {
     if (login) WebLoginDialog(WebLoginTarget.SOUNDCLOUD, onResult = {
         login = false
         SoundCloud.clear()
+        onSessionChanged()
         verify()
     }, onDismiss = { login = false })
 }

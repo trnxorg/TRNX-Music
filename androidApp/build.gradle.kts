@@ -22,6 +22,8 @@ val appVersionCode: Int = appVersion.split(".")
 
 // -ParmApks=true produces both ARM variants and a combined APK in a single build.
 val armApks = providers.gradleProperty("armApks").orNull == "true"
+// Include the web player in standard APKs. Enabling it in the app is a separate, local choice.
+val spotifyFree = providers.gradleProperty("spotifyFree").orNull != "false"
 
 val releaseKeystoreFile = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
     ?.takeIf { it.isNotBlank() }
@@ -37,6 +39,7 @@ val hasReleaseSigning = releaseKeystoreFile != null &&
     !releaseKeyPassword.isNullOrBlank()
 
 android {
+    sourceSets["main"].java.srcDir(if (spotifyFree) "src/withSpotify" else "src/noSpotify")
     namespace = "io.github.audiz.android"
     compileSdk = 35
 
@@ -74,6 +77,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Keep the existing signing identity for in-place updates. Authenticated
+            // WebViews should not expose DevTools by default on a personal handheld.
+            if (spotifyFree) isDebuggable = providers.gradleProperty("spotifyDebuggable").orNull == "true"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -134,6 +142,10 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEa
 }
 
 dependencies {
+    if (spotifyFree) {
+        implementation(project(":spotify"))
+        implementation(libs.compose.runtime)
+    }
     implementation(project(":shared")) {
         exclude(group = "net.java.dev.jna", module = "jna")
     }

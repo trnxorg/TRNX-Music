@@ -226,7 +226,7 @@ fun TorrentSearchScreen(
                     }
                     if (!searching && engineReport.isNotBlank()) {
                         Text(
-                            "Движки: $engineReport",
+                            engineReport,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
