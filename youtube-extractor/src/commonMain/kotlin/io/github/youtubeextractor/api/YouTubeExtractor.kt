@@ -205,6 +205,7 @@ internal class DefaultYouTubeExtractor(
         }
 
         var lastError: String? = null
+        var lastCookieNonBotError: String? = null
         var failedVisionOsProfile: YouTubeClientProfile? = null
         var failedVisionOsVisitorData: String? = null
         var freshVerifiedVisitorData: String? = null
@@ -214,7 +215,10 @@ internal class DefaultYouTubeExtractor(
                 is ProfileAttempt.Success -> return attempt.outcome
                 is ProfileAttempt.Failed -> {
                     lastError = attempt.error
-                    if (profile.id == VISIONOS_PROFILE_ID && attempt.botCheck) {
+                    if (cookieSession != null && profile.supportsCookies && !attempt.botCheck) {
+                        lastCookieNonBotError = attempt.error
+                    }
+                    if (cookieSession == null && profile.id == VISIONOS_PROFILE_ID && attempt.botCheck) {
                         failedVisionOsProfile = profile
                         failedVisionOsVisitorData = attempt.usedVisitorData
                     }
@@ -228,15 +232,16 @@ internal class DefaultYouTubeExtractor(
         // Если visionos получил LOGIN_REQUIRED со старым/холодным visitorData, а ТВ-профиль обновил и подтвердил новый
         // (но сам упёрся в 403 при проверке потока), делаем один точечный повтор visionos с подтверждённым visitorData.
         val retryProfile = failedVisionOsProfile
-        if (retryProfile != null && freshVerifiedVisitorData != null) {
+        if (cookieSession == null && retryProfile != null && freshVerifiedVisitorData != null) {
             when (val retry = tryExtractWithProfile(videoId, retryProfile, verifyStream, minProbeOffset, cookieSession)) {
                 is ProfileAttempt.Success -> return retry.outcome
                 is ProfileAttempt.Failed -> lastError = retry.error
             }
         }
 
+        val reportedError = lastCookieNonBotError ?: lastError
         throw YouTubeExtractionException(
-            "Не удалось извлечь аудиопоток YouTube${lastError?.let { ": $it" }.orEmpty()}"
+            "Не удалось извлечь аудиопоток YouTube${reportedError?.let { ": $it" }.orEmpty()}"
         )
     }
 
@@ -432,8 +437,8 @@ internal class DefaultYouTubeExtractor(
             .filterNot { it.id in excludeClients }
             .sortedWith(
                 compareBy<YouTubeClientProfile>(
-                    { if (it.id in deprioritized) 1 else 0 },
                     { if (preferCookieProfiles && !it.supportsCookies) 1 else 0 },
+                    { if (it.id in deprioritized) 1 else 0 },
                 )
             )
     }
