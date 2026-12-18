@@ -75,6 +75,7 @@ internal class YouTubePlayerJsResolver(
     suspend fun resolveForClient(
         profile: YouTubeClientProfile,
         forceRefreshConfig: Boolean = false,
+        cookieHeader: String? = null,
     ): ResolvedClientConfig {
         var rawPlayerPath: String? = null
         var ytcfgVisitorData: String? = null
@@ -82,13 +83,16 @@ internal class YouTubePlayerJsResolver(
         var ytcfgSts: Int? = null
         var ytcfgClientObj: JsonObject? = null
 
+        val effectiveCookie = cookieHeader?.takeIf { profile.supportsCookies && it.isNotBlank() }
         val configUrl = profile.configUrl
         if (configUrl != null) {
+            val cacheKey = if (effectiveCookie != null) "${profile.id}|auth=${effectiveCookie.hashCode()}" else profile.id
             val ytcfg = fetchCachedYtcfg(
-                cacheKey = profile.id,
+                cacheKey = cacheKey,
                 url = configUrl,
                 userAgent = profile.userAgent,
                 forceRefresh = forceRefreshConfig,
+                cookieHeader = effectiveCookie,
             )
             if (ytcfg != null) {
                 rawPlayerPath = extractRawPlayerPath(ytcfg)
@@ -183,6 +187,7 @@ internal class YouTubePlayerJsResolver(
         url: String,
         userAgent: String,
         forceRefresh: Boolean,
+        cookieHeader: String? = null,
     ): JsonObject? {
         val now = nowMs()
         var existingDeferred: CompletableDeferred<JsonObject?>? = null
@@ -213,7 +218,7 @@ internal class YouTubePlayerJsResolver(
 
         val deferred = ownDeferred!!
         return try {
-            val fetched = fetchYtcfg(url, userAgent)
+            val fetched = fetchYtcfg(url, userAgent, cookieHeader)
             if (fetched != null) {
                 mutex.withLock {
                     ytcfgCache[cacheKey] = CachedYtcfg(fetched, nowMs())
@@ -283,11 +288,16 @@ internal class YouTubePlayerJsResolver(
         return sts
     }
 
-    private suspend fun fetchYtcfg(url: String, userAgent: String): JsonObject? {
+    private suspend fun fetchYtcfg(
+        url: String,
+        userAgent: String,
+        cookieHeader: String? = null,
+    ): JsonObject? {
         return try {
             val response = getHttpClient().get(url) {
                 header(HttpHeaders.UserAgent, userAgent)
                 header(HttpHeaders.AcceptLanguage, "en-US,en;q=0.9")
+                cookieHeader?.let { header(HttpHeaders.Cookie, it) }
             }
             if (!response.status.isSuccess()) {
                 logger?.log(YouTubeLogger.Level.WARN, TAG, "ytcfg HTTP ${response.status.value} для $url")

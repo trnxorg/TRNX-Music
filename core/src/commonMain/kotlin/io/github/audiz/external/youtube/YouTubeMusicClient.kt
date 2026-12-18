@@ -55,6 +55,7 @@ class YouTubeMusicClient(
                 country = "US",
                 httpClientProvider = getHttpClient,
                 visitorDataProvider = { cachedVisitorData },
+                cookieProvider = { getProxySettings().youtubeCookies.takeIf { it.isNotBlank() } },
                 poTokenProvider = PoTokenProvider { request ->
                     val providerUrl = getProxySettings().poTokenProviderUrl
                     if (providerUrl.isBlank()) return@PoTokenProvider null

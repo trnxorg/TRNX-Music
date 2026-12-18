@@ -53,6 +53,7 @@ data class YouTubeExtractorConfig(
     val httpClientProvider: (() -> HttpClient)? = null,
     val poTokenProvider: PoTokenProvider? = null,
     val visitorDataProvider: (() -> String?)? = null,
+    val cookieProvider: (() -> String?)? = null,
     val ejsScriptProvider: (suspend () -> EjsScriptBundle?)? = null,
     val clientOrder: List<String> = DEFAULT_CLIENT_ORDER,
     val preferredCodecs: List<AudioCodec> = listOf(AudioCodec.AAC, AudioCodec.OPUS, AudioCodec.MP3),

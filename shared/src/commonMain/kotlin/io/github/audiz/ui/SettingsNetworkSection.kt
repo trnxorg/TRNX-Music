@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Save
@@ -39,7 +40,9 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
     var username by remember(saved) { mutableStateOf(saved.username) }
     var password by remember(saved) { mutableStateOf(saved.password) }
     var poTokenUrl by remember(saved) { mutableStateOf(saved.poTokenProviderUrl) }
+    var youtubeCookies by remember(saved) { mutableStateOf(saved.youtubeCookies) }
     var showPassword by remember { mutableStateOf(false) }
+    var showYoutubeCookies by remember { mutableStateOf(false) }
 
     val parsedPort = portText.trim().toIntOrNull()
     val isPortValid = parsedPort != null && parsedPort in 1..65535
@@ -57,6 +60,7 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
         password = password,
         scope = scope,
         poTokenProviderUrl = poTokenUrl.trim().trimEnd('/'),
+        youtubeCookies = youtubeCookies.trim(),
     )
 
     val hasChanges = buildDraft().normalized() != saved.normalized() ||
@@ -316,6 +320,50 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
         Spacer(Modifier.height(4.dp))
         Text(
             text = "URL сервиса bgutil-ytdlp-pot-provider для обхода ограничения 1 МБ на YouTube (Desktop, Android, iOS).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = youtubeCookies,
+            onValueChange = { youtubeCookies = it },
+            label = { Text("YouTube Cookies (необязательно)") },
+            placeholder = {
+                Text(
+                    "SAPISID=...; __Secure-3PAPISID=... или cookies.txt",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            singleLine = !showYoutubeCookies,
+            maxLines = if (showYoutubeCookies) 4 else 1,
+            visualTransformation = if (showYoutubeCookies) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (youtubeCookies.isNotEmpty()) {
+                        IconButton(
+                            onClick = { youtubeCookies = "" },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Icon(Icons.Filled.Clear, contentDescription = "Очистить")
+                        }
+                    }
+                    IconButton(
+                        onClick = { showYoutubeCookies = !showYoutubeCookies },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    ) {
+                        Icon(
+                            imageVector = if (showYoutubeCookies) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (showYoutubeCookies) "Скрыть" else "Показать",
+                        )
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Помогает при ошибке «Войдите в аккаунт, чтобы подтвердить, что вы не бот» на прокси. Рекомендуется использовать отдельный тестовый аккаунт Google, а не основной. Поддерживается строка Cookie из браузера или содержимое cookies.txt (Netscape). При пустом поле запросы идут анонимно.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

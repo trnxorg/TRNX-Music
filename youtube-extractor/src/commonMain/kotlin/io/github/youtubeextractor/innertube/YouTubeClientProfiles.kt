@@ -17,6 +17,7 @@ internal data class YouTubeClientProfile(
     val requireJsPlayer: Boolean = true,
     val forceStsSuffix: String? = null,
     val discardFetchedConfig: Boolean = false,
+    val supportsCookies: Boolean = false,
 )
 
 internal object YouTubeClientProfiles {
@@ -34,6 +35,7 @@ internal object YouTubeClientProfiles {
             osVersion = "2.4.0",
             requireJsPlayer = true,
             discardFetchedConfig = true,
+            supportsCookies = true,
         ),
         "visionos" to YouTubeClientProfile(
             id = "visionos",
@@ -66,6 +68,7 @@ internal object YouTubeClientProfiles {
             requireJsPlayer = true,
             forceStsSuffix = "001",
             discardFetchedConfig = true,
+            supportsCookies = true,
         ),
         "tv" to YouTubeClientProfile(
             id = "tv",
@@ -76,6 +79,7 @@ internal object YouTubeClientProfiles {
             configUrl = "https://www.youtube.com/tv",
             requireJsPlayer = true,
             forceStsSuffix = "001",
+            supportsCookies = true,
         ),
         "ios" to YouTubeClientProfile(
             id = "ios",
@@ -97,6 +101,7 @@ internal object YouTubeClientProfiles {
             userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)",
             configUrl = "https://www.youtube.com",
             requireJsPlayer = true,
+            supportsCookies = true,
         ),
         "web" to YouTubeClientProfile(
             id = "web",
@@ -106,6 +111,7 @@ internal object YouTubeClientProfiles {
             userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
             configUrl = "https://www.youtube.com",
             requireJsPlayer = true,
+            supportsCookies = true,
         ),
         "android_vr" to YouTubeClientProfile(
             id = "android_vr",

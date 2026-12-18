@@ -24,6 +24,7 @@ data class ProxySettings(
     val password: String = "",
     val scope: ProxyScope = ProxyScope.EXTERNAL_ONLY,
     val poTokenProviderUrl: String = "",
+    val youtubeCookies: String = "",
 ) {
     val isConfigured: Boolean
         get() = enabled && host.isNotBlank() && port in 1..65535
@@ -37,6 +38,7 @@ data class ProxySettings(
         port = port.coerceIn(1, 65535),
         username = username.trim(),
         poTokenProviderUrl = poTokenProviderUrl.trim().trimEnd('/'),
+        youtubeCookies = youtubeCookies.trim(),
     )
 
     fun toProxyUrl(): String? {
