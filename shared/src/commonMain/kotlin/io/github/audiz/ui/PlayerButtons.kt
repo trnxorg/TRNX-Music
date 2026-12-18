@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -361,8 +363,9 @@ fun FavoriteButton(
             label = "softFavoriteScale"
         )
         val accent = MaterialTheme.colorScheme.primary
-        val borderColor = lerp(
-            MaterialTheme.colorScheme.outlineVariant,
+        val borderColor = MaterialTheme.colorScheme.outline
+        val iconTint = lerp(
+            MaterialTheme.colorScheme.onSurfaceVariant,
             accent,
             0.25f + 0.55f * clamped,
         )
@@ -371,15 +374,35 @@ fun FavoriteButton(
                 .size(size)
                 .scale(scale)
                 .clip(CircleShape)
+                .drawBehind {
+                    val radius = minOf(this.size.width, this.size.height) / 2f
+                    if (radius > 0f) {
+                        val clearStop = 0.46f - 0.28f * clamped
+                        val midStop = 0.74f - 0.16f * clamped
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                0.0f to Color.Transparent,
+                                clearStop to accent.copy(alpha = 0.01f + 0.06f * clamped),
+                                midStop to accent.copy(alpha = 0.07f + 0.22f * clamped),
+                                0.90f to accent.copy(alpha = 0.14f + 0.34f * clamped),
+                                1.0f to accent.copy(alpha = 0.24f + 0.46f * clamped),
+                                center = center,
+                                radius = radius,
+                            ),
+                            radius = radius,
+                            center = center,
+                        )
+                    }
+                }
                 .border(0.5.dp, borderColor, CircleShape)
                 .clickable(interactionSource = interactionSource, onClick = onClick)
                 .pointerHoverIcon(PointerIcon.Hand),
             contentAlignment = Alignment.Center,
         ) {
-            SoftFavoriteHeartIcon(
-                level = clamped,
+            Icon(
+                imageVector = Icons.Filled.FavoriteBorder,
                 contentDescription = "Часто слушаете · добавить в любимые",
-                accentColor = accent,
+                tint = iconTint,
                 modifier = Modifier.size(size * 0.44f),
             )
         }
