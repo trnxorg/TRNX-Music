@@ -256,6 +256,7 @@ object YtmFallback {
                     },
                     userAgent = o["ua"]?.jsonPrimitive?.contentOrNull,
                     loudnessDb = o["loudnessDb"]?.jsonPrimitive?.doubleOrNull?.takeIf { it.isFinite() },
+                durationMs = o["durationMs"]?.jsonPrimitive?.content?.toLongOrNull()?.takeIf { it > 0 },
                 )
                 matchCache.putIfAbsent(id, meta to exp)
             }
@@ -285,6 +286,7 @@ object YtmFallback {
                         put("size", meta.totalSizeBytes)
                         meta.userAgent?.let { put("ua", it) }
                         meta.loudnessDb?.let { put("loudnessDb", it) }
+            meta.durationMs?.let { put("durationMs", it) }
                         put("exp", p.second)
                     }
                 }
@@ -506,6 +508,7 @@ object YtmFallback {
             sourceId = YTM_DIRECT_SOURCE_ID,
             userAgent = stream.userAgent,
             loudnessDb = stream.loudnessDb,
+            durationMs = stream.durationMs,
         )
     }
 

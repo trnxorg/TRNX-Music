@@ -11,6 +11,7 @@ expect fun createPlatformHttpClient(
 /** The catalogues are process-wide. Swap the route once, including clients used for media ranges. */
 object CatalogNetwork {
     private class Clients(val proxy: ProxySettings?) {
+        val model = lazy { http(25_000, 6_000, redirects = false) }
         val youtube = lazy { http(12_000, 6_000) }
         val deezer = lazy { http(15_000, 8_000) }
         val media = lazy { http(20_000, 8_000, redirects = false) }
@@ -29,7 +30,7 @@ object CatalogNetwork {
         }
 
         fun close() {
-            listOf(youtube, deezer, media).forEach { if (it.isInitialized()) it.value.close() }
+            listOf(youtube, deezer, media, model).forEach { if (it.isInitialized()) it.value.close() }
         }
     }
 
@@ -47,6 +48,7 @@ object CatalogNetwork {
         }
     }
 
+    val model get() = resolve { it.model.value }
     val youtube get() = resolve { it.youtube.value }
     // Same redirect-enabled external transport. Account headers are set only on individual API requests.
     internal val images get() = resolve { it.youtube.value }

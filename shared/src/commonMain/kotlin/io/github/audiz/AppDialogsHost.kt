@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -82,6 +83,12 @@ internal fun AppDialogsHost(
         onResult = searchViewModel.wallpaperCoordinator::setCustomWallpaper,
         onUnavailable = searchViewModel.wallpaperCoordinator::showWallpaperPickerUnavailable,
     )
+    val aiTokenUsage = if (settingsVisible && searchViewModel.isAiWaveReady) {
+        searchViewModel.aiTokenUsageStatsFlow.collectAsState().value
+    } else {
+        remember { io.github.audiz.ai.AiTokenUsageStats() }
+    }
+
     SettingsDialog(
         visible = settingsVisible,
         fromYoutubeError = youtubeSettings,
@@ -111,8 +118,10 @@ internal fun AppDialogsHost(
             storageStatusMessage = searchViewModel.storageStatusMessage,
             uiMode = searchViewModel.uiMode,
             crossfadeSeconds = searchViewModel.playerCrossfadeSeconds,
-            isVolumeNormalizationEnabled = searchViewModel.isVolumeNormalizationEnabled,
+            isYouTubeVolumeNormalizationEnabled = searchViewModel.isYouTubeVolumeNormalizationEnabled,
+            isYandexVolumeNormalizationEnabled = searchViewModel.isYandexVolumeNormalizationEnabled,
             youtubeLoudnessOffsetDb = searchViewModel.youtubeLoudnessOffsetDb,
+            yandexLoudnessOffsetDb = searchViewModel.yandexLoudnessOffsetDb,
             isUiWatchdogActive = searchViewModel.isUiWatchdogActive,
             plusStatus = searchViewModel.plusStatus,
             aiFilterMode = searchViewModel.aiFilterCoordinator.aiFilterMode,
@@ -143,11 +152,17 @@ internal fun AppDialogsHost(
             proxySettings = searchViewModel.proxySettings,
             isTestingProxy = searchViewModel.isTestingProxy,
             proxyTestResult = searchViewModel.proxyTestResult,
+            isTestingYouTubeRadio = searchViewModel.isTestingYouTubeRadio,
+            youTubeRadioTestResult = searchViewModel.youTubeRadioTestResult,
             tasteStatistics = searchViewModel.tasteStatistics,
             isTasteStatisticsLoading = searchViewModel.isTasteStatisticsLoading,
             isTasteExporting = searchViewModel.isTasteExporting,
             tasteExportPath = searchViewModel.tasteExportPath,
             tasteExportMessage = searchViewModel.tasteExportMessage,
+            aiWaveSettings = searchViewModel.aiWaveSettings,
+            aiTokenUsageStats = aiTokenUsage,
+            testingAiProviderId = searchViewModel.testingAiProviderId,
+            aiProviderTestResults = searchViewModel.aiProviderTestResults,
         ),
         actions = SettingsActions(
             onClose = closeSettings,
@@ -185,8 +200,10 @@ internal fun AppDialogsHost(
             },
             onSaveUiMode = { searchViewModel.saveUiMode(it) },
             onSaveCrossfade = { searchViewModel.changeCrossfade(it) },
-            onToggleVolumeNormalization = { searchViewModel.toggleVolumeNormalization(it) },
+            onToggleYouTubeVolumeNormalization = { searchViewModel.toggleYouTubeVolumeNormalization(it) },
+            onToggleYandexVolumeNormalization = { searchViewModel.toggleYandexVolumeNormalization(it) },
             onSaveYouTubeLoudnessOffsetDb = { searchViewModel.setYouTubeLoudnessOffsetDb(it) },
+            onSaveYandexLoudnessOffsetDb = { searchViewModel.setYandexLoudnessOffsetDb(it) },
             onToggleUiWatchdog = { searchViewModel.toggleUiWatchdog(it) },
             onRefreshPlusSubscription = { searchViewModel.refreshPlusSubscription() },
             onProjectOpened = { supportScope.launch { starPromptManager.complete() } },
@@ -207,6 +224,7 @@ internal fun AppDialogsHost(
             onSaveHomeFreshSource = searchViewModel::saveHomeFreshSource,
             onSaveProxySettings = searchViewModel::saveProxySettings,
             onTestProxyConnection = searchViewModel::testProxyConnection,
+            onTestYouTubeRadio = searchViewModel::testYouTubeRadio,
             onRefreshTasteStatistics = searchViewModel::refreshTasteStatistics,
             onExportWaveDiagnostics = searchViewModel::exportWaveDiagnostics,
             onPlayTasteTrackList = { tracks, startTrack ->
@@ -214,6 +232,15 @@ internal fun AppDialogsHost(
             },
             isTasteTrackLiked = searchViewModel::isTasteTrackLiked,
             onToggleTasteTrackLike = searchViewModel::toggleLikeTrack,
+            onToggleAiWaveEnabled = searchViewModel::toggleAiWaveEnabled,
+            onToggleAiBatchSanitizer = searchViewModel::toggleAiBatchSanitizer,
+            onToggleAiSkipRecovery = searchViewModel::toggleAiSkipRecovery,
+            onToggleAiDailyWaves = searchViewModel::toggleAiDailyWaves,
+            onUpsertAiProvider = searchViewModel::upsertAiProvider,
+            onRemoveAiProvider = searchViewModel::removeAiProvider,
+            onToggleAiProviderEnabled = searchViewModel::toggleAiProviderEnabled,
+            onMoveAiProvider = searchViewModel::moveAiProvider,
+            onTestAiProvider = searchViewModel::testAiProviderConnection,
         )
     )
 

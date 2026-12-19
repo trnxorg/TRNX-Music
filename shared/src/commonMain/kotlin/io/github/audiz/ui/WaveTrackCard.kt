@@ -217,7 +217,9 @@ fun WaveTrackCard(
                         ThinTrackProgressBar(
                             playbackPositionMs = playbackPositionMs,
                             playbackDurationMs = playbackDurationMs,
-                            onSeek = onSeek
+                            onSeek = onSeek,
+                            isPlaying = isPlaying && !isPaused,
+                            trackKey = currentTrack.id,
                         )
                     }
                 }

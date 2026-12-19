@@ -40,6 +40,7 @@ kotlin {
                 implementation(project(":catalog"))
                 implementation(project(":audio"))
                 implementation(project(":wave"))
+                implementation(project(":wave-ai"))
                 implementation(project(":soundcloud"))
                 implementation(project(":handheld"))
                 implementation(libs.compose.runtime)

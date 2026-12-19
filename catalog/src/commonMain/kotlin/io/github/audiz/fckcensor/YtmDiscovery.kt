@@ -82,13 +82,10 @@ object YtmDiscovery {
 
     suspend fun radio(id: String): List<YtmTrack> {
         if (!video.matches(id)) return emptyList()
-        val root = YtmCatalog.discoveryRequest("next", buildJsonObject {
-            put("videoId", id)
-            put("playlistId", "RDAMVM$id")
-            put("isAudioOnly", true)
-        }) ?: return emptyList()
-        return radioTracks(root, id)
+        return YtmRadio.load(io.github.audiz.network.CatalogNetwork.youtube, id).orEmpty()
     }
+
+    fun resetRadio() = YtmRadio.reset()
 
     data class Mix(val id: String, val title: String) {
         val supermix get() = title.lowercase().filter { it.isLetterOrDigit() } in

@@ -42,22 +42,34 @@ class PlaybackManagerUpNextTest {
     }
 
     @Test
-    fun normalizationSettingSurvivesRecreatingThePlayer() {
-        val key = AppConfigKeys.PLAYER_VOLUME_NORMALIZATION
-        val before = loadAppConfig(key)
+    fun independentNormalizationSettingsSurviveRecreatingThePlayer() {
+        val legacy = AppConfigKeys.PLAYER_VOLUME_NORMALIZATION
+        val keys = listOf(legacy, AppConfigKeys.PLAYER_YOUTUBE_VOLUME_NORMALIZATION,
+            AppConfigKeys.PLAYER_YANDEX_VOLUME_NORMALIZATION)
+        val before = keys.associateWith { loadAppConfig(it) }
         try {
-            saveAppConfig(key, "")
+            keys.forEach { saveAppConfig(it, "") }
             fixture {
-                assertTrue(it.isVolumeNormalizationEnabled)
-                it.toggleVolumeNormalization(false)
+                assertTrue(it.isYouTubeVolumeNormalizationEnabled)
+                assertFalse(it.isYandexVolumeNormalizationEnabled)
+            }
+            saveAppConfig(legacy, "false")
+            fixture {
+                assertFalse(it.isYouTubeVolumeNormalizationEnabled)
+                it.toggleYandexVolumeNormalization(true)
             }
             fixture {
-                assertFalse(it.isVolumeNormalizationEnabled)
-                it.toggleVolumeNormalization(true)
+                assertTrue(it.isYandexVolumeNormalizationEnabled)
+                assertFalse(it.isYouTubeVolumeNormalizationEnabled)
+                it.toggleYouTubeVolumeNormalization(true)
+                it.toggleYandexVolumeNormalization(false)
             }
-            fixture { assertTrue(it.isVolumeNormalizationEnabled) }
+            fixture {
+                assertTrue(it.isYouTubeVolumeNormalizationEnabled)
+                assertFalse(it.isYandexVolumeNormalizationEnabled)
+            }
         } finally {
-            saveAppConfig(key, before.orEmpty())
+            before.forEach { (key, value) -> saveAppConfig(key, value.orEmpty()) }
         }
     }
 

@@ -108,6 +108,9 @@ expect fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
 /** Удалить скачанные треки из каталога загрузок */
 expect fun clearAllDownloadedMusic(basePath: String): Int
 
+internal const val LOG_MAX_FILE_BYTES: Long = 5L * 1024 * 1024
+internal const val LOG_MAX_BACKUPS: Int = 3
+
 expect fun appendLogToFile(line: String)
 
 expect fun getLogFilePath(): String

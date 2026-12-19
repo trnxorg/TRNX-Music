@@ -485,6 +485,7 @@ data class TrackStreamMeta(
     // User-Agent, которым получен и проверен внешний поток (для googlevideo
     // важно не подменять его на UA другого Innertube-клиента).
     val userAgent: String? = null,
-    val loudnessDb: Double? = null
+    val loudnessDb: Double? = null,
+    val durationMs: Long? = null,
 )
 

@@ -43,6 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import io.github.audiz.addons.AiFilterMode
 import io.github.audiz.api.PlusStatus
 import io.github.audiz.fckcensor.FckCensorControl
+import io.github.audiz.ai.AiProviderConfig
+import io.github.audiz.ai.AiProviderTestResult
+import io.github.audiz.ai.AiTokenUsageStats
+import io.github.audiz.ai.AiWaveSettings
 import io.github.audiz.network.ProxyScope
 import io.github.audiz.network.ProxySettings
 import io.github.audiz.network.ProxyTestResult
@@ -70,8 +74,10 @@ data class SettingsState(
     val storageStatusMessage: String? = null,
     val uiMode: String = "mobile",
     val crossfadeSeconds: Int = 3,
-    val isVolumeNormalizationEnabled: Boolean = true,
+    val isYouTubeVolumeNormalizationEnabled: Boolean = true,
+    val isYandexVolumeNormalizationEnabled: Boolean = false,
     val youtubeLoudnessOffsetDb: Float = VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat(),
+    val yandexLoudnessOffsetDb: Float = VolumeNormalization.DEFAULT_YANDEX_OFFSET_DB.toFloat(),
     val isUiWatchdogActive: Boolean = false,
     val plusStatus: PlusStatus? = null,
     val aiFilterMode: AiFilterMode = AiFilterMode.LABELS,
@@ -103,11 +109,17 @@ data class SettingsState(
     val proxySettings: ProxySettings = ProxySettings(),
     val isTestingProxy: Boolean = false,
     val proxyTestResult: ProxyTestResult? = null,
+    val isTestingYouTubeRadio: Boolean = false,
+    val youTubeRadioTestResult: ProxyTestResult? = null,
     val tasteStatistics: io.github.audiz.wave.TasteStatisticsSnapshot? = null,
     val isTasteStatisticsLoading: Boolean = false,
     val isTasteExporting: Boolean = false,
     val tasteExportPath: String? = null,
     val tasteExportMessage: String? = null,
+    val aiWaveSettings: AiWaveSettings = AiWaveSettings(),
+    val aiTokenUsageStats: AiTokenUsageStats = AiTokenUsageStats(),
+    val testingAiProviderId: String? = null,
+    val aiProviderTestResults: Map<String, AiProviderTestResult> = emptyMap(),
 )
 
 data class SettingsActions(
@@ -129,8 +141,10 @@ data class SettingsActions(
     val onOpenLogs: (() -> Unit)? = null,
     val onSaveUiMode: (String) -> Unit = {},
     val onSaveCrossfade: (Int) -> Unit = {},
-    val onToggleVolumeNormalization: (Boolean) -> Unit = {},
+    val onToggleYouTubeVolumeNormalization: (Boolean) -> Unit = {},
+    val onToggleYandexVolumeNormalization: (Boolean) -> Unit = {},
     val onSaveYouTubeLoudnessOffsetDb: (Float) -> Unit = {},
+    val onSaveYandexLoudnessOffsetDb: (Float) -> Unit = {},
     val onToggleUiWatchdog: (Boolean) -> Unit = {},
     val onRefreshPlusSubscription: () -> Unit = {},
     val onProjectOpened: () -> Unit = {},
@@ -160,11 +174,21 @@ data class SettingsActions(
     val onCloudChanged: () -> Unit = {},
     val onSaveProxySettings: (ProxySettings) -> Unit = {},
     val onTestProxyConnection: (ProxySettings) -> Unit = {},
+    val onTestYouTubeRadio: (ProxySettings) -> Unit = {},
     val onRefreshTasteStatistics: () -> Unit = {},
     val onExportWaveDiagnostics: () -> Unit = {},
     val onPlayTasteTrackList: (tracks: List<io.github.audiz.models.FullTrackInfo>, startTrack: io.github.audiz.models.FullTrackInfo?) -> Unit = { _, _ -> },
     val isTasteTrackLiked: (io.github.audiz.models.FullTrackInfo) -> Boolean? = { null },
     val onToggleTasteTrackLike: (io.github.audiz.models.FullTrackInfo) -> Unit = {},
+    val onToggleAiWaveEnabled: (Boolean) -> Unit = {},
+    val onToggleAiBatchSanitizer: (Boolean) -> Unit = {},
+    val onToggleAiSkipRecovery: (Boolean) -> Unit = {},
+    val onToggleAiDailyWaves: (Boolean) -> Unit = {},
+    val onUpsertAiProvider: (AiProviderConfig) -> Unit = {},
+    val onRemoveAiProvider: (String) -> Unit = {},
+    val onToggleAiProviderEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    val onMoveAiProvider: (String, Int) -> Unit = { _, _ -> },
+    val onTestAiProvider: (AiProviderConfig) -> Unit = {},
 )
 
 @Composable
@@ -389,7 +413,7 @@ private enum class SettingsSection(
     MyWave(
         "Настройки волны",
         Icons.Filled.Waves,
-        listOf(SettingsBlock.WaveLoopProtection, SettingsBlock.WaveSoundCloud, SettingsBlock.WaveConnection)
+        listOf(SettingsBlock.WaveAi, SettingsBlock.WaveLoopProtection, SettingsBlock.WaveSoundCloud, SettingsBlock.WaveConnection)
     ),
     Statistics("Статистика прослушиваний", Icons.Filled.Insights, listOf(SettingsBlock.TasteStatistics)),
     Addons("Дополнения", Icons.Filled.Extension, emptyList()),
@@ -398,7 +422,17 @@ private enum class SettingsSection(
 
     fun summary(state: SettingsState): String? = when (this) {
         Controls -> "Геймпад, подсказки и перемотка"
-        Sound -> if (state.crossfadeSeconds == 0) "Переход выключен" else "Переход: ${state.crossfadeSeconds} сек"
+        Sound -> {
+            val crossfade = if (state.crossfadeSeconds == 0) "Стык" else "Переход ${state.crossfadeSeconds}с"
+            val norm = when {
+                state.isYouTubeVolumeNormalizationEnabled && state.isYandexVolumeNormalizationEnabled ->
+                    "Выравнивание: YT + Яндекс"
+                state.isYouTubeVolumeNormalizationEnabled -> "Выравнивание: YT"
+                state.isYandexVolumeNormalizationEnabled -> "Выравнивание: Яндекс"
+                else -> "Выравнивание выкл"
+            }
+            "$norm · $crossfade"
+        }
         Downloads -> if (state.selectedQuality == "1") "Оптимальное качество" else "Максимальное качество"
         Appearance -> {
             val theme = when (state.appTheme) {
@@ -420,6 +454,7 @@ private enum class SettingsSection(
             }
         }
         MyWave -> buildList {
+            if (state.aiWaveSettings.isReady) add("ИИ-волна")
             if (state.waveLoopProtectionEnabled) add("Защита от повторов")
             if (SearchSource.SOUNDCLOUD in MusicServices.enabled && state.waveSoundCloudEnabled) add("SoundCloud")
         }.takeIf { it.isNotEmpty() }?.joinToString(" · ")

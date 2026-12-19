@@ -20,3 +20,5 @@ expect fun getLocalIpAddress(): String
 expect fun getDeviceName(): String
 
 expect fun generateRandomSessionToken(): String
+
+expect fun localTimezoneOffsetMs(): Long

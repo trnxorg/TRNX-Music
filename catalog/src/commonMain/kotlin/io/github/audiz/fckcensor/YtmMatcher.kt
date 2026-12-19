@@ -30,6 +30,7 @@ object YtmMatcher {
         val contentLength: Long?,
         val userAgent: String? = null,
         val loudnessDb: Double? = null,
+        val durationMs: Long? = null,
     )
 
     // Check edition labels before normalize() removes parentheses and brackets.

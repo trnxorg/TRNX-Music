@@ -140,8 +140,15 @@ internal fun PlayerSeekBar(
         }
         return
     }
+    val progressProvider = rememberSmoothProgress(
+        positionMs = state.currentPositionMs,
+        durationMs = state.durationMs,
+        isPlaying = state.isActivelyPlaying && !state.isPlayLoading,
+        trackKey = state.trackId,
+        overrideFraction = preview,
+    )
     ThinSlider(
-        value = preview ?: state.progress,
+        valueProvider = progressProvider,
         onValueChange = { if (state.durationMs > 0) onPreviewChange(it) },
         onValueChangeFinished = { fraction ->
             if (state.durationMs > 0) onSeek(state.positionAt(fraction))

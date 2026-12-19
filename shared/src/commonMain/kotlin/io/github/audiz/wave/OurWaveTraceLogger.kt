@@ -28,7 +28,7 @@ internal class OurWaveTraceLogger(
     private val writeStorage: (String, String) -> Boolean = ::writeTextFileAtomic,
     private val nowMs: () -> Long = ::currentTimeMillis,
     private val enabled: () -> Boolean = { true },
-) {
+) : AiWaveTraceSink {
     private val lock = Any()
     private val lines = ArrayDeque<String>()
     private val pendingWrites = Channel<Unit>(Channel.CONFLATED)
@@ -74,6 +74,31 @@ internal class OurWaveTraceLogger(
     fun recordOutcome(trace: WaveOutcomeTrace) {
         if (!enabled()) return
         enqueueLine(compactJson.encodeToString(WaveOutcomeTrace.serializer(), trace))
+    }
+
+    override fun recordAiPlan(trace: AiPlanTrace) {
+        if (!enabled()) return
+        enqueueLine(compactJson.encodeToString(AiPlanTrace.serializer(), trace))
+    }
+
+    override fun recordAiSanitize(trace: AiSanitizeTrace) {
+        if (!enabled()) return
+        enqueueLine(compactJson.encodeToString(AiSanitizeTrace.serializer(), trace))
+    }
+
+    override fun recordAiRecovery(trace: AiRecoveryTrace) {
+        if (!enabled()) return
+        enqueueLine(compactJson.encodeToString(AiRecoveryTrace.serializer(), trace))
+    }
+
+    override fun recordAiDailyWaves(trace: AiDailyWavesTrace) {
+        if (!enabled()) return
+        enqueueLine(compactJson.encodeToString(AiDailyWavesTrace.serializer(), trace))
+    }
+
+    override fun recordAiError(trace: AiErrorTrace) {
+        if (!enabled()) return
+        enqueueLine(compactJson.encodeToString(AiErrorTrace.serializer(), trace))
     }
 
     private fun enqueueLine(jsonLine: String) {
@@ -148,7 +173,7 @@ internal class OurWaveTraceLogger(
     companion object {
         private const val TAG = "OurWaveTraceLogger"
         private const val FILE_NAME = "ourwave_trace.jsonl"
-        internal const val MAX_LINES = 1_500
+        internal const val MAX_LINES = 2_000
 
         private val compactJson = Json {
             ignoreUnknownKeys = true

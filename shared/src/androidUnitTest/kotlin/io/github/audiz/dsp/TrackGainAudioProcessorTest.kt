@@ -31,12 +31,18 @@ class TrackGainAudioProcessorTest {
     @Test
     fun boostSoftLimitsPeaksAndDisablingRestoresUnmodifiedPcm() {
         val processor = processor()
-        processor.gain = VolumeNormalization.resolveTrackGain(true, -6.0206, null)
+        processor.gain = VolumeNormalization.resolveTrackGain(
+            youtubeEnabled = true, yandexEnabled = false,
+            loudnessDb = -6.0206, r128 = null, isYouTubeTrack = true,
+        )
         val adjusted = processor.process(2000, -2000, 24500, -24500)
         assertEquals(listOf(4000, -4000), adjusted.take(2))
         assertTrue(adjusted[2] in 30000..32767)
         assertEquals(-adjusted[2], adjusted[3])
-        processor.gain = VolumeNormalization.resolveTrackGain(false, -6.0206, null)
+        processor.gain = VolumeNormalization.resolveTrackGain(
+            youtubeEnabled = false, yandexEnabled = true,
+            loudnessDb = -6.0206, r128 = null, isYouTubeTrack = true,
+        )
         val original = intArrayOf(-32768, 32767, 123, 0)
         assertEquals(original.toList(), processor.process(*original))
     }

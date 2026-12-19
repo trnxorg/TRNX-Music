@@ -40,6 +40,7 @@ plugins {
 
 include(":audio")
 include(":wave")
+include(":wave-ai")
 include(":catalog")
 include(":soundcloud")
 include(":desktopApp")

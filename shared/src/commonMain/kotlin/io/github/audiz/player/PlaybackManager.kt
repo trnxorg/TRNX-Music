@@ -334,21 +334,38 @@ class PlaybackManager(
         loadAppConfig(AppConfigKeys.PLAYER_CROSSFADE_SECONDS)?.toIntOrNull() ?: if (androidPlayer) 0 else 3
     )
 
-    var isVolumeNormalizationEnabled by mutableStateOf(
-        VolumeNormalization.enabledFromConfig(loadAppConfig(AppConfigKeys.PLAYER_VOLUME_NORMALIZATION))
+    var isYouTubeVolumeNormalizationEnabled by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YOUTUBE_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull()
+            ?: loadAppConfig(AppConfigKeys.PLAYER_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull()
+            ?: true
+    )
+        private set
+    var isYandexVolumeNormalizationEnabled by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YANDEX_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull() ?: false
     )
         private set
     var youtubeLoudnessOffsetDb by mutableStateOf(
         loadAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB)?.toFloatOrNull()
             ?.takeIf { it.isFinite() }
             ?.coerceIn(
-                VolumeNormalization.MIN_YOUTUBE_OFFSET_DB.toFloat(),
-                VolumeNormalization.MAX_YOUTUBE_OFFSET_DB.toFloat(),
+                VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat(),
+                VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
             )
             ?: VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat()
     )
         private set
+    var yandexLoudnessOffsetDb by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YANDEX_LOUDNESS_OFFSET_DB)?.toFloatOrNull()
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(
+                VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat(),
+                VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
+            )
+            ?: VolumeNormalization.DEFAULT_YANDEX_OFFSET_DB.toFloat()
+    )
+        private set
     private val streamLoudnessDbCache = LinkedHashMap<String, Double>()
+    private val streamDurationMsCache = LinkedHashMap<String, Long>()
 
     val isShuffleEnabled: Boolean get() = queueManager.isShuffleEnabled
 
@@ -536,16 +553,7 @@ class PlaybackManager(
                     recordStreamInitFailure(failedTrackId, errorMessage)
                 },
                 onStreamMetaResolved = { resolvedTrackId, meta ->
-                    val selection = downloadKey(resolvedTrackId)
-                    scope.launch {
-                        if (selection != downloadKey(resolvedTrackId)) return@launch
-                        val db = meta.loudnessDb?.takeIf { it.isFinite() }
-                        streamLoudnessDbCache.remove(resolvedTrackId)
-                        rememberLoudnessDb(resolvedTrackId, db)
-                        if (trackId == resolvedTrackId && currentPlayingFilePath == null) {
-                            applyTrackNormalizationGain(resolvedTrackId, db)
-                        }
-                    }
+                    handleStreamMetaResolved(resolvedTrackId, meta)
                 }
             )
         } catch (e: Throwable) {
@@ -717,29 +725,50 @@ class PlaybackManager(
         saveAppConfig(AppConfigKeys.PLAYER_CROSSFADE_SECONDS, clamped.toString())
     }
 
-    fun toggleVolumeNormalization(enabled: Boolean) {
-        isVolumeNormalizationEnabled = enabled
-        saveAppConfig(AppConfigKeys.PLAYER_VOLUME_NORMALIZATION, enabled.toString())
-        val currentId = trackId
-        if (enabled && currentId != null) {
-            applyTrackNormalizationGain(currentId)
-        } else {
-            audioPlayer.setTrackGain(VolumeNormalization.NEUTRAL_GAIN, resetAll = true)
+    fun toggleYouTubeVolumeNormalization(enabled: Boolean) {
+        isYouTubeVolumeNormalizationEnabled = enabled
+        saveAppConfig(AppConfigKeys.PLAYER_YOUTUBE_VOLUME_NORMALIZATION, enabled.toString())
+        reapplyCurrentTrackNormalization()
+    }
+
+    fun toggleYandexVolumeNormalization(enabled: Boolean) {
+        isYandexVolumeNormalizationEnabled = enabled
+        saveAppConfig(AppConfigKeys.PLAYER_YANDEX_VOLUME_NORMALIZATION, enabled.toString())
+        reapplyCurrentTrackNormalization()
+    }
+
+    fun updateYouTubeLoudnessOffsetDb(offsetDb: Float) {
+        val rounded = sanitizeLoudnessOffsetDb(offsetDb)
+        youtubeLoudnessOffsetDb = rounded
+        saveAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB, rounded.toString())
+        if (isYouTubeVolumeNormalizationEnabled) {
+            reapplyCurrentTrackNormalization()
         }
     }
 
-    fun setYouTubeLoudnessOffsetDb(offsetDb: Float) {
-        if (!offsetDb.isFinite()) return
+    fun updateYandexLoudnessOffsetDb(offsetDb: Float) {
+        val rounded = sanitizeLoudnessOffsetDb(offsetDb)
+        yandexLoudnessOffsetDb = rounded
+        saveAppConfig(AppConfigKeys.PLAYER_YANDEX_LOUDNESS_OFFSET_DB, rounded.toString())
+        if (isYandexVolumeNormalizationEnabled) {
+            reapplyCurrentTrackNormalization()
+        }
+    }
+
+    private fun sanitizeLoudnessOffsetDb(offsetDb: Float): Float {
         val clamped = offsetDb.coerceIn(
-            VolumeNormalization.MIN_YOUTUBE_OFFSET_DB.toFloat(),
-            VolumeNormalization.MAX_YOUTUBE_OFFSET_DB.toFloat(),
+            VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat(),
+            VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
         )
-        val rounded = kotlin.math.round(clamped * 2f) / 2f
-        youtubeLoudnessOffsetDb = rounded
-        saveAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB, rounded.toString())
+        return kotlin.math.round(clamped * 2f) / 2f
+    }
+
+    private fun reapplyCurrentTrackNormalization() {
         val currentId = trackId
-        if (currentId != null && isVolumeNormalizationEnabled) {
+        if (currentId != null) {
             applyTrackNormalizationGain(currentId)
+        } else {
+            audioPlayer.setTrackGain(VolumeNormalization.NEUTRAL_GAIN, resetAll = true)
         }
     }
 
@@ -752,8 +781,66 @@ class PlaybackManager(
         streamLoudnessDbCache[targetTrackId] = loudnessDb
     }
 
+    private fun rememberDurationMs(targetTrackId: String, durationMs: Long?) {
+        if (durationMs == null || durationMs <= 0L) return
+        val key = downloadKey(targetTrackId) ?: return
+        if (streamDurationMsCache.size >= 128 && key !in streamDurationMsCache) {
+            val oldest = streamDurationMsCache.keys.firstOrNull()
+            if (oldest != null) streamDurationMsCache.remove(oldest)
+        }
+        streamDurationMsCache[key] = durationMs
+    }
+
+    internal fun resolveKnownDurationMs(vararg trackIds: String): Long {
+        for (id in trackIds) {
+            streamDurationMsCache[downloadKey(id)]?.takeIf { it > 0L }?.let { return it }
+            findTrackInfo(id)?.durationMs?.takeIf { it > 0L }?.let { return it }
+        }
+        return 0L
+    }
+
+    internal fun handleStreamMetaResolved(resolvedTrackId: String, meta: io.github.audiz.models.TrackStreamMeta) {
+        val selection = downloadKey(resolvedTrackId)
+        val loudnessDb = meta.loudnessDb
+        val metaDurationMs = meta.durationMs?.takeIf { it > 0L }
+        if ((loudnessDb != null && loudnessDb.isFinite()) || metaDurationMs != null) {
+            scope.launch {
+                if (selection != downloadKey(resolvedTrackId)) return@launch
+                streamLoudnessDbCache.remove(resolvedTrackId)
+                if (loudnessDb != null && loudnessDb.isFinite()) {
+                    rememberLoudnessDb(resolvedTrackId, loudnessDb)
+                    if (trackId == resolvedTrackId && currentPlayingFilePath == null) {
+                        applyTrackNormalizationGain(resolvedTrackId, loudnessDb)
+                    }
+                }
+                if (metaDurationMs != null) {
+                    rememberDurationMs(resolvedTrackId, metaDurationMs)
+                    if (trackId == resolvedTrackId && currentPlayingFilePath == null) {
+                        if (durationMs != metaDurationMs) {
+                            durationMs = metaDurationMs
+                            if (confirmedPlayTrackId == resolvedTrackId) {
+                                confirmedPlayDurationMs = metaDurationMs
+                            }
+                            findTrackInfo(resolvedTrackId)?.copy(durationMs = metaDurationMs)
+                                ?.let { onTrackMetadataChanged?.invoke(it) }
+                            systemMediaControls.updateMetadata(
+                                title = trackTitle,
+                                artist = artistName,
+                                album = "",
+                                durationMs = durationMs,
+                                trackId = trackId,
+                                coverUri = coverUri,
+                                isLiked = isTrackLiked?.invoke(trackId) == true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun applyTrackNormalizationGain(targetTrackId: String, loudnessDbOverride: Double? = null) {
-        if (!isVolumeNormalizationEnabled) {
+        if (!isYouTubeVolumeNormalizationEnabled && !isYandexVolumeNormalizationEnabled) {
             audioPlayer.setTrackGain(VolumeNormalization.NEUTRAL_GAIN, resetAll = true)
             return
         }
@@ -763,12 +850,19 @@ class PlaybackManager(
             // Different masters often share artist and title.
             trackLoudnessStore?.findLoudnessDb(filePath)
         } else streamLoudnessDbCache[targetTrackId]
+        val isYoutube = YtmFallback.isYoutubeAudio(targetTrackId) || loudnessDb != null ||
+            filePath?.replace('\\', '/')?.contains("/YouTube/", ignoreCase = true) == true
+        val isYandex = targetTrackId.substringBefore(':').toLongOrNull() != null ||
+            filePath?.replace('\\', '/')?.contains("/Yandex/", ignoreCase = true) == true ||
+            findTrackInfo(targetTrackId)?.originalLoudness(targetTrackId) != null
         audioPlayer.setTrackGain(VolumeNormalization.resolveTrackGain(
-            enabled = true,
+            youtubeEnabled = isYouTubeVolumeNormalizationEnabled,
+            yandexEnabled = isYandex && isYandexVolumeNormalizationEnabled,
             loudnessDb = loudnessDb,
             r128 = findTrackInfo(targetTrackId)?.originalLoudness(targetTrackId),
             youtubeOffsetDb = youtubeLoudnessOffsetDb.toDouble(),
-            isYouTubeTrack = loudnessDb != null,
+            yandexOffsetDb = yandexLoudnessOffsetDb.toDouble(),
+            isYouTubeTrack = isYoutube,
         ))
     }
 
@@ -1078,7 +1172,7 @@ class PlaybackManager(
         val cleanTitle = targetTrackTitle.trim()
         val targetInfo = findTrackInfo(targetTrackId)
         val resolvedAlbumId = targetAlbumId ?: targetInfo?.albums?.firstOrNull()?.id
-        val knownDuration = targetInfo?.durationMs?.takeIf { it > 0 } ?: 0L
+        val knownDuration = resolveKnownDurationMs(targetTrackId)
         val requestedCover = targetCoverUri ?: targetInfo?.coverUri
         if (isManualSelection) {
             val currentId = trackId
@@ -1135,7 +1229,7 @@ class PlaybackManager(
                     currentPlayingSizeBytes = withContext(DispatcherIO) { getFileSize(existingFilePath).takeIf { it > 0 } }
                     isCurrentTrackHQ = selectedQuality == "2" &&
                         (existingFilePath.endsWith(".flac", true) || existingFilePath.contains("/HQ/", true))
-                    val knownDuration = findTrackInfo(targetTrackId)?.durationMs?.takeIf { it > 0 } ?: 0L
+                    val knownDuration = resolveKnownDurationMs(targetTrackId)
                     positionMs = resumePositionMs.coerceAtLeast(0L)
                     durationMs = knownDuration
                     startPlayerWithNormalization(targetTrackId, effectiveCrossfade) {
@@ -1198,7 +1292,7 @@ class PlaybackManager(
                     albumId = resolvedAlbumId
                     trackTitle = cleanTitle
                     artistName = cleanArtist
-                    val knownDuration = findTrackInfo(targetTrackId)?.durationMs?.takeIf { it > 0 } ?: 0L
+                    val knownDuration = resolveKnownDurationMs(targetTrackId)
                     positionMs = resumePositionMs.coerceAtLeast(0L)
                     durationMs = knownDuration
                     isCurrentTrackHQ = (selectedQuality == "2")
@@ -1319,7 +1413,7 @@ class PlaybackManager(
                     version = findTrackInfo(targetTrackId)?.version,
                 )
                 val info = findTrackInfo(targetTrackId)
-                val knownDuration = info?.durationMs?.takeIf { it > 0 } ?: 0L
+                val knownDuration = resolveKnownDurationMs(targetTrackId)
                 val requestedCover = info?.coverUri ?: coverUri.takeIf { trackId == targetTrackId }
 
                 if (existingFilePath != null) {

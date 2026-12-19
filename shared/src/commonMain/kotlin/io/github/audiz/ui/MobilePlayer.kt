@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,7 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.player.PlayerActions
@@ -73,7 +76,12 @@ fun MobileMiniPlayerBar(
     onExpand: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val currentProgress = state.progress
+    val progressProvider = rememberSmoothProgress(
+        positionMs = state.currentPositionMs,
+        durationMs = state.durationMs,
+        isPlaying = state.isActivelyPlaying && !state.isPlayLoading,
+        trackKey = state.trackId,
+    )
 
     val currentActions by rememberUpdatedState(actions)
     var miniPlayerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -154,7 +162,7 @@ fun MobileMiniPlayerBar(
             }
 
             MiniPlayerProgressBar(
-                progress = currentProgress,
+                progressProvider = progressProvider,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 6.dp)
@@ -320,24 +328,26 @@ internal fun Modifier.clipAboveMiniPlayer(top: Float): Modifier = clip(GenericSh
  */
 @Composable
 private fun MiniPlayerProgressBar(
-    progress: Float,
+    progressProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(3.dp)
-            .clip(RoundedCornerShape(1.5.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(1.5.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.90f))
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val activeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+    Canvas(modifier = modifier.fillMaxWidth().height(3.dp)) {
+        val cornerRadius = CornerRadius(size.height / 2f)
+        drawRoundRect(
+            color = trackColor,
+            size = size,
+            cornerRadius = cornerRadius,
         )
+        val activeWidth = size.width * progressProvider().coerceIn(0f, 1f)
+        if (activeWidth > 0f) {
+            drawRoundRect(
+                color = activeColor,
+                size = Size(activeWidth, size.height),
+                cornerRadius = cornerRadius,
+            )
+        }
     }
 }
 

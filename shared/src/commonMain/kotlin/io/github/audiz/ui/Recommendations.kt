@@ -8,6 +8,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Equalizer
 import io.github.audiz.wave.OurWaveSeeds
+import io.github.audiz.models.ThematicWavePreset
 import io.github.audiz.search.MusicServices
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -116,7 +117,19 @@ private fun OurWaveRow(vm: SearchViewModel) {
             (SearchSource.DEEZER in MusicServices.current && io.github.audiz.fckcensor.DeezerGateway.isLoggedIn) ||
             (vm.waveSoundCloudEnabled && SearchSource.SOUNDCLOUD in MusicServices.enabled)
     }
-    if (presets.isEmpty()) return
+    val aiReady = vm.isAiWaveReady
+    if (presets.isEmpty() && !aiReady) return
+    if (aiReady) {
+        var showAi by remember { mutableStateOf(false) }
+        if (showAi) AiWaveDialog(vm) { showAi = false }
+        OurWaveMenu(vm, presets) { showAi = true }
+    } else {
+        OurWaveMenu(vm, presets, null)
+    }
+}
+
+@Composable
+private fun OurWaveMenu(vm: SearchViewModel, presets: List<ThematicWavePreset>, openAi: (() -> Unit)?) {
     var expanded by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val close = { expanded = false }
@@ -134,7 +147,7 @@ private fun OurWaveRow(vm: SearchViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (vm.waveManager.isStartingOurWave || (vm.isWaveLoading && vm.waveManager.isOurWaveActive))
+            if ((openAi != null && vm.isAiPlanningWave) || vm.waveManager.isStartingOurWave || (vm.isWaveLoading && vm.waveManager.isOurWaveActive))
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             else Icon(Icons.Filled.Equalizer, null, Modifier.size(18.dp), tint = colors.primary)
             Text("Наша волна", Modifier.weight(1f), fontSize = 14.sp, lineHeight = 18.sp,
@@ -142,12 +155,22 @@ private fun OurWaveRow(vm: SearchViewModel) {
             if (vm.waveManager.isWaveFallback) {
                 WaveSourcePill(vm.waveManager.activeWaveSource, isFallback = true)
             } else {
-                Text((selected ?: presets.first()).title, fontSize = 12.sp, color = colors.onSurfaceVariant)
+                val aiSelected = openAi != null && OurWaveSeeds.isAiWaveSeeds(vm.currentWaveSeeds)
+                val label = if (aiSelected) "ИИ-волна" else (selected ?: presets.firstOrNull())?.title ?: "ИИ-волна"
+                Text(label, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(20.dp))
         }
         if (expanded) {
             DropdownMenu(expanded = true, onDismissRequest = close, modifier = Modifier.handheldTrackMenu(close)) {
+                if (openAi != null) {
+                    DropdownMenuItem(
+                        text = { Text("ИИ-волна", fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Filled.Equalizer, null, tint = colors.primary) },
+                        enabled = !vm.isWaveLoading,
+                        onClick = { close(); openAi() },
+                    )
+                }
                 presets.forEach { preset ->
                     DropdownMenuItem(
                         text = {

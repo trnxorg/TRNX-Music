@@ -500,12 +500,17 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     val proxySettings: io.github.audiz.network.ProxySettings get() = settingsManager.proxySettings
     val isTestingProxy: Boolean get() = settingsManager.isTestingProxy
     val proxyTestResult: io.github.audiz.network.ProxyTestResult? get() = settingsManager.proxyTestResult
+    val isTestingYouTubeRadio: Boolean get() = settingsManager.isTestingYouTubeRadio
+    val youTubeRadioTestResult: io.github.audiz.network.ProxyTestResult? get() = settingsManager.youTubeRadioTestResult
     private var proxyTestJob: Job? = null
+    private var youtubeRadioTestJob: Job? = null
 
     fun saveProxySettings(settings: io.github.audiz.network.ProxySettings) {
         proxyTestJob?.cancel()
+        youtubeRadioTestJob?.cancel()
         settingsManager.saveProxySettings(settings)
         io.github.audiz.fckcensor.ytmBackground.reset()
+        io.github.audiz.fckcensor.YtmDiscovery.resetRadio()
         homeReleases.resetRetry()
         waveManager.onNetworkOrProxyChanged()
     }
@@ -514,6 +519,29 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         proxyTestJob?.cancel()
         proxyTestJob = viewModelScope.launch {
             settingsManager.testProxyConnection(settings)
+            if (settingsManager.proxyTestResult is io.github.audiz.network.ProxyTestResult.Success) {
+                if (settings.normalized() == settingsManager.proxySettings.normalized()) {
+                    io.github.audiz.fckcensor.ytmBackground.reset()
+                    io.github.audiz.fckcensor.YtmDiscovery.resetRadio()
+                    homeReleases.resetRetry()
+                    waveManager.onNetworkOrProxyChanged()
+                }
+            }
+        }
+    }
+
+    fun testYouTubeRadio(settings: io.github.audiz.network.ProxySettings) {
+        youtubeRadioTestJob?.cancel()
+        youtubeRadioTestJob = viewModelScope.launch {
+            settingsManager.testYouTubeRadio(settings)
+            if (settingsManager.youTubeRadioTestResult is io.github.audiz.network.ProxyTestResult.Success) {
+                if (settings.normalized() == settingsManager.proxySettings.normalized()) {
+                    io.github.audiz.fckcensor.ytmBackground.reset()
+                    io.github.audiz.fckcensor.YtmDiscovery.resetRadio()
+                    homeReleases.resetRetry()
+                    waveManager.onNetworkOrProxyChanged()
+                }
+            }
         }
     }
 
@@ -848,13 +876,6 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         }
     }
 
-    private val artistSimilarityStore = io.github.audiz.wave.ArtistSimilarityStore(
-        scope = viewModelScope,
-        getMusicStoragePath = { settingsManager.musicStoragePath },
-    ).also { store ->
-        viewModelScope.launch { store.loadFromDisk() }
-    }
-
     private val ourWaveTraceLogger = io.github.audiz.wave.OurWaveTraceLogger(
         enabled = { io.github.audiz.wave.WaveDiagnostics.enabled },
         scope = viewModelScope,
@@ -872,6 +893,72 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         }
     }
 
+    private val artistSimilarityStore = io.github.audiz.wave.ArtistSimilarityStore(
+        scope = viewModelScope,
+        getMusicStoragePath = { settingsManager.musicStoragePath },
+        coreArtistsProvider = ::collectCoreTasteArtists,
+    ).also { store ->
+        viewModelScope.launch { store.loadFromDisk() }
+    }
+
+    private fun collectCoreTasteArtists(): Set<String> {
+        val likes = latestWaveLikes
+        val softLiked = trackPlayStatsStore.snapshot().softLikedEntries(minCompletions = 2)
+        if (likes.isEmpty() && softLiked.isEmpty()) return emptySet()
+        val core = HashSet<String>(likes.size + softLiked.size)
+        for (like in likes) {
+            val primary = like.artist.substringBefore(",").trim()
+            if (primary.isNotEmpty()) core.add(primary)
+        }
+        for (entry in softLiked) {
+            val primary = entry.artist.substringBefore(",").trim()
+            if (primary.isNotEmpty()) core.add(primary)
+        }
+        return core
+    }
+
+    private fun reinforceWaveVibeInGraph(
+        anchorTracks: List<FullTrackInfo>,
+        targetTrack: FullTrackInfo,
+        liked: Boolean,
+    ) {
+        val targetArtist = targetTrack.artists.firstOrNull()?.name?.trim().orEmpty()
+        if (targetArtist.isEmpty() || anchorTracks.isEmpty()) return
+        val anchorArtists = anchorTracks
+            .mapNotNull { it.artists.firstOrNull()?.name?.trim()?.takeIf { n -> n.isNotEmpty() } }
+            .distinct()
+        if (anchorArtists.isEmpty()) return
+
+        val familyByArtist = HashMap<String, String>(
+            io.github.audiz.wave.buildDominantGenreFamilyByArtist(
+                latestWaveLikes
+            )
+        )
+        for (track in anchorTracks + targetTrack) {
+            val artistNorm = io.github.audiz.wave.normalizeGraphArtist(track.artists.firstOrNull()?.name.orEmpty())
+            val rawGenre = track.albums.firstOrNull()?.genre
+                ?.let { io.github.audiz.likes.normalizeTrackTastePart(it) }
+                ?.takeIf { it.isNotEmpty() }
+            if (artistNorm.isNotEmpty() && rawGenre != null && artistNorm !in familyByArtist) {
+                familyByArtist[artistNorm] = io.github.audiz.wave.waveGenreFamily(rawGenre)
+            }
+        }
+        artistSimilarityStore.reinforcePositiveVibe(
+            anchorArtists = anchorArtists,
+            targetArtist = targetArtist,
+            liked = liked,
+            weightScaleForAnchor = if (familyByArtist.isNotEmpty()) {
+                { anchorNorm, targetNorm ->
+                    val anchorFamily = familyByArtist[anchorNorm]
+                    val targetFamily = familyByArtist[targetNorm]
+                    if (anchorFamily != null && targetFamily != null && anchorFamily != targetFamily) 0.45f else 1f
+                }
+            } else {
+                null
+            },
+        )
+    }
+
     private val trackLoudnessStore = io.github.audiz.player.TrackLoudnessStore(
         scope = viewModelScope,
         getMusicStoragePath = { settingsManager.musicStoragePath },
@@ -881,10 +968,13 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
 
     private val waveCatalog = TrnxWaveCatalog({ currentAccessToken.isNotBlank() }, ::registerCatalogTracks)
 
+    @kotlin.concurrent.Volatile
+    private var latestWaveLikes = emptyList<io.github.audiz.likes.LikedTrackEntry>()
+
     private suspend fun waveLikes(): List<io.github.audiz.likes.LikedTrackEntry> {
         recentPlaybackHistory.awaitLoaded()
         return waveCatalog.likes(catalogLikedFullTracks, likedTrackIds.toSet(), settingsManager.musicStoragePath,
-            if (showingFavoriteTracks) loadedTracks.toList() else emptyList())
+            if (showingFavoriteTracks) loadedTracks.toList() else emptyList()).also { latestWaveLikes = it }
     }
 
     private fun waveHistory() = recentPlaybackHistory.toUniqueTracksNewestFirst(onlyMeaningfulListens = true).filter(waveCatalog::available)
@@ -906,6 +996,53 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     internal fun excludeFreshTrack(track: FullTrackInfo) =
         playlistManager.isTrackOrArtistHidden(track) ||
             aiFilterCoordinator.shouldSkipInWave(track) { likes.isLiked(track) }
+
+    private val aiLlmClient: io.github.audiz.ai.OpenAiCompatibleLlmClient by lazy {
+        io.github.audiz.ai.OpenAiCompatibleLlmClient { io.github.audiz.network.CatalogNetwork.model }
+    }
+
+    private val aiSpeechToTextClient: io.github.audiz.ai.AiSpeechToTextClient by lazy {
+        io.github.audiz.ai.AiSpeechToTextClient { io.github.audiz.network.CatalogNetwork.model }
+    }
+
+    private val aiFallbackRouter: io.github.audiz.ai.LlmFallbackRouter by lazy {
+        io.github.audiz.ai.LlmFallbackRouter(
+            client = aiLlmClient,
+            getSettings = { settingsManager.aiWaveSettings },
+            nowMs = ::currentTimeMillis,
+        )
+    }
+
+    internal val aiWaveCoordinator: io.github.audiz.wave.ai.AiWaveCoordinator by lazy {
+        io.github.audiz.wave.ai.AiWaveCoordinator(
+            router = aiFallbackRouter,
+            searchYoutube = { query, limit ->
+                io.github.audiz.fckcensor.YtmCatalog.searchTracks(query, limit, officialOnly = false)
+                    .map { it.toFullTrackInfo() }.also { tracks ->
+                        withContext(kotlinx.coroutines.Dispatchers.Main) { registerCatalogTracks(tracks) }
+                    }
+            },
+            searchYandex = { query ->
+                repository.searchInstant(query).items.mapNotNull { it.track?.toFullTrackInfo() }
+            },
+            getLikes = { waveLikes() },
+            getHistory = {
+                recentPlaybackHistory.awaitLoaded()
+                recentPlaybackHistory.allEntriesSnapshot()
+            },
+            getStats = { trackPlayStatsStore.awaitLoaded(); trackPlayStatsStore.exportEntries() },
+            io = DispatcherIO,
+            readTextFile = ::readTextFile,
+            writeTextFileAtomic = ::writeTextFileAtomic,
+            nowMs = ::currentTimeMillis,
+            tzOffsetMs = ::localTimezoneOffsetMs,
+            getSettings = { settingsManager.aiWaveSettings },
+            isYouTubeEnabled = { SearchSource.YOUTUBE_MUSIC in MusicServices.current },
+            hasYandexAccessToken = { currentAccessToken.isNotBlank() && SearchSource.YANDEX in MusicServices.current },
+            getMusicStoragePath = { settingsManager.musicStoragePath },
+            traceLogger = ourWaveTraceLogger,
+        )
+    }
 
     private val ourWaveEngine: io.github.audiz.wave.OurWaveEngine by lazy {
         io.github.audiz.wave.OurWaveEngine(
@@ -968,9 +1105,10 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         ourWaveEngineProvider = { ourWaveEngine },
         onStationArtistsLoaded = { artists -> artistSimilarityStore.recordStationBatch(artists) },
         onWaveAnchorSkip = { anchorArtists, skippedArtist ->
-            for (anchor in anchorArtists) {
-                artistSimilarityStore.weakenEdge(anchor, skippedArtist)
-            }
+            artistSimilarityStore.weakenAnchorEdges(anchorArtists, skippedArtist)
+        },
+        onWaveAnchorPositive = { anchorTracks, targetTrack, liked ->
+            reinforceWaveVibeInGraph(anchorTracks, targetTrack, liked)
         },
         onResetYouTubeAvailability = {
             if (!io.github.audiz.fckcensor.ytmBackground.available) io.github.audiz.fckcensor.ytmBackground.reset()
@@ -980,6 +1118,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         },
     ).also { manager ->
         manager.attachOurWaveTraceLogger(ourWaveTraceLogger)
+        manager.attachAiWaveCoordinator { if (isAiWaveReady) aiWaveCoordinator else null }
     }
 
     val localMediaManager = LocalMediaManager()
@@ -1346,11 +1485,17 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     val playerCrossfadeSeconds: Int get() = playbackManager.crossfadeSeconds
     fun changeCrossfade(seconds: Int) = playbackManager.changeCrossfade(seconds)
 
-    val isVolumeNormalizationEnabled: Boolean get() = playbackManager.isVolumeNormalizationEnabled
-    fun toggleVolumeNormalization(enabled: Boolean) = playbackManager.toggleVolumeNormalization(enabled)
+    val isYouTubeVolumeNormalizationEnabled: Boolean get() = playbackManager.isYouTubeVolumeNormalizationEnabled
+    fun toggleYouTubeVolumeNormalization(enabled: Boolean) = playbackManager.toggleYouTubeVolumeNormalization(enabled)
+
+    val isYandexVolumeNormalizationEnabled: Boolean get() = playbackManager.isYandexVolumeNormalizationEnabled
+    fun toggleYandexVolumeNormalization(enabled: Boolean) = playbackManager.toggleYandexVolumeNormalization(enabled)
 
     val youtubeLoudnessOffsetDb: Float get() = playbackManager.youtubeLoudnessOffsetDb
-    fun setYouTubeLoudnessOffsetDb(offsetDb: Float) = playbackManager.setYouTubeLoudnessOffsetDb(offsetDb)
+    fun setYouTubeLoudnessOffsetDb(offsetDb: Float) = playbackManager.updateYouTubeLoudnessOffsetDb(offsetDb)
+
+    val yandexLoudnessOffsetDb: Float get() = playbackManager.yandexLoudnessOffsetDb
+    fun setYandexLoudnessOffsetDb(offsetDb: Float) = playbackManager.updateYandexLoudnessOffsetDb(offsetDb)
 
     val playerTrackId: String? get() = playbackManager.trackId
     internal val playerTrackArtists by derivedStateOf {
@@ -3752,6 +3897,86 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             }
         }
     }
+
+    val aiWaveSettings: io.github.audiz.ai.AiWaveSettings get() = settingsManager.aiWaveSettings
+    val isAiWaveReady: Boolean get() = settingsManager.aiWaveSettings.isReady
+    val hasAiCloudStt: Boolean get() = isAiWaveReady && aiSpeechToTextClient.hasSupportedProvider(settingsManager.aiWaveSettings)
+    val testingAiProviderId: String? get() = settingsManager.testingAiProviderId
+    val aiProviderTestResults: Map<String, io.github.audiz.ai.AiProviderTestResult> get() = settingsManager.aiProviderTestResults
+    val aiDailyWaves: List<io.github.audiz.wave.ai.AiDailyWaveCard> get() = aiWaveCoordinator.dailyWaves
+    val isAiDailyWavesLoading: Boolean get() = aiWaveCoordinator.isDailyWavesLoading
+    val aiDailyWavesError: String? get() = aiWaveCoordinator.dailyWavesError
+    val isAiPlanningWave: Boolean get() = aiWaveCoordinator.isPlanningWave
+    val aiTokenUsageStatsFlow: kotlinx.coroutines.flow.StateFlow<io.github.audiz.ai.AiTokenUsageStats>
+        get() = aiFallbackRouter.usageStats
+
+    private var dailyWavesJob: Job? = null
+
+    private fun onAiProviderSettingsChanged() {
+        dailyWavesJob?.cancel()
+        aiWaveCoordinator.clearCooldowns()
+        if (!isAiWaveReady) waveManager.disableAiWave()
+    }
+
+    fun toggleAiWaveEnabled(enabled: Boolean) {
+        settingsManager.toggleAiWaveEnabled(enabled)
+        onAiProviderSettingsChanged()
+    }
+
+    fun toggleAiBatchSanitizer(enabled: Boolean) = settingsManager.toggleAiBatchSanitizer(enabled)
+
+    fun toggleAiSkipRecovery(enabled: Boolean) = settingsManager.toggleAiSkipRecovery(enabled)
+
+    fun toggleAiDailyWaves(enabled: Boolean) {
+        if (!enabled) dailyWavesJob?.cancel()
+        settingsManager.toggleAiDailyWaves(enabled)
+    }
+
+    fun upsertAiProvider(provider: io.github.audiz.ai.AiProviderConfig) {
+        settingsManager.upsertAiProvider(provider)
+        onAiProviderSettingsChanged()
+    }
+
+    fun removeAiProvider(providerId: String) {
+        settingsManager.removeAiProvider(providerId)
+        onAiProviderSettingsChanged()
+    }
+
+    fun toggleAiProviderEnabled(providerId: String, enabled: Boolean) {
+        settingsManager.toggleAiProviderEnabled(providerId, enabled)
+        onAiProviderSettingsChanged()
+    }
+
+    fun moveAiProvider(providerId: String, delta: Int) {
+        settingsManager.moveAiProvider(providerId, delta)
+        onAiProviderSettingsChanged()
+    }
+
+    fun testAiProviderConnection(provider: io.github.audiz.ai.AiProviderConfig) {
+        viewModelScope.launch {
+            settingsManager.testAiProviderConnection(provider, aiLlmClient)
+        }
+    }
+
+    fun loadAiDailyWaves(forceRefresh: Boolean = false) {
+        if (!isAiWaveReady || !aiWaveSettings.enableDailyWaves || dailyWavesJob?.isActive == true) return
+        dailyWavesJob = viewModelScope.launch {
+            aiWaveCoordinator.loadDailyWaves(forceRefresh = forceRefresh)
+        }
+    }
+
+    fun startAiPromptWave(prompt: String) {
+        waveManager.startAiPromptWave(prompt = prompt, autoPlay = true)
+    }
+
+    fun startAiDailyWave(card: io.github.audiz.wave.ai.AiDailyWaveCard) {
+        waveManager.startAiDailyWave(card = card, autoPlay = true)
+    }
+
+    suspend fun transcribeVoicePromptWav(wavBytes: ByteArray): Result<String> =
+        withContext(DispatcherIO) {
+            aiSpeechToTextClient.transcribeWav(wavBytes, settingsManager.aiWaveSettings)
+        }
 
     override fun onCleared() {
         super.onCleared()

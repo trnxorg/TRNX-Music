@@ -330,12 +330,25 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
         }
     }
 
-    state.proxyTestResult?.let { result ->
+    if (io.github.audiz.search.SearchSource.YOUTUBE_MUSIC in io.github.audiz.search.MusicServices.enabled) {
+        OutlinedButton(
+            onClick = { actions.onTestYouTubeRadio(buildDraft()) },
+            enabled = !state.isTestingYouTubeRadio && (!enabled || (isHostValid && isPortValid)),
+        ) {
+            Text(if (state.isTestingYouTubeRadio) "Проверка радио…" else "Проверить радио YouTube")
+        }
+        state.youTubeRadioTestResult?.let { ProxyCheckResult("Радио YouTube", it) }
+    }
+    state.proxyTestResult?.let { ProxyCheckResult("YouTube", it) }
+}
+
+@Composable
+private fun ProxyCheckResult(label: String, result: ProxyTestResult) {
         Spacer(Modifier.height(10.dp))
         val (isOk, text) = when (result) {
             is ProxyTestResult.Success -> {
                 val route = if (result.viaProxy) "через прокси" else "напрямую"
-                true to "YouTube доступен $route · ${result.latencyMs} мс"
+                true to "$label · $route · ${result.latencyMs} мс"
             }
             is ProxyTestResult.Failure -> false to result.message
         }
@@ -358,4 +371,3 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
             )
         }
     }
-}

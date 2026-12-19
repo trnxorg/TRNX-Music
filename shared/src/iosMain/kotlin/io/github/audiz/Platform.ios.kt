@@ -52,5 +52,5 @@ actual fun getDeviceName(): String = platform.UIKit.UIDevice.currentDevice.name
 actual fun generateRandomSessionToken(): String =
     platform.Foundation.NSUUID.UUID().UUIDString.replace("-", "").take(10).lowercase()
 
-
-
+actual fun localTimezoneOffsetMs(): Long =
+    NSTimeZone.localTimeZone.secondsFromGMT.toLong() * 1000L

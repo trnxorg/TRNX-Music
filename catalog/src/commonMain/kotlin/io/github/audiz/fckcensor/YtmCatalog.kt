@@ -119,6 +119,7 @@ object YtmCatalog {
         val contentLength: Long?,
         val userAgent: String? = null,
         val loudnessDb: Double? = null,
+        val durationMs: Long? = null,
     )
 
     // ---- авторизация ----
@@ -1000,7 +1001,7 @@ object YtmCatalog {
 
     internal suspend fun downloadStreams(videoId: String): List<YtmMatcher.AudioStream> =
         playerStreams(videoId, compareAll = true).map {
-            YtmMatcher.AudioStream(it.url, it.mimeType, it.bitrate, it.contentLength, it.userAgent, it.loudnessDb)
+            YtmMatcher.AudioStream(it.url, it.mimeType, it.bitrate, it.contentLength, it.userAgent, it.loudnessDb, it.durationMs)
         }
 
     private suspend fun playerStreams(videoId: String, compareAll: Boolean): List<YtmStream> {
@@ -1130,6 +1131,7 @@ object YtmCatalog {
                     contentLength = o["contentLength"]?.jsonPrimitive?.longOrNull,
                     userAgent = ctx.ua,
                     loudnessDb = youtubeLoudnessDb(obj, o),
+                    durationMs = o["approxDurationMs"]?.jsonPrimitive?.content?.toLongOrNull()?.takeIf { it > 0 },
                 ),
                 cipher,
             )
@@ -1208,7 +1210,7 @@ object YtmCatalog {
 
     internal suspend fun verifyExternalAudio(candidate: YtmMatcher.AudioStream): YtmMatcher.AudioStream? {
         val stream = YtmStream(candidate.url, candidate.mimeType, candidate.bitrate,
-            candidate.contentLength, candidate.userAgent, candidate.loudnessDb)
+            candidate.contentLength, candidate.userAgent, candidate.loudnessDb, candidate.durationMs)
         val ready = verifyStream(stream).first ?: return null
         return candidate.copy(contentLength = ready.contentLength)
     }
