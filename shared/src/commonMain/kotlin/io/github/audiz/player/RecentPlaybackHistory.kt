@@ -248,13 +248,16 @@ internal class RecentPlaybackHistory(
     fun toUniqueTracksNewestFirst(onlyMeaningfulListens: Boolean = false): List<FullTrackInfo> {
         val snapshot = synchronized(lock) { plays.toList() }
         val seenKeys = HashSet<String>(snapshot.size)
+        val seenIds = HashSet<String>(snapshot.size)
         val result = ArrayList<FullTrackInfo>(snapshot.size)
         for (i in snapshot.lastIndex downTo 0) {
             val entry = snapshot[i]
             if (entry.title.isBlank()) continue
             if (onlyMeaningfulListens && !entry.isMeaningfulListen()) continue
             val dedupKey = entry.key.ifBlank { entry.trackId }
-            if (!seenKeys.add(dedupKey) || !seenKeys.add(entry.trackId)) continue
+            if (dedupKey in seenKeys || entry.trackId in seenIds) continue
+            seenKeys.add(dedupKey)
+            seenIds.add(entry.trackId)
             val artistList = entry.artist.split(",")
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
