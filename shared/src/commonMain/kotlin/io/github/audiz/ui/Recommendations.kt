@@ -113,7 +113,8 @@ private fun OurWaveRow(vm: SearchViewModel) {
     val presets = OurWaveSeeds.PRESETS.filter {
         if (OurWaveSeeds.OFFLINE in it.seeds) SearchSource.LOCAL in MusicServices.current
         else SearchSource.YOUTUBE_MUSIC in MusicServices.current ||
-            (SearchSource.DEEZER in MusicServices.current && io.github.audiz.fckcensor.DeezerGateway.isLoggedIn)
+            (SearchSource.DEEZER in MusicServices.current && io.github.audiz.fckcensor.DeezerGateway.isLoggedIn) ||
+            (vm.waveSoundCloudEnabled && SearchSource.SOUNDCLOUD in MusicServices.enabled)
     }
     if (presets.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }

@@ -57,6 +57,7 @@ class WaveManager(
     private val getMusicStoragePath: () -> String = { "" },
     private val ourWaveEngineProvider: (() -> OurWaveEngine)? = null,
     private val onStationArtistsLoaded: ((List<String>) -> Unit)? = null,
+    private val onWaveAnchorSkip: ((anchorArtists: List<String>, skippedArtist: String) -> Unit)? = null,
 ) : WavePlaybackBridge {
     private val ourWaveEngine: OurWaveEngine? by lazy { ourWaveEngineProvider?.invoke() }
     private val ourWaveSessionMood = OurWaveSessionMood()
@@ -418,7 +419,15 @@ class WaveManager(
             return resolveActiveWaveSource(currentWaveSeeds, id, station)
         }
     val isWaveFallback: Boolean
-        get() = isWaveMode && activeWaveSource != resolveWaveEngineSource(currentWaveSeeds)
+        get() {
+            if (!isWaveMode) return false
+            val source = activeWaveSource
+            if (source == WaveEngineSource.OUR_SOUNDCLOUD) {
+                val id = currentWaveTrack?.id ?: return false
+                return ourWaveSessionMood.originSeedFor(id)?.startsWith("sc:reserve:") == true
+            }
+            return source != resolveWaveEngineSource(currentWaveSeeds)
+        }
 
     private var fallbackReason: String? = null
     private var announcedSource: WaveEngineSource? = null
@@ -954,9 +963,26 @@ class WaveManager(
         durationMs: Long,
         completed: Boolean,
     ): SessionMoodAction {
-        val phaseBefore = ourWaveSessionMood.phase
-        val confBefore = ourWaveSessionMood.moodConfidence
+        val snapBefore = ourWaveSessionMood.snapshot()
+        val phaseBefore = snapBefore.phase
+        val confBefore = snapBefore.moodConfidence
         val verdict = classifyTrackListen(listenedMs = listenedMs, durationMs = durationMs, completed = completed)
+        // Ранний скип в фазе LOCKED ослабляет связь между активными якорями вайба и скипнутым артистом.
+        if (phaseBefore == WaveMoodPhase.LOCKED &&
+            verdict == TrackListenVerdict.SKIP_NOT_IN_MOOD &&
+            listenedMs < 20_000L &&
+            snapBefore.positiveAnchors.isNotEmpty()
+        ) {
+            val skippedArtist = track.artists.firstOrNull()?.name?.trim().orEmpty()
+            if (skippedArtist.isNotEmpty()) {
+                val anchors = snapBefore.positiveAnchors
+                    .mapNotNull { it.artists.firstOrNull()?.name?.trim()?.takeIf { n -> n.isNotEmpty() } }
+                    .distinct()
+                if (anchors.isNotEmpty()) {
+                    onWaveAnchorSkip?.invoke(anchors, skippedArtist)
+                }
+            }
+        }
         val action = ourWaveSessionMood.onTrackOutcome(
             track = track,
             listenedMs = listenedMs,
@@ -1174,7 +1200,11 @@ class WaveManager(
             val source = activeWaveSource
             if (isWaveFallback && source != announcedSource) {
                 val reason = fallbackReason ?: "нет рекомендаций из сети"
-                val target = if (source == WaveEngineSource.OUR_DEEZER) "Deezer" else "локальные треки"
+                val target = when (source) {
+                    WaveEngineSource.OUR_DEEZER -> "Deezer"
+                    WaveEngineSource.OUR_SOUNDCLOUD -> "SoundCloud"
+                    else -> "локальные треки"
+                }
                 onError?.invoke("Наша волна перешла на $target. Причина — $reason.")
             }
             announcedSource = source

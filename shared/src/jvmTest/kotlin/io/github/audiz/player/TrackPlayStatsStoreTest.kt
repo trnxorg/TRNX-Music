@@ -168,9 +168,38 @@ class TrackPlayStatsStoreTest {
             assertEquals(3, entry?.playCount)
             assertEquals(3, entry?.completedCount)
             assertTrue(entry?.isRediscoveryCandidate(now) == true)
+            assertTrue(entry?.isSoftLiked() == true)
+            assertEquals(3f / 20f, entry?.softLikeLevel() ?: 0f, 0.001f)
+
+            assertEquals(listOf("enigma::sadeness"), store.snapshot().softLikedEntries().map { it.key })
         } finally {
             store.close()
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun repeatedListeningNeedsTwoCompletionsAndAnEarlySkipSuspendsIt() = runBlocking {
+        var clock = 1_765_000_000_000L
+        val store = TrackPlayStatsStore(this, { "test" }, { null }, { _, _ -> true }, nowMs = { clock })
+        try {
+            store.loadFromDisk()
+            fun listen(ms: Long, completed: Boolean = false): Boolean {
+                clock += 150_000L
+                store.recordPlay("dz:10", title = "Song", artist = "Band")
+                store.recordOutcome("dz:10", ms, 100_000L, completed)
+                return store.exportEntries().single().isSoftLiked()
+            }
+            assertFalse(listen(69_999L))
+            assertFalse(listen(70_000L))
+            assertTrue(listen(70_000L))
+            assertFalse(listen(10_000L))
+            assertTrue(listen(0L, completed = true))
+            val entries = store.exportEntries()
+            assertEquals(0, store.mergeEntries(entries))
+            assertEquals(entries, store.exportEntries())
+        } finally {
+            store.close()
         }
     }
 }

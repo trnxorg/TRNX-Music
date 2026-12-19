@@ -195,6 +195,27 @@ class YamSyncClient(private val httpClient: HttpClient = createYamSyncHttpClient
         }
     }
 
+    suspend fun exchangeWaveProfile(
+        ip: String,
+        port: Int,
+        token: String,
+        payload: YamSyncWaveProfilePayload,
+    ): Result<YamSyncWaveProfilePayload> = runCatchingCancellable {
+        val response = httpClient.post("http://$ip:$port/yamsync/v1/wave-profile") {
+            header("X-YamSync-Token", token)
+            contentType(ContentType.Application.Json)
+            setBody(payload)
+        }
+        if (response.status == HttpStatusCode.NotFound) {
+            error("UNSUPPORTED_WAVE_PROFILE_SYNC")
+        }
+        if (response.status == HttpStatusCode.Forbidden) error("WAVE_PROFILE_DISABLED")
+        if (!response.status.isSuccess()) {
+            error("Wave profile exchange rejected: HTTP ${response.status}")
+        }
+        response.body()
+    }
+
     suspend fun notifyDisconnect(ip: String, port: Int, token: String): Result<Unit> = runCatchingCancellable {
         if (port <= 0 || ip.isBlank()) return@runCatchingCancellable
         withTimeout(1500) {

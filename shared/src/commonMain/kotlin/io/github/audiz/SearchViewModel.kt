@@ -616,6 +616,9 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         ))
     }
 
+    internal fun isTasteTrackLiked(track: FullTrackInfo): Boolean? =
+        track.favoriteId()?.let { isTrackFavorite(it, playlistManager::isTrackLiked) }
+
     fun toggleLikeTrack(track: FullTrackInfo) {
         val id = track.favoriteId() ?: return
         likes.toggleLikeTrack(track)
@@ -809,6 +812,16 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     private val waveLoopSettingLoaded = CompletableDeferred<Unit>()
     private var waveLoopSettingEdited = false
     private var waveLoopLimitEdited = false
+    private var waveSoundCloudEdited = false
+
+    var waveSoundCloudEnabled by mutableStateOf(false)
+        private set
+
+    fun toggleWaveSoundCloud(enabled: Boolean) {
+        waveSoundCloudEdited = true
+        waveSoundCloudEnabled = enabled
+        saveWaveLoopSetting(AppConfigKeys.WAVE_SOUNDCLOUD_ENABLED, enabled.toString())
+    }
 
     fun setWaveLoopProtection(enabled: Boolean) {
         waveLoopSettingEdited = true
@@ -873,7 +886,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             if (showingFavoriteTracks) loadedTracks.toList() else emptyList())
     }
 
-    private fun waveHistory() = recentPlaybackHistory.toUniqueTracksNewestFirst().filter(waveCatalog::available)
+    private fun waveHistory() = recentPlaybackHistory.toUniqueTracksNewestFirst(onlyMeaningfulListens = true).filter(waveCatalog::available)
 
     internal val homeReleases = io.github.audiz.releases.YouTubeNewReleasesService()
 
@@ -904,6 +917,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             },
             allowRediscovery = waveCatalog::available,
             deezerRadio = waveCatalog::deezerRadio,
+            soundCloudRadio = waveCatalog::soundCloudRadio,
+            soundCloudEnabled = { waveSoundCloudEnabled && SearchSource.SOUNDCLOUD in MusicServices.enabled },
             onBatch = ourWaveTraceLogger::recordBatch,
             radio = waveCatalog::radio,
             radioUnavailable = waveCatalog::unavailableReason,
@@ -951,6 +966,11 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         getMusicStoragePath = { settingsManager.musicStoragePath },
         ourWaveEngineProvider = { ourWaveEngine },
         onStationArtistsLoaded = { artists -> artistSimilarityStore.recordStationBatch(artists) },
+        onWaveAnchorSkip = { anchorArtists, skippedArtist ->
+            for (anchor in anchorArtists) {
+                artistSimilarityStore.weakenEdge(anchor, skippedArtist)
+            }
+        },
     ).also { manager ->
         manager.attachOurWaveTraceLogger(ourWaveTraceLogger)
     }
@@ -1079,7 +1099,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
                 coverUri = resolvedCover,
                 durationMs = playerDurationMs,
             )
-            if (!resolvedCover.isNullOrBlank()) {
+            if (latestHistoryCoverUri.isNullOrBlank() && !resolvedCover.isNullOrBlank()) {
                 latestHistoryCoverUri = resolvedCover
             }
             extendFlowIfNeeded(trackId)
@@ -1087,6 +1107,9 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         onPlaybackOutcome = { trackId, listenedMs, durationMs, completed ->
             recentPlaybackHistory.recordOutcome(trackId, listenedMs, durationMs, completed)
             trackPlayStatsStore.recordOutcome(trackId, listenedMs, durationMs, completed)
+            recentPlaybackHistory.latestCoverUri(onlyMeaningfulListens = true)?.let {
+                latestHistoryCoverUri = it
+            }
         },
         onTrackStarted = { trackId, title, artist, cover, isWave, source ->
             if (source == TrackPlaySource.NEXT && isTracksListVisible && !isPreviewingTrackList) {
@@ -1157,7 +1180,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             },
             getLocalHistoryTracks = {
                 recentPlaybackHistory.awaitLoaded()
-                val history = recentPlaybackHistory.toUniqueTracksNewestFirst()
+                val history = recentPlaybackHistory.toUniqueTracksNewestFirst(onlyMeaningfulListens = true)
                 registerCatalogTracks(history.filter { io.github.audiz.external.isExternalTrackId(it.id) })
                 history
             },
@@ -1295,6 +1318,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         onPlaylistsUpdated = { playlistManager.loadLocalPlaylistsFromDisk() }
     ).apply {
         trackLoudnessStore = this@SearchViewModel.trackLoudnessStore
+        artistSimilarityStore = this@SearchViewModel.artistSimilarityStore
+        trackPlayStatsStore = this@SearchViewModel.trackPlayStatsStore
         playlistManager.onLocalPlaylistsChanged = {
             invalidateLocalManifestAndRefresh()
         }
@@ -1311,6 +1336,9 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
 
     val isVolumeNormalizationEnabled: Boolean get() = playbackManager.isVolumeNormalizationEnabled
     fun toggleVolumeNormalization(enabled: Boolean) = playbackManager.toggleVolumeNormalization(enabled)
+
+    val youtubeLoudnessOffsetDb: Float get() = playbackManager.youtubeLoudnessOffsetDb
+    fun setYouTubeLoudnessOffsetDb(offsetDb: Float) = playbackManager.setYouTubeLoudnessOffsetDb(offsetDb)
 
     val playerTrackId: String? get() = playbackManager.trackId
     internal val playerTrackArtists by derivedStateOf {
@@ -1487,15 +1515,17 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         }
         viewModelScope.launch {
             try {
-                val (enabled, savedLimit) = withContext(DispatcherIO) {
+                val (enabled, savedLimit, scWave) = withContext(DispatcherIO) {
                     val enabled = loadAppConfig(AppConfigKeys.WAVE_LOOP_PROTECTION) == "true"
                     val limit = loadAppConfig(AppConfigKeys.WAVE_LOOP_HISTORY_LIMIT)?.toIntOrNull()
-                    enabled to limit
+                    val scWave = loadAppConfig(AppConfigKeys.WAVE_SOUNDCLOUD_ENABLED) == "true"
+                    Triple(enabled, limit, scWave)
                 }
                 if (!waveLoopSettingEdited) waveLoopProtectionEnabled = enabled
                 if (!waveLoopLimitEdited && savedLimit != null) {
                     waveLoopHistoryLimit = savedLimit.coerceIn(RecentPlaybackHistory.MIN_TRACKS, RecentPlaybackHistory.MAX_TRACKS)
                 }
+                if (!waveSoundCloudEdited) waveSoundCloudEnabled = scWave
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2958,7 +2988,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     fun refreshLatestHistoryCover() {
         launchSafe {
             recentPlaybackHistory.awaitLoaded()
-            val localCover = recentPlaybackHistory.latestCoverUri()
+            val localCover = recentPlaybackHistory.latestCoverUri(onlyMeaningfulListens = true)
             if (!localCover.isNullOrBlank()) {
                 latestHistoryCoverUri = localCover
             }
@@ -3512,6 +3542,19 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         playStandaloneTrack(track)
     }
 
+    fun playStatisticsTrackList(tracks: List<FullTrackInfo>, startTrack: FullTrackInfo? = null) {
+        val playable = tracks.filter { isLocalTrackId(it.id) || waveCatalog.available(it) }
+        val first = startTrack?.takeIf { it in playable } ?: if (startTrack == null) playable.firstOrNull() else null
+        if (first == null) {
+            showMessage("Источник трека недоступен")
+            return
+        }
+        closeTrackListPreview()
+        registerCatalogTracks(playable)
+        trackListNavigation.active.loadCustomTracks(playable, "Статистика прослушиваний", openScreen = false)
+        playStandaloneTrack(first)
+    }
+
     fun playTrackByExternalId(trackId: String) =
         playbackListForNavigation().playTrackByExternalId(trackId)
 
@@ -3603,6 +3646,97 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             getUserPlaylists = { userPlaylists },
             getUserPlaylistsTrackIds = { userPlaylistsTrackIds },
         )
+    }
+
+    var tasteStatistics by mutableStateOf<io.github.audiz.wave.TasteStatisticsSnapshot?>(null)
+        private set
+    var isTasteStatisticsLoading by mutableStateOf(false)
+        private set
+    var isTasteExporting by mutableStateOf(false)
+        private set
+    var tasteExportPath by mutableStateOf<String?>(null)
+        private set
+    var tasteExportMessage by mutableStateOf<String?>(null)
+        private set
+
+    private suspend fun <T> collectTasteStatistics(
+        basePath: String,
+        use: (io.github.audiz.wave.TasteStatisticsSnapshot, Map<String, Map<String, Float>>,
+            List<io.github.audiz.player.TrackPlayStatEntry>) -> T,
+    ): T {
+        val likedEntries = waveLikes()
+        trackPlayStatsStore.awaitLoaded()
+        artistSimilarityStore.awaitLoaded()
+        return withContext(DispatcherIO) {
+            val lines = if (basePath.isBlank()) emptyList() else {
+                readTextFile(io.github.audiz.wave.OurWaveTraceLogger.storagePath(basePath))
+                    ?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }?.toList().orEmpty()
+            }
+            val edges = artistSimilarityStore.exportEdges()
+            val stats = trackPlayStatsStore.exportEntries()
+            val snapshot = io.github.audiz.wave.TasteStatisticsBuilder.build(
+                likes = likedEntries, trackStats = stats, graphEdges = edges,
+                traceLines = lines, nowMs = currentTimeMillis(),
+            )
+            use(snapshot, edges, stats)
+        }
+    }
+
+    fun refreshTasteStatistics() {
+        if (isTasteStatisticsLoading) return
+        isTasteStatisticsLoading = true
+        viewModelScope.launch {
+            try {
+                val snapshot = collectTasteStatistics(settingsManager.musicStoragePath.trim()) { snapshot, _, _ -> snapshot }
+                tasteStatistics = snapshot
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                AppLogger.w("SearchViewModel", "Не удалось собрать статистику вкуса: ${e.message}")
+            } finally {
+                isTasteStatisticsLoading = false
+            }
+        }
+    }
+
+    fun exportWaveDiagnostics() {
+        if (isTasteExporting) return
+        val basePath = settingsManager.musicStoragePath.trim()
+        if (basePath.isBlank()) {
+            tasteExportMessage = "Не задана папка хранения музыки"
+            return
+        }
+        isTasteExporting = true
+        tasteExportMessage = null
+        viewModelScope.launch {
+            try {
+                val exportPath = "${basePath.trimEnd('/', '\\')}/ourwave_profile_export.json"
+                val (snapshot, bytesCount, written) = collectTasteStatistics(basePath) { snap, edges, stats ->
+                    val json = io.github.audiz.wave.TasteStatisticsBuilder.buildExportJson(
+                        snapshot = snap,
+                        graphEdges = edges,
+                        trackStats = stats,
+                        exportedAtMs = currentTimeMillis(),
+                    )
+                    val ok = writeTextFileAtomic(exportPath, json)
+                    Triple(snap, json.encodeToByteArray().size, ok)
+                }
+                tasteStatistics = snapshot
+                if (written) {
+                    tasteExportPath = exportPath
+                    val kb = (bytesCount / 1024).coerceAtLeast(1)
+                    tasteExportMessage = "Сохранено ($kb КБ): $exportPath"
+                } else {
+                    tasteExportMessage = "Не удалось записать файл $exportPath"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                tasteExportMessage = "Ошибка экспорта: ${e.message}"
+            } finally {
+                isTasteExporting = false
+            }
+        }
     }
 
     override fun onCleared() {

@@ -329,6 +329,16 @@ class PlaybackManager(
         VolumeNormalization.enabledFromConfig(loadAppConfig(AppConfigKeys.PLAYER_VOLUME_NORMALIZATION))
     )
         private set
+    var youtubeLoudnessOffsetDb by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB)?.toFloatOrNull()
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(
+                VolumeNormalization.MIN_YOUTUBE_OFFSET_DB.toFloat(),
+                VolumeNormalization.MAX_YOUTUBE_OFFSET_DB.toFloat(),
+            )
+            ?: VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat()
+    )
+        private set
     private val streamLoudnessDbCache = LinkedHashMap<String, Double>()
 
     val isShuffleEnabled: Boolean get() = queueManager.isShuffleEnabled
@@ -678,6 +688,21 @@ class PlaybackManager(
         }
     }
 
+    fun setYouTubeLoudnessOffsetDb(offsetDb: Float) {
+        if (!offsetDb.isFinite()) return
+        val clamped = offsetDb.coerceIn(
+            VolumeNormalization.MIN_YOUTUBE_OFFSET_DB.toFloat(),
+            VolumeNormalization.MAX_YOUTUBE_OFFSET_DB.toFloat(),
+        )
+        val rounded = kotlin.math.round(clamped * 2f) / 2f
+        youtubeLoudnessOffsetDb = rounded
+        saveAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB, rounded.toString())
+        val currentId = trackId
+        if (currentId != null && isVolumeNormalizationEnabled) {
+            applyTrackNormalizationGain(currentId)
+        }
+    }
+
     private fun rememberLoudnessDb(targetTrackId: String, loudnessDb: Double?) {
         if (loudnessDb == null || !loudnessDb.isFinite()) return
         if (streamLoudnessDbCache.size >= 128 && targetTrackId !in streamLoudnessDbCache) {
@@ -702,6 +727,8 @@ class PlaybackManager(
             enabled = true,
             loudnessDb = loudnessDb,
             r128 = findTrackInfo(targetTrackId)?.originalLoudness(targetTrackId),
+            youtubeOffsetDb = youtubeLoudnessOffsetDb.toDouble(),
+            isYouTubeTrack = loudnessDb != null,
         ))
     }
 

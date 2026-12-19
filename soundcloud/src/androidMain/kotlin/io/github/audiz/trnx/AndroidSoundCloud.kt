@@ -203,6 +203,12 @@ class AndroidSoundCloud(
     private suspend fun trackDetails(ids: List<Long>) =
         JSONArray(api("tracks", "ids" to ids.joinToString(","))).objects()
 
+    override suspend fun related(id: Long) = io {
+        require(id > 0)
+        val raw = api("tracks/$id/related", "limit" to "24", "linked_partitioning" to "1")
+        SoundCloudProtocol.related(id, raw)
+    }
+
     override suspend fun mixes() = io {
         val home = JSONObject(api("mixed-selections", "limit" to "30", "linked_partitioning" to "1"))
         SoundCloudProtocol.mixes(home)

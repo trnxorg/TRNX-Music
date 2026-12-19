@@ -9,7 +9,8 @@ data class YamSyncDevice(
     val platform: String, // "Desktop", "Android", "iOS"
     val appVersion: String = "1.0",
     val ip: String = "",
-    val port: Int = 43594
+    val port: Int = 43594,
+    val accountFingerprint: String? = null,
 )
 
 /**
@@ -109,4 +110,34 @@ data class YamSyncTransferProgress(
 @Serializable
 data class YamSyncMergePayload(
     val playlists: List<YamSyncPlaylist>
+)
+
+@Serializable
+data class YamSyncTrackPlayStat(
+    val key: String,
+    val trackId: String,
+    val artist: String = "",
+    val title: String = "",
+    val version: String? = null,
+    val album: String? = null,
+    val year: Int? = null,
+    val genre: String? = null,
+    val coverUri: String? = null,
+    val durationMs: Long = 0L,
+    val playCount: Int = 0,
+    val completedCount: Int = 0,
+    val skipCount: Int = 0,
+    val recentSkips: Int = 0,
+    val decayedRecentPlays: Float = 0f,
+    val lastPlayedAt: Long = 0L,
+    val lastCompletedAt: Long = 0L,
+    val lastSkippedAt: Long = 0L,
+)
+
+@Serializable
+data class YamSyncWaveProfilePayload(
+    val version: Int = 1,
+    val mode: String = "merge",
+    val similarityEdges: Map<String, Map<String, Float>> = emptyMap(),
+    val trackStats: List<YamSyncTrackPlayStat> = emptyList(),
 )

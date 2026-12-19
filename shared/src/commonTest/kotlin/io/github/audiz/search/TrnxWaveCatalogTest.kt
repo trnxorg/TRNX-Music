@@ -39,4 +39,14 @@ class TrnxWaveCatalogTest {
         val candidates = listOf(row("cover", artist = "Other"), row("match", seconds = 370))
         assertEquals("match", matchRadioSeed(seed, candidates))
     }
+
+    @Test
+    fun cloudSeedRequiresSameArtistVersionAndDuration() {
+        val same = seed.copy(id = "sc:999")
+        assertNull(matchCloudSeed(seed, listOf(same.copy(artists = emptyList()),
+            same.copy(version = "Remix"), same.copy(durationMs = seed.durationMs + 4_001L))))
+        assertEquals("999", matchCloudSeed(seed, listOf(same.copy(id = "sc:1", durationMs = seed.durationMs - 200L), same)))
+        assertEquals(WaveEngineSource.OUR_SOUNDCLOUD, resolveActiveWaveSource(
+            listOf(io.github.audiz.wave.OurWaveSeeds.PERSONAL), same.id, "sc:similar:123"))
+    }
 }

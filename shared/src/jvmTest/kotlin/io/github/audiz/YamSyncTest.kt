@@ -575,5 +575,47 @@ class YamSyncTest {
         assertEquals("YouTube", picked.sourceFolder)
         assertEquals(-11.2, picked.loudnessDb)
     }
-}
 
+    @Test
+    fun waveProfileIsPrivateByDefaultAndOnlySharesCatalogIds() = kotlinx.coroutines.runBlocking {
+        val manager = YamSyncManager(this, { "" }, {})
+        assertFalse(manager.waveProfileExchangeAllowed)
+        manager.allowWaveProfileExchange(true)
+        assertFalse(manager.waveProfileExchangeAllowed)
+        for (mode in listOf("pull_only", "replace_remote", "merge", "unknown")) {
+            assertNull(manager.handleIncomingWaveProfile(YamSyncWaveProfilePayload(mode = mode)))
+        }
+        assertFalse(YamSyncManager.shareableWaveTrack("local:/Music/Track.flac", "artist::track"))
+        assertFalse(YamSyncManager.shareableWaveTrack("sc:123", "/Music/Track.flac"))
+        assertTrue(YamSyncManager.shareableWaveTrack("ytm:0123456789a", "artist::track"))
+    }
+
+    @Test
+    fun pairedFileTransferDoesNotGrantAccessToListeningHistory() = kotlinx.coroutines.runBlocking {
+        val manager = YamSyncManager(this, { "" }, {})
+        val device = YamSyncDevice("host", "Host", "Desktop", ip = "127.0.0.1", port = 0)
+        val server = YamSyncServer(
+            initialPort = 0, token = "profile_test", localDevice = device,
+            getManifest = { YamSyncManifest(device = device) }, resolveFilePath = { _, _ -> null },
+            onMergeReceived = {}, onClientConnected = {}, onWaveProfileExchange = manager::handleIncomingWaveProfile,
+        )
+        val port = server.start()
+        try {
+            val conn = URL("http://127.0.0.1:$port/yamsync/v1/wave-profile").openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 2_000
+                conn.readTimeout = 2_000
+                conn.setRequestProperty("X-YamSync-Token", "profile_test")
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.outputStream.use { it.write("""{"mode":"pull_only"}""".toByteArray()) }
+                assertEquals(403, conn.responseCode)
+            } finally {
+                conn.disconnect()
+            }
+        } finally {
+            server.stop()
+        }
+    }
+}

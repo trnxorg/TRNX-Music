@@ -45,7 +45,17 @@ data class PlaybackHistoryEntry(
     val completed: Boolean = false,
     val playedAt: Long = 0L,
     val origin: String? = null,
-)
+) {
+    fun isMeaningfulListen(): Boolean {
+        if (completed) return true
+        if (durationMs > 0L) {
+            val minThreshold = minOf(15_000L, durationMs)
+            val threshold = (durationMs * 0.30).toLong().coerceIn(minThreshold, durationMs)
+            return listenedMs >= threshold
+        }
+        return listenedMs >= 30_000L
+    }
+}
 
 @Serializable
 data class PlaybackHistorySnapshot(
@@ -220,15 +230,16 @@ internal class RecentPlaybackHistory(
         false
     }
 
-    fun latestCoverUri(): String? = synchronized(lock) {
+    fun latestCoverUri(onlyMeaningfulListens: Boolean = false): String? = synchronized(lock) {
         for (i in plays.lastIndex downTo 0) {
+            if (onlyMeaningfulListens && !plays[i].isMeaningfulListen()) continue
             val uri = plays[i].coverUri?.takeIf { it.isNotBlank() }
             if (uri != null) return@synchronized uri
         }
         null
     }
 
-    fun toUniqueTracksNewestFirst(): List<FullTrackInfo> {
+    fun toUniqueTracksNewestFirst(onlyMeaningfulListens: Boolean = false): List<FullTrackInfo> {
         val snapshot = synchronized(lock) { plays.toList() }
         val seenKeys = HashSet<String>(snapshot.size)
         val seenIds = HashSet<String>(snapshot.size)
@@ -236,6 +247,7 @@ internal class RecentPlaybackHistory(
         for (i in snapshot.lastIndex downTo 0) {
             val entry = snapshot[i]
             if (entry.title.isBlank()) continue
+            if (onlyMeaningfulListens && !entry.isMeaningfulListen()) continue
             val dedupKey = entry.key.ifBlank { entry.trackId }
             if (entry.trackId in seenIds || dedupKey in seenKeys) continue
             seenIds.add(entry.trackId)

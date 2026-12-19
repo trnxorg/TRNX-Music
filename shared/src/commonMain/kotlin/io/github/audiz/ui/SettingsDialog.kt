@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Palette
@@ -47,6 +48,7 @@ import io.github.audiz.network.ProxySettings
 import io.github.audiz.network.ProxyTestResult
 import io.github.audiz.network.ProxyType
 import io.github.audiz.player.RecentPlaybackHistory
+import io.github.audiz.player.VolumeNormalization
 import androidx.compose.ui.unit.dp
 import org.trnx.music.handheld.handheldFocusGroup
 
@@ -69,6 +71,7 @@ data class SettingsState(
     val uiMode: String = "mobile",
     val crossfadeSeconds: Int = 3,
     val isVolumeNormalizationEnabled: Boolean = true,
+    val youtubeLoudnessOffsetDb: Float = VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat(),
     val isUiWatchdogActive: Boolean = false,
     val plusStatus: PlusStatus? = null,
     val aiFilterMode: AiFilterMode = AiFilterMode.LABELS,
@@ -79,6 +82,7 @@ data class SettingsState(
     val fckRecentReplacements: List<String> = emptyList(),
     val waveLoopProtectionEnabled: Boolean = false,
     val waveLoopHistoryLimit: Int = RecentPlaybackHistory.MAX_TRACKS,
+    val waveSoundCloudEnabled: Boolean = false,
     val backgroundPattern: BackgroundPattern = BackgroundPattern.Plain,
     val backgroundColor: AppBackgroundColor = AppBackgroundColor.MONO,
     val wallpaperDim: Int = 0,
@@ -99,6 +103,11 @@ data class SettingsState(
     val proxySettings: ProxySettings = ProxySettings(),
     val isTestingProxy: Boolean = false,
     val proxyTestResult: ProxyTestResult? = null,
+    val tasteStatistics: io.github.audiz.wave.TasteStatisticsSnapshot? = null,
+    val isTasteStatisticsLoading: Boolean = false,
+    val isTasteExporting: Boolean = false,
+    val tasteExportPath: String? = null,
+    val tasteExportMessage: String? = null,
 )
 
 data class SettingsActions(
@@ -121,6 +130,7 @@ data class SettingsActions(
     val onSaveUiMode: (String) -> Unit = {},
     val onSaveCrossfade: (Int) -> Unit = {},
     val onToggleVolumeNormalization: (Boolean) -> Unit = {},
+    val onSaveYouTubeLoudnessOffsetDb: (Float) -> Unit = {},
     val onToggleUiWatchdog: (Boolean) -> Unit = {},
     val onRefreshPlusSubscription: () -> Unit = {},
     val onProjectOpened: () -> Unit = {},
@@ -130,6 +140,7 @@ data class SettingsActions(
     val onResetFckMatchCache: () -> Unit = {},
     val onToggleWaveLoopProtection: (Boolean) -> Unit = {},
     val onSaveWaveLoopHistoryLimit: (Int) -> Unit = {},
+    val onToggleWaveSoundCloud: (Boolean) -> Unit = {},
     val onSaveBackgroundPattern: (BackgroundPattern) -> Unit = {},
     val onSaveBackgroundColor: (AppBackgroundColor) -> Unit = {},
     val onSaveWallpaperDim: (Int) -> Unit = {},
@@ -149,6 +160,11 @@ data class SettingsActions(
     val onCloudChanged: () -> Unit = {},
     val onSaveProxySettings: (ProxySettings) -> Unit = {},
     val onTestProxyConnection: (ProxySettings) -> Unit = {},
+    val onRefreshTasteStatistics: () -> Unit = {},
+    val onExportWaveDiagnostics: () -> Unit = {},
+    val onPlayTasteTrackList: (tracks: List<io.github.audiz.models.FullTrackInfo>, startTrack: io.github.audiz.models.FullTrackInfo?) -> Unit = { _, _ -> },
+    val isTasteTrackLiked: (io.github.audiz.models.FullTrackInfo) -> Boolean? = { null },
+    val onToggleTasteTrackLike: (io.github.audiz.models.FullTrackInfo) -> Unit = {},
 )
 
 @Composable
@@ -370,9 +386,14 @@ private enum class SettingsSection(
         listOf(SettingsBlock.HomeBackgrounds, SettingsBlock.HomeSections, SettingsBlock.HomeFreshSource)
     ),
     Network("Сеть и прокси", Icons.Filled.Public, listOf(SettingsBlock.Proxy)),
-    MyWave("Моя волна", Icons.Filled.Waves, listOf(SettingsBlock.WaveLoopProtection)),
+    MyWave(
+        "Настройки волны",
+        Icons.Filled.Waves,
+        listOf(SettingsBlock.WaveLoopProtection, SettingsBlock.WaveSoundCloud, SettingsBlock.WaveConnection)
+    ),
+    Statistics("Статистика прослушиваний", Icons.Filled.Insights, listOf(SettingsBlock.TasteStatistics)),
     Addons("Дополнения", Icons.Filled.Extension, emptyList()),
-    Diagnostics("Диагностика", Icons.Filled.MonitorHeart, listOf(SettingsBlock.Logs, SettingsBlock.WaveConnection)),
+    Diagnostics("Диагностика", Icons.Filled.MonitorHeart, listOf(SettingsBlock.Logs)),
     Support("Поддержать проект", Icons.Filled.FavoriteBorder, listOf(SettingsBlock.Support));
 
     fun summary(state: SettingsState): String? = when (this) {
@@ -398,7 +419,11 @@ private enum class SettingsSection(
                 "$proto · ${proxy.host}:${proxy.port} · $scopeLabel"
             }
         }
-        MyWave -> if (state.waveLoopProtectionEnabled) "Защита от зацикливания включена" else null
+        MyWave -> buildList {
+            if (state.waveLoopProtectionEnabled) add("Защита от повторов")
+            if (SearchSource.SOUNDCLOUD in MusicServices.enabled && state.waveSoundCloudEnabled) add("SoundCloud")
+        }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+        Statistics -> state.tasteStatistics?.let { "Дослушано треков — ${it.totalCompletedPlays}" }
         Addons -> "Версии треков · ${state.fckCensorControl.title}"
         Account -> SettingsPage.entries.filter { it.section == Account && it.visible }.joinToString(" · ") { it.title }
         Diagnostics, Support -> null

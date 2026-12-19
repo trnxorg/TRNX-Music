@@ -36,6 +36,7 @@ interface SoundCloudClient {
     suspend fun account(): String
     suspend fun search(query: String, songsOnly: Boolean = false): CloudResults
     suspend fun collection(id: Long, album: Boolean): CloudResults
+    suspend fun related(id: Long): List<CloudTrack>
     suspend fun mixes(): List<CloudMix>
     suspend fun recommendations(urn: String): List<CloudTrack>
     suspend fun stream(id: Long, standard: Boolean = false): CloudStream

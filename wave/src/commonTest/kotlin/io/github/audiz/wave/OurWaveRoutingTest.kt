@@ -25,6 +25,8 @@ class OurWaveRoutingTest {
         liked: List<FullTrackInfo> = listOf(favorite),
         local: suspend () -> List<FullTrackInfo> = { throw AssertionError("Unexpected library scan") },
         backup: (suspend (FullTrackInfo) -> WaveRadio?)? = null,
+        cloud: (suspend (FullTrackInfo) -> WaveRadio?)? = null,
+        enableCloud: Boolean = false,
         radio: suspend (FullTrackInfo) -> WaveRadio? = { throw AssertionError("Unexpected radio request") },
     ) = OurWaveEngine(
         getLikes = { liked.map { it.toLikedTrackEntry() } },
@@ -32,6 +34,8 @@ class OurWaveRoutingTest {
         getArtistScores = { _, _ -> emptyMap() },
         radio = radio,
         deezerRadio = backup,
+        soundCloudRadio = cloud,
+        soundCloudEnabled = { enableCloud },
         getDownloadedTracks = local,
         isTrackDisliked = { it.id == "hidden" },
         shouldSkipTrack = { it.id == "blocked" },
@@ -157,5 +161,55 @@ class OurWaveRoutingTest {
         }
         assertEquals("yt:abcdefghijk", normalizeCanonicalTrackId("ytm:abcdefghijk"))
         assertEquals(disk.id, normalizeCanonicalTrackId(disk.id))
+    }
+
+    @Test
+    fun soundCloudIsOptInAndNeverChangesTrackOrOfflineRadio() = runTest {
+        val related = song("sc:777", "Cloud")
+        var requests = 0
+        val cloud: suspend (FullTrackInfo) -> WaveRadio? = {
+            requests++
+            WaveRadio("123", listOf(related))
+        }
+        val off = engine(cloud = cloud, radio = { WaveRadio("mix", listOf(newSong)) })
+        assertEquals(listOf(newSong), off.generateBatch(listOf(OurWaveSeeds.DISCOVER)))
+        val on = engine(cloud = cloud, enableCloud = true, local = { listOf(disk) }, radio = { null })
+        assertEquals(listOf(disk), on.generateBatch(listOf(OurWaveSeeds.OFFLINE)))
+        assertTrue(on.generateBatch(listOf(OurWaveSeeds.trackSeed(favorite.id)), favorite).isEmpty())
+        assertEquals(0, requests)
+        val result = on.generateBatchWithMeta(listOf(OurWaveSeeds.DISCOVER))
+        assertEquals(listOf(related), result.tracks)
+        assertTrue(result.fallbackReason != null)
+        assertEquals(1, requests)
+        val mix = engine(cloud = cloud, enableCloud = true, radio = { WaveRadio("mix", listOf(newSong)) })
+        val mixed = mix.generateBatchWithMeta(listOf(OurWaveSeeds.DISCOVER))
+        assertEquals(setOf(newSong, related), mixed.tracks.toSet())
+        assertEquals(null, mixed.fallbackReason)
+    }
+
+    @Test
+    fun repeatsAffectRecommendationsButNeverBecomeFavorites() {
+        val entry = io.github.audiz.player.TrackPlayStatEntry(
+            "artist::title", "sc:1", artist = "Artist", title = "Title", completedCount = 2,
+        )
+        assertTrue(entry.isSoftLiked())
+        assertTrue(!entry.copy(completedCount = 1).isSoftLiked())
+        assertTrue(!entry.copy(skipCount = 2).isSoftLiked())
+        assertTrue(!entry.copy(recentSkips = 1).isSoftLiked())
+        val profile = OurWaveRanker.buildTasteProfile(emptyList(), emptyMap(), 100L, listOf(entry))
+        assertTrue(profile.likedKeys.isEmpty())
+        assertEquals(setOf(entry.key), profile.softLikedKeys)
+        assertTrue((profile.artistWeights["artist"] ?: 0f) > 0f)
+        val repeated = entry.copy(completedCount = 3).toFullTrackInfo()
+        val likes = listOf(favorite.toLikedTrackEntry())
+        val seeds = OurWaveRanker.selectDiverseSeeds(likes, emptyList(), nowMs = 100L, softLikeSeeds = listOf(repeated))
+        assertEquals(1, seeds.count { it.id == repeated.id })
+        assertTrue(OurWaveRanker.selectDiverseSeeds(
+            likes, emptyList(), maxSeeds = 2, nowMs = 100L, softLikeSeeds = listOf(repeated),
+        ).none { it.id == repeated.id })
+        val alreadyLiked = OurWaveRanker.buildTasteProfile(
+            likes, emptyMap(), 100L, listOf(entry.copy(key = likes.single().key)),
+        )
+        assertTrue(alreadyLiked.softLikedKeys.isEmpty())
     }
 }

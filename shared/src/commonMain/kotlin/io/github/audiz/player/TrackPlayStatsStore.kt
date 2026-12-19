@@ -277,6 +277,58 @@ internal class TrackPlayStatsStore(
         else TrackPlayStatsView(HashMap(statsByKey))
     }
 
+    fun exportEntries(): List<TrackPlayStatEntry> = synchronized(lock) {
+        statsByKey.values.toList()
+    }
+
+    fun mergeEntries(remoteEntries: List<TrackPlayStatEntry>): Int {
+        if (remoteEntries.isEmpty()) return 0
+        var mergedCount = 0
+        synchronized(lock) {
+            for (remote in remoteEntries) {
+                if (remote.key.isBlank()) continue
+                val local = statsByKey[remote.key]
+                if (local == null) {
+                    statsByKey[remote.key] = remote
+                    if (remote.trackId.isNotBlank()) {
+                        lastKeyByTrackId[canonicalId(remote.trackId)] = remote.key
+                    }
+                    mergedCount++
+                } else {
+                    val remoteNewer = remote.lastPlayedAt > local.lastPlayedAt
+                    val combined = TrackPlayStatEntry(
+                        key = local.key,
+                        trackId = if (remoteNewer && remote.trackId.isNotBlank()) remote.trackId else local.trackId,
+                        artist = local.artist.ifBlank { remote.artist },
+                        title = local.title.ifBlank { remote.title },
+                        version = local.version ?: remote.version,
+                        album = local.album ?: remote.album,
+                        year = local.year ?: remote.year,
+                        genre = local.genre ?: remote.genre,
+                        coverUri = local.coverUri ?: remote.coverUri,
+                        durationMs = if (local.durationMs > 0L) local.durationMs else remote.durationMs,
+                        playCount = maxOf(local.playCount, remote.playCount),
+                        completedCount = maxOf(local.completedCount, remote.completedCount),
+                        skipCount = maxOf(local.skipCount, remote.skipCount),
+                        recentSkips = if (remoteNewer) remote.recentSkips else local.recentSkips,
+                        decayedRecentPlays = if (remoteNewer) maxOf(remote.decayedRecentPlays, local.effectiveRecentPlays(remote.lastPlayedAt))
+                            else maxOf(local.decayedRecentPlays, remote.effectiveRecentPlays(local.lastPlayedAt)),
+                        lastPlayedAt = maxOf(local.lastPlayedAt, remote.lastPlayedAt),
+                        lastCompletedAt = maxOf(local.lastCompletedAt, remote.lastCompletedAt),
+                        lastSkippedAt = maxOf(local.lastSkippedAt, remote.lastSkippedAt),
+                    )
+                    if (combined != local) {
+                        statsByKey[local.key] = combined
+                        mergedCount++
+                    }
+                }
+            }
+            if (mergedCount > 0) pruneLocked()
+        }
+        if (mergedCount > 0) scheduleFlush()
+        return mergedCount
+    }
+
     private fun pruneLocked() {
         if (statsByKey.size <= MAX_TRACKS) return
         val toDrop = statsByKey.size - MAX_TRACKS

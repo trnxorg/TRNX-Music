@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Save
 import io.github.audiz.isPlatformPickerSupported
 import io.github.audiz.launchDirectoryPicker
+import io.github.audiz.player.VolumeNormalization
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -71,6 +72,7 @@ internal enum class SettingsBlock {
     YandexAccount,
     WaveConnection,
     WaveLoopProtection,
+    WaveSoundCloud,
     Storage,
     Support,
     Logs,
@@ -84,7 +86,8 @@ internal enum class SettingsBlock {
     Deezer,
     SoundCloud,
     Spotify,
-    RuTracker;
+    RuTracker,
+    TasteStatistics;
 
     @Composable
     fun Content(state: SettingsState, actions: SettingsActions) {
@@ -106,6 +109,7 @@ internal enum class SettingsBlock {
             YandexAccount -> YandexAccountSettings(state, actions)
             WaveConnection -> WaveConnectionSettings(state, actions)
             WaveLoopProtection -> WaveLoopProtectionSettings(state, actions)
+            WaveSoundCloud -> WaveSoundCloudSettings(state, actions)
             Storage -> StorageSettings(state, actions)
             Support -> SupportSettings(actions)
             Logs -> LogsSettings(state, actions)
@@ -124,7 +128,48 @@ internal enum class SettingsBlock {
             Spotify -> SpotifyAccountBlock()
             RuTracker -> RuTrackerAccountBlock(actions.onRuTrackerReady)
             Proxy -> ProxyNetworkSettings(state, actions)
+            TasteStatistics -> TasteStatisticsContent(
+                stats = state.tasteStatistics,
+                isLoading = state.isTasteStatisticsLoading,
+                isExporting = state.isTasteExporting,
+                exportResultPath = state.tasteExportPath,
+                exportMessage = state.tasteExportMessage,
+                onRefresh = actions.onRefreshTasteStatistics,
+                onExport = actions.onExportWaveDiagnostics,
+                onPlayTrackList = actions.onPlayTasteTrackList,
+                isTrackLiked = actions.isTasteTrackLiked,
+            onToggleTrackLike = actions.onToggleTasteTrackLike,
+            )
         }
+    }
+}
+
+@Composable
+private fun WaveSoundCloudSettings(state: SettingsState, actions: SettingsActions) {
+    val scAvailable = io.github.audiz.search.SearchSource.SOUNDCLOUD in io.github.audiz.search.MusicServices.enabled
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("SoundCloud в «Нашей волне»", style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = if (scAvailable) {
+                    "Добавлять похожие треки SoundCloud в «Для меня» и «Открытия»."
+                } else {
+                    "Включите SoundCloud в разделе «Сервисы»."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = scAvailable && state.waveSoundCloudEnabled,
+            enabled = scAvailable,
+            onCheckedChange = actions.onToggleWaveSoundCloud,
+            modifier = Modifier.pointerHoverIcon(if (scAvailable) PointerIcon.Hand else PointerIcon.Default),
+        )
     }
 }
 
@@ -263,6 +308,68 @@ private fun VolumeNormalizationSettings(state: SettingsState, actions: SettingsA
             )
         }
         Switch(checked = state.isVolumeNormalizationEnabled, onCheckedChange = null)
+    }
+
+    if (state.isVolumeNormalizationEnabled) {
+        val defaultOffset = VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat()
+        val roundedOffset = state.youtubeLoudnessOffsetDb.roundToInt()
+        val formattedOffset = when {
+            roundedOffset > 0 -> "+$roundedOffset дБ"
+            roundedOffset < 0 -> "−${-roundedOffset} дБ"
+            else -> "0 дБ"
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Коррекция громкости YouTube",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            if (roundedOffset != defaultOffset.roundToInt()) {
+                Text(
+                    text = "Сброс",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    softWrap = false,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { actions.onSaveYouTubeLoudnessOffsetDb(defaultOffset) }
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Text(
+                text = formattedOffset,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                softWrap = false,
+                maxLines = 1,
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "Применяется к трекам YouTube с известным уровнем громкости.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Slider(
+            value = roundedOffset.toFloat(),
+            onValueChange = { actions.onSaveYouTubeLoudnessOffsetDb(it.roundToInt().toFloat()) },
+            valueRange = VolumeNormalization.MIN_YOUTUBE_OFFSET_DB.toFloat()..VolumeNormalization.MAX_YOUTUBE_OFFSET_DB.toFloat(),
+            steps = (VolumeNormalization.MAX_YOUTUBE_OFFSET_DB - VolumeNormalization.MIN_YOUTUBE_OFFSET_DB).roundToInt() - 1,
+            modifier = Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand),
+        )
     }
 }
 

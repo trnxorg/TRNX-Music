@@ -11,6 +11,7 @@ enum class WaveEngineSource(
     YANDEX(badgeLabel = "Яндекс", compactBadgeLabel = "ЯМ", headerPrefix = "МОЯ ВОЛНА"),
     OUR(badgeLabel = "Наша волна", compactBadgeLabel = "Наша", headerPrefix = "НАША ВОЛНА"),
     OUR_DEEZER(badgeLabel = "Deezer", compactBadgeLabel = "DZ", headerPrefix = "НАША ВОЛНА"),
+    OUR_SOUNDCLOUD(badgeLabel = "SoundCloud", compactBadgeLabel = "SC", headerPrefix = "НАША ВОЛНА"),
     OUR_OFFLINE(badgeLabel = "Диск", compactBadgeLabel = "ОФ", headerPrefix = "ОФЛАЙН-ВОЛНА"),
 }
 
@@ -39,6 +40,7 @@ internal fun resolveActiveWaveSource(seeds: List<String>, trackId: String?, stat
     if (requested != WaveEngineSource.OUR) return requested
     return when {
         io.github.audiz.models.isLocalTrackId(trackId) -> WaveEngineSource.OUR_OFFLINE
+        station?.startsWith("sc:") == true -> WaveEngineSource.OUR_SOUNDCLOUD
         station?.startsWith("dz:artist:") == true -> WaveEngineSource.OUR_DEEZER
         else -> requested
     }

@@ -112,6 +112,7 @@ internal fun AppDialogsHost(
             uiMode = searchViewModel.uiMode,
             crossfadeSeconds = searchViewModel.playerCrossfadeSeconds,
             isVolumeNormalizationEnabled = searchViewModel.isVolumeNormalizationEnabled,
+            youtubeLoudnessOffsetDb = searchViewModel.youtubeLoudnessOffsetDb,
             isUiWatchdogActive = searchViewModel.isUiWatchdogActive,
             plusStatus = searchViewModel.plusStatus,
             aiFilterMode = searchViewModel.aiFilterCoordinator.aiFilterMode,
@@ -122,6 +123,7 @@ internal fun AppDialogsHost(
             aiBlacklistVersion = searchViewModel.aiFilterCoordinator.aiBlacklist?.version,
             waveLoopProtectionEnabled = searchViewModel.waveLoopProtectionEnabled,
             waveLoopHistoryLimit = searchViewModel.waveLoopHistoryLimit,
+            waveSoundCloudEnabled = searchViewModel.waveSoundCloudEnabled,
             isSpectrumVisualizerEnabled = searchViewModel.isSpectrumVisualizerEnabled,
             isLyricsTranslationEnabled = searchViewModel.isLyricsTranslationEnabled,
             trackTitleMarqueeMode = searchViewModel.trackTitleMarqueeMode,
@@ -141,6 +143,11 @@ internal fun AppDialogsHost(
             proxySettings = searchViewModel.proxySettings,
             isTestingProxy = searchViewModel.isTestingProxy,
             proxyTestResult = searchViewModel.proxyTestResult,
+            tasteStatistics = searchViewModel.tasteStatistics,
+            isTasteStatisticsLoading = searchViewModel.isTasteStatisticsLoading,
+            isTasteExporting = searchViewModel.isTasteExporting,
+            tasteExportPath = searchViewModel.tasteExportPath,
+            tasteExportMessage = searchViewModel.tasteExportMessage,
         ),
         actions = SettingsActions(
             onClose = closeSettings,
@@ -179,12 +186,14 @@ internal fun AppDialogsHost(
             onSaveUiMode = { searchViewModel.saveUiMode(it) },
             onSaveCrossfade = { searchViewModel.changeCrossfade(it) },
             onToggleVolumeNormalization = { searchViewModel.toggleVolumeNormalization(it) },
+            onSaveYouTubeLoudnessOffsetDb = { searchViewModel.setYouTubeLoudnessOffsetDb(it) },
             onToggleUiWatchdog = { searchViewModel.toggleUiWatchdog(it) },
             onRefreshPlusSubscription = { searchViewModel.refreshPlusSubscription() },
             onProjectOpened = { supportScope.launch { starPromptManager.complete() } },
             onSaveAiFilterMode = searchViewModel.aiFilterCoordinator::saveMode,
             onToggleWaveLoopProtection = searchViewModel::setWaveLoopProtection,
             onSaveWaveLoopHistoryLimit = searchViewModel::saveWaveLoopHistoryLimit,
+            onToggleWaveSoundCloud = searchViewModel::toggleWaveSoundCloud,
             onToggleSpectrumVisualizer = searchViewModel::toggleSpectrumVisualizer,
             onToggleLyricsTranslation = searchViewModel::toggleLyricsTranslation,
             onSaveTrackTitleMarqueeMode = searchViewModel::saveTrackTitleMarqueeMode,
@@ -198,6 +207,13 @@ internal fun AppDialogsHost(
             onSaveHomeFreshSource = searchViewModel::saveHomeFreshSource,
             onSaveProxySettings = searchViewModel::saveProxySettings,
             onTestProxyConnection = searchViewModel::testProxyConnection,
+            onRefreshTasteStatistics = searchViewModel::refreshTasteStatistics,
+            onExportWaveDiagnostics = searchViewModel::exportWaveDiagnostics,
+            onPlayTasteTrackList = { tracks, startTrack ->
+                searchViewModel.playStatisticsTrackList(tracks, startTrack)
+            },
+            isTasteTrackLiked = searchViewModel::isTasteTrackLiked,
+            onToggleTasteTrackLike = searchViewModel::toggleLikeTrack,
         )
     )
 

@@ -212,4 +212,52 @@ class RecentPlaybackHistoryTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun filtersOutShortSkipsWhenOnlyMeaningfulListensRequested() = runBlocking {
+        var now = 1_765_000_000_000L
+        val scope = CoroutineScope(coroutineContext + Job())
+        val history = RecentPlaybackHistory(
+            scope = scope,
+            read = { null },
+            write = {},
+            nowMs = { now },
+        )
+        try {
+            history.awaitLoaded()
+            val listened = FullTrackInfo(
+                id = "yt:good1",
+                title = "Good Song",
+                durationMs = 200_000L,
+                artists = listOf(FullArtistInfo(0L, "Artist A")),
+                coverUri = "https://img/good.jpg",
+            )
+            val skipped = FullTrackInfo(
+                id = "yt:skip1",
+                title = "Skipped Song",
+                durationMs = 200_000L,
+                artists = listOf(FullArtistInfo(0L, "Artist B")),
+                coverUri = "https://img/skip.jpg",
+            )
+
+            history.record(skipped.id, skipped)
+            history.recordOutcome(skipped.id, listenedMs = 5_000L, durationMs = 200_000L, completed = false)
+            assertEquals(null, history.latestCoverUri(onlyMeaningfulListens = true))
+            now += 60_000L
+            history.record(listened.id, listened)
+            history.recordOutcome(listened.id, listenedMs = 70_000L, durationMs = 200_000L, completed = false)
+            now += 10_000L
+            history.record(skipped.id, skipped)
+            history.recordOutcome(skipped.id, listenedMs = 5_000L, durationMs = 200_000L, completed = false)
+
+            // Защита от повторов всё равно помнит скипнутый трек
+            assertTrue(history.wasTrackPlayedRecently(skipped, 10))
+            // Но в экранной истории остаётся только реально прослушанный трек и его обложка
+            assertEquals(listOf("ytm:good1"), history.toUniqueTracksNewestFirst(onlyMeaningfulListens = true).map { it.id })
+            assertEquals("https://img/good.jpg", history.latestCoverUri(onlyMeaningfulListens = true))
+        } finally {
+            history.close()
+            scope.cancel()
+        }
+    }
 }

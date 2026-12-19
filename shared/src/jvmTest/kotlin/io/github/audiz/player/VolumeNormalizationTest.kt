@@ -59,4 +59,53 @@ class VolumeNormalizationTest {
         val fromR128 = VolumeNormalization.resolveTrackGain(enabled = true, loudnessDb = null, r128 = loudR128)
         assertTrue(abs(fromR128 - 0.5f) < 0.01f)
     }
+
+    @Test
+    fun youTubeOffsetAdjustsOnlyYouTubeTracksWithinSafeBounds() {
+        val boosted = VolumeNormalization.gainFromYouTubeLoudnessDb(6.0, offsetDb = 6.0)
+        assertTrue(abs(boosted - 1.0f) < 0.01f, "Expected ~1.0 when loudnessDb and offsetDb cancel out, got $boosted")
+
+        val lowered = VolumeNormalization.gainFromYouTubeLoudnessDb(0.0, offsetDb = -6.0206)
+        assertTrue(abs(lowered - 0.5f) < 0.01f, "Expected ~0.5 for -6 dB offset, got $lowered")
+
+        val clamped = VolumeNormalization.gainFromYouTubeLoudnessDb(-6.0, offsetDb = 20.0)
+        assertEquals(VolumeNormalization.MAX_GAIN, clamped)
+
+        val ytResolved = VolumeNormalization.resolveTrackGain(
+            enabled = true,
+            loudnessDb = 6.0,
+            r128 = null,
+            youtubeOffsetDb = 6.0,
+            isYouTubeTrack = true,
+        )
+        assertTrue(abs(ytResolved - 1.0f) < 0.01f)
+
+        val nonYtCached = VolumeNormalization.resolveTrackGain(
+            enabled = true,
+            loudnessDb = 6.0206,
+            r128 = null,
+            youtubeOffsetDb = 6.0,
+            isYouTubeTrack = false,
+        )
+        assertTrue(abs(nonYtCached - 0.5f) < 0.01f)
+
+        assertEquals(
+            1.0f,
+            VolumeNormalization.resolveTrackGain(
+                enabled = false,
+                loudnessDb = 6.0,
+                r128 = null,
+                youtubeOffsetDb = 6.0,
+                isYouTubeTrack = true,
+            ),
+        )
+    }
+
+    @Test
+    fun defaultYoutubeOffsetPreservesExistingPlaybackGain() {
+        assertEquals(0.0, VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB)
+        assertEquals(VolumeNormalization.gainFromYouTubeLoudnessDb(4.0),
+            VolumeNormalization.resolveTrackGain(true, 4.0, null,
+                youtubeOffsetDb = VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB, isYouTubeTrack = true))
+    }
 }

@@ -45,13 +45,34 @@ class YamSyncManager(
     private val onPlaylistsUpdated: () -> Unit
 ) {
     internal var trackLoudnessStore: io.github.audiz.player.TrackLoudnessStore? = null
-    var connectionState by mutableStateOf<YamSyncConnectionState>(YamSyncConnectionState.Disconnected)
-        private set
+    internal var artistSimilarityStore: io.github.audiz.wave.ArtistSimilarityStore? = null
+    internal var trackPlayStatsStore: io.github.audiz.player.TrackPlayStatsStore? = null
+    private var currentConnection by mutableStateOf<YamSyncConnectionState>(YamSyncConnectionState.Disconnected)
+    var connectionState: YamSyncConnectionState
+        get() = currentConnection
+        private set(value) {
+            profileExchangeFor = null
+            waveProfileSyncMessage = null
+            currentConnection = value
+        }
 
     var statusMessage by mutableStateOf<String?>(null)
     var errorMessage by mutableStateOf<String?>(null)
     var isDownloadingFiles by mutableStateOf(false)
         private set
+    var isSyncingWaveProfile by mutableStateOf(false)
+        private set
+    var waveProfileSyncMessage by mutableStateOf<String?>(null)
+        private set
+
+    // Permission belongs to this connection only. Pairing for file transfer is independent.
+    private var profileExchangeFor by mutableStateOf<YamSyncConnectionState.Connected?>(null)
+    val waveProfileExchangeAllowed get() = profileExchangeFor === connectionState
+
+    fun allowWaveProfileExchange(allow: Boolean) {
+        profileExchangeFor = if (allow) connectionState as? YamSyncConnectionState.Connected else null
+        waveProfileSyncMessage = null
+    }
 
     val playlistDiffs = mutableStateListOf<YamSyncPlaylistDiff>()
     val missingFiles = mutableStateListOf<YamSyncTrack>()
@@ -359,7 +380,7 @@ class YamSyncManager(
             name = getDeviceName(),
             platform = getPlatform().name,
             ip = getLocalIpAddress(),
-            port = activeServer?.port ?: 43594
+            port = activeServer?.port ?: 43594,
         )
 
         val availableFiles = mutableListOf<YamSyncTrack>()
@@ -756,7 +777,7 @@ class YamSyncManager(
             name = getDeviceName(),
             platform = getPlatform().name,
             ip = ip,
-            port = 43594
+            port = 43594,
         )
 
         val server = YamSyncServer(
@@ -799,7 +820,8 @@ class YamSyncManager(
                 scope.launch(Dispatchers.Main) {
                     handleRemotePeerDisconnected("Клиент отключился")
                 }
-            }
+            },
+            onWaveProfileExchange = ::handleIncomingWaveProfile,
         )
 
         val assignedPort = server.start()
@@ -856,7 +878,7 @@ class YamSyncManager(
                 name = getDeviceName(),
                 platform = getPlatform().name,
                 ip = getLocalIpAddress(),
-                port = 0
+                port = 0,
             )
 
             // Запускаем сервер на клиенте с динамическим портом (0), чтобы хост мог при необходимости запрашивать файлы
@@ -873,7 +895,8 @@ class YamSyncManager(
                     scope.launch(Dispatchers.Main) {
                         handleRemotePeerDisconnected("Сервер разорвал соединение")
                     }
-                }
+                },
+                onWaveProfileExchange = ::handleIncomingWaveProfile,
             )
             val assignedPort = clientServer.start()
             activeServer = clientServer
@@ -1433,7 +1456,154 @@ class YamSyncManager(
         saveLocalPlaylists(basePath, combinedPlaylists)
     }
 
+    fun syncWaveProfile(mode: String = WAVE_SYNC_MERGE) {
+        val connected = connectionState as? YamSyncConnectionState.Connected ?: return
+        if (isSyncingWaveProfile || !waveProfileExchangeAllowed || mode !in PROFILE_MODES) return
+        val targetIp = connected.pairInfo.ip
+        val targetPort = connected.pairInfo.port
+        val token = connected.pairInfo.token
+        if (targetIp.isBlank() || targetPort <= 0) return
+
+        isSyncingWaveProfile = true
+        waveProfileSyncMessage = null
+        scope.launch {
+            try {
+                artistSimilarityStore?.awaitLoaded()
+                trackPlayStatsStore?.awaitLoaded()
+                if (profileExchangeFor !== connected) return@launch
+                val outgoing = if (mode == WAVE_SYNC_PULL_ONLY) {
+                    YamSyncWaveProfilePayload(mode = WAVE_SYNC_PULL_ONLY)
+                } else {
+                    exportLocalWaveProfile(mode)
+                }
+                val result = withContext(DispatcherIO) {
+                    if (profileExchangeFor !== connected) return@withContext null
+                    client.exchangeWaveProfile(targetIp, targetPort, token, outgoing)
+                }
+                if (result == null || profileExchangeFor !== connected) return@launch
+                result.fold(
+                    onSuccess = { remote ->
+                        if (remote.version != 1 || remote.mode != mode) {
+                            waveProfileSyncMessage = "Устройства используют разные форматы профиля"
+                            return@fold
+                        }
+                        var mergedEdges = 0
+                        var mergedStats = 0
+                        if (mode == WAVE_SYNC_MERGE || mode == WAVE_SYNC_PULL_ONLY) {
+                            mergedEdges = artistSimilarityStore?.mergeEdges(remote.similarityEdges) ?: 0
+                            mergedStats = mergeRemoteStats(remote)
+                        }
+                        val totalArtists = artistSimilarityStore?.artistCount() ?: 0
+                        waveProfileSyncMessage = when (mode) {
+                            WAVE_SYNC_PUSH_ONLY -> "Профиль отправлен на ${connected.peer.name} (артистов в графе: $totalArtists)"
+                            WAVE_SYNC_PULL_ONLY -> "Получено с ${connected.peer.name}: +$mergedEdges связей, +$mergedStats треков"
+                            else -> "Синхронизировано: граф $totalArtists артистов (+$mergedEdges связей, +$mergedStats треков)"
+                        }
+                        statusMessage = waveProfileSyncMessage
+                    },
+                    onFailure = { err ->
+                        val msg = err.message.orEmpty()
+                        waveProfileSyncMessage = if ("WAVE_PROFILE_DISABLED" in msg) {
+                            "Разрешите обмен профилем на втором устройстве"
+                        } else if ("UNSUPPORTED_WAVE_PROFILE_SYNC" in msg) {
+                            "Обновите приложение на ${connected.peer.name} для синхронизации Нашей Волны"
+                        } else {
+                            "Не удалось синхронизировать профиль: $msg"
+                        }
+                        errorMessage = waveProfileSyncMessage
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                isSyncingWaveProfile = false
+            }
+        }
+    }
+
+    internal fun handleIncomingWaveProfile(incoming: YamSyncWaveProfilePayload): YamSyncWaveProfilePayload? {
+        val connected = profileExchangeFor ?: return null
+        if (!waveProfileExchangeAllowed || incoming.version != 1 || incoming.mode !in PROFILE_MODES) return null
+        if (incoming.mode != WAVE_SYNC_PULL_ONLY) {
+            val mergedEdges = artistSimilarityStore?.mergeEdges(incoming.similarityEdges) ?: 0
+            val mergedStats = mergeRemoteStats(incoming)
+            val totalArtists = artistSimilarityStore?.artistCount() ?: 0
+            scope.launch(Dispatchers.Main) {
+                if (profileExchangeFor !== connected) return@launch
+                waveProfileSyncMessage = "Получен профиль волны: граф $totalArtists артистов (+$mergedEdges связей, +$mergedStats треков)"
+                statusMessage = waveProfileSyncMessage
+            }
+        }
+        return if (incoming.mode == WAVE_SYNC_PUSH_ONLY) {
+            YamSyncWaveProfilePayload(mode = WAVE_SYNC_PUSH_ONLY)
+        } else {
+            exportLocalWaveProfile(incoming.mode)
+        }
+    }
+
+    private fun mergeRemoteStats(payload: YamSyncWaveProfilePayload): Int {
+        val tracks = payload.trackStats.filter { shareableWaveTrack(it.trackId, it.key) }.map { it.toStoreEntry() }
+        return trackPlayStatsStore?.mergeEntries(tracks) ?: 0
+    }
+
+    private fun exportLocalWaveProfile(mode: String): YamSyncWaveProfilePayload = YamSyncWaveProfilePayload(
+        version = 1,
+        mode = mode,
+        similarityEdges = artistSimilarityStore?.exportEdges().orEmpty(),
+        trackStats = trackPlayStatsStore?.exportEntries().orEmpty()
+            .filter { shareableWaveTrack(it.trackId, it.key) }.map { it.toSyncStat() },
+    )
+
+    private fun io.github.audiz.player.TrackPlayStatEntry.toSyncStat(): YamSyncTrackPlayStat = YamSyncTrackPlayStat(
+        key = key,
+        trackId = trackId,
+        artist = artist,
+        title = title,
+        version = version,
+        album = album,
+        year = year,
+        genre = genre,
+        durationMs = durationMs,
+        playCount = playCount,
+        completedCount = completedCount,
+        skipCount = skipCount,
+        recentSkips = recentSkips,
+        decayedRecentPlays = decayedRecentPlays,
+        lastPlayedAt = lastPlayedAt,
+        lastCompletedAt = lastCompletedAt,
+        lastSkippedAt = lastSkippedAt,
+    )
+
+    private fun YamSyncTrackPlayStat.toStoreEntry(): io.github.audiz.player.TrackPlayStatEntry =
+        io.github.audiz.player.TrackPlayStatEntry(
+            key = key,
+            trackId = trackId,
+            artist = artist,
+            title = title,
+            version = version,
+            album = album,
+            year = year,
+            genre = genre,
+            durationMs = durationMs,
+            playCount = playCount,
+            completedCount = completedCount,
+            skipCount = skipCount,
+            recentSkips = recentSkips,
+            decayedRecentPlays = decayedRecentPlays,
+            lastPlayedAt = lastPlayedAt,
+            lastCompletedAt = lastCompletedAt,
+            lastSkippedAt = lastSkippedAt,
+        )
+
     internal companion object {
+        const val WAVE_SYNC_MERGE = "merge"
+        const val WAVE_SYNC_PUSH_ONLY = "replace_remote"
+        const val WAVE_SYNC_PULL_ONLY = "pull_only"
+        private val PROFILE_MODES = setOf(WAVE_SYNC_MERGE, WAVE_SYNC_PUSH_ONLY, WAVE_SYNC_PULL_ONLY)
+        private val CATALOG_TRACK = Regex("""(?:[0-9]+(?::[0-9]+)?|(?:sc|dz):[0-9]+|(?:ytm?|spotify):[A-Za-z0-9_-]+)""")
+        internal fun shareableWaveTrack(id: String, key: String) =
+            CATALOG_TRACK.matches(id) && key.isNotBlank() && '/' !in key && '\\' !in key
+
         private const val LOCAL_MANIFEST_TTL_MS = 30_000L
         private val ALLOWED_SOURCE_FOLDERS = io.github.audiz.player.DownloadPlatform.libraryFolders - "YamSync"
 

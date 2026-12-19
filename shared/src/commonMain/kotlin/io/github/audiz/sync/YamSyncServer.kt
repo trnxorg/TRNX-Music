@@ -3,6 +3,7 @@ package io.github.audiz.sync
 import io.github.audiz.models.YamSyncDevice
 import io.github.audiz.models.YamSyncManifest
 import io.github.audiz.models.YamSyncMergePayload
+import io.github.audiz.models.YamSyncWaveProfilePayload
 
 expect class YamSyncServer(
     initialPort: Int = 43594,
@@ -13,7 +14,8 @@ expect class YamSyncServer(
     onMergeReceived: (YamSyncMergePayload) -> Unit,
     onClientConnected: (YamSyncDevice) -> Unit,
     onManifestReceived: ((YamSyncManifest) -> Unit)? = null,
-    onClientDisconnected: (() -> Unit)? = null
+    onClientDisconnected: (() -> Unit)? = null,
+    onWaveProfileExchange: ((YamSyncWaveProfilePayload) -> YamSyncWaveProfilePayload?)? = null,
 ) {
     val port: Int
     val isRunning: Boolean

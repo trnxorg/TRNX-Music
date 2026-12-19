@@ -184,4 +184,15 @@ class SoundCloudProtocolTest {
         assertEquals(42L, CloudIds.albumId(CloudIds.albumMarker(42L)))
         for (id in listOf(1L, -10L, -4_000_000_000_000_005L, Long.MIN_VALUE)) assertNull(CloudIds.albumId(id))
     }
+
+    @Test fun relatedKeepsOnlyDistinctFullSongsOtherThanTheSeed() {
+        val rows = JSONArray().put(track(entry())).put(track(entry()))
+            .put(track(entry()).put("id", 1))
+            .put(track(entry()).put("id", 2).put("policy", "SNIP"))
+            .put(track(entry()).put("id", 3).put("duration", 30_000))
+            .put(track(entry()).put("id", 4).put("duration", 3_600_000))
+        for (raw in listOf(rows.toString(), JSONObject().put("collection", rows).toString())) {
+            assertEquals("sc:3210000002", api.related(1, raw).single().track.id)
+        }
+    }
 }

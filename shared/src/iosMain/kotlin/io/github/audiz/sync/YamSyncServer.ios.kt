@@ -7,6 +7,7 @@ import io.github.audiz.core.constantTimeEquals
 import io.github.audiz.models.YamSyncDevice
 import io.github.audiz.models.YamSyncManifest
 import io.github.audiz.models.YamSyncMergePayload
+import io.github.audiz.models.YamSyncWaveProfilePayload
 import kotlinx.cinterop.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.Json
@@ -68,7 +69,8 @@ actual class YamSyncServer actual constructor(
     private val onMergeReceived: (YamSyncMergePayload) -> Unit,
     private val onClientConnected: (YamSyncDevice) -> Unit,
     private val onManifestReceived: ((YamSyncManifest) -> Unit)?,
-    private val onClientDisconnected: (() -> Unit)?
+    private val onClientDisconnected: (() -> Unit)?,
+    private val onWaveProfileExchange: ((YamSyncWaveProfilePayload) -> YamSyncWaveProfilePayload?)?,
 ) {
     private var serverFd: Int = -1
     private var activePort: Int = 0
@@ -281,6 +283,29 @@ actual class YamSyncServer actual constructor(
                     } catch (t: Throwable) {
                         val err = """{"error":"${t.message}"}""".encodeToByteArray()
                         sendResponse(clientFd, 400, "Bad Request", mapOf("Content-Type" to "application/json"), err)
+                    }
+                }
+
+                "/yamsync/v1/wave-profile" -> {
+                    val handler = onWaveProfileExchange
+                    if (handler == null) {
+                        val err = """{"error":"Not Found"}""".encodeToByteArray()
+                        sendResponse(clientFd, 404, "Not Found", mapOf("Content-Type" to "application/json"), err)
+                    } else {
+                        val bodyStr = requestStr.substringAfter("\r\n\r\n", "")
+                        try {
+                            val incoming = syncJson.decodeFromString(YamSyncWaveProfilePayload.serializer(), bodyStr)
+                            val reply = handler(incoming)
+                            if (reply == null) {
+                                sendResponse(clientFd, 403, "Forbidden", emptyMap(), ByteArray(0))
+                            } else {
+                                val body = syncJson.encodeToString(YamSyncWaveProfilePayload.serializer(), reply).encodeToByteArray()
+                                sendResponse(clientFd, 200, "OK", mapOf("Content-Type" to "application/json"), body)
+                            }
+                        } catch (t: Throwable) {
+                            val err = """{"error":"${t.message}"}""".encodeToByteArray()
+                            sendResponse(clientFd, 400, "Bad Request", mapOf("Content-Type" to "application/json"), err)
+                        }
                     }
                 }
 

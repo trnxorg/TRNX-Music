@@ -262,8 +262,36 @@ def analyze_track_stats(base_dir: Path) -> None:
     print(f"Треков в track_play_stats.json: {len(entries)}, в усталости (fatigue): {fatigued}, кандидатов на rediscovery: {rediscovery}")
 
 
+def analyze_export_file(export_path: Path) -> None:
+    with export_path.open(encoding="utf-8") as f:
+        data = json.load(f)
+    summary = data.get("summary") or {}
+    print(f"=== АНАЛИЗ ЭКСПОРТА OURWAVE ({export_path.name}) ===")
+    print(
+        f"Артистов в графе: {summary.get('graphArtistCount')}, связей: {summary.get('graphEdgeCount')}, "
+        f"покрытие лайков: {summary.get('likedArtistsCovered')}/{summary.get('likedArtistsTotal')}"
+    )
+    print(
+        f"Треков в статистике: {summary.get('totalTrackedTracks')}, дослушиваний: {summary.get('totalCompletedPlays')}, "
+        f"лайков: {summary.get('likesCount')}, повторно дослушанных треков без лайка: {summary.get('softLikesCount')}"
+    )
+    trace_lines = data.get("traceEvents") or []
+    events = []
+    for line in trace_lines:
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    if events:
+        print()
+        analyze_trace(events)
+
+
 def main() -> None:
     base_dir = default_base_dir()
+    if base_dir.is_file() and base_dir.suffix.lower() == ".json":
+        analyze_export_file(base_dir)
+        return
     trace_path = base_dir / "playlists" / "ourwave_trace.jsonl"
     events = load_jsonl(trace_path)
     analyze_trace(events)

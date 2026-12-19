@@ -11,11 +11,23 @@ object VolumeNormalization {
 
     fun enabledFromConfig(value: String?): Boolean = value?.toBooleanStrictOrNull() ?: true
 
-    fun gainFromYouTubeLoudnessDb(loudnessDb: Double?): Float {
+    const val DEFAULT_YOUTUBE_OFFSET_DB = 0.0
+    const val MIN_YOUTUBE_OFFSET_DB = -6.0
+    const val MAX_YOUTUBE_OFFSET_DB = 12.0
+
+    fun gainFromYouTubeLoudnessDb(
+        loudnessDb: Double?,
+        offsetDb: Double = 0.0,
+    ): Float {
         if (loudnessDb == null || !loudnessDb.isFinite()) {
             return NEUTRAL_GAIN
         }
-        return 10.0.pow(-loudnessDb / 20.0).toFloat().coerceIn(MIN_GAIN, MAX_GAIN)
+        val safeOffset = if (offsetDb.isFinite()) {
+            offsetDb.coerceIn(MIN_YOUTUBE_OFFSET_DB, MAX_YOUTUBE_OFFSET_DB)
+        } else {
+            0.0
+        }
+        return 10.0.pow((-loudnessDb + safeOffset) / 20.0).toFloat().coerceIn(MIN_GAIN, MAX_GAIN)
     }
 
     fun gainFromR128(r128: TrackR128Info?): Float {
@@ -30,10 +42,13 @@ object VolumeNormalization {
         enabled: Boolean,
         loudnessDb: Double?,
         r128: TrackR128Info?,
+        youtubeOffsetDb: Double = 0.0,
+        isYouTubeTrack: Boolean = false,
     ): Float {
         if (!enabled) return NEUTRAL_GAIN
         if (loudnessDb != null && loudnessDb.isFinite()) {
-            return gainFromYouTubeLoudnessDb(loudnessDb)
+            val effectiveOffset = if (isYouTubeTrack) youtubeOffsetDb else 0.0
+            return gainFromYouTubeLoudnessDb(loudnessDb, effectiveOffset)
         }
         return gainFromR128(r128)
     }

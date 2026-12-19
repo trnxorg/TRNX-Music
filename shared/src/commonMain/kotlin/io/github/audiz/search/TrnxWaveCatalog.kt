@@ -1,6 +1,9 @@
 package io.github.audiz.search
 
 import io.github.audiz.DispatcherIO
+import io.github.audiz.soundcloud.SoundCloud
+import io.github.audiz.soundcloud.CloudTrack
+import kotlin.math.abs
 import io.github.audiz.TrackLikeSource
 import io.github.audiz.fckcensor.DeezerGateway
 import io.github.audiz.fckcensor.DeezerClient
@@ -81,6 +84,37 @@ internal class TrnxWaveCatalog(
         return radio
     }
 
+    private val cloudEnabled get() = SearchSource.SOUNDCLOUD in MusicServices.enabled
+    private val cloudCache = WaveRadioCache(::currentTimeMillis, { ytmBackground.generation }) { cloudEnabled }
+
+    suspend fun soundCloudRadio(seed: FullTrackInfo): WaveRadio? {
+        val client = SoundCloud.client ?: return null
+        if (!cloudEnabled || !available(seed)) return null
+        val generation = ytmBackground.generation
+        var rows = emptyList<CloudTrack>()
+        val radio = withContext(DispatcherIO) {
+            cloudCache.get(
+                key = seed.id,
+                knownId = SoundCloud.id(seed.id)?.toString(),
+                resolve = {
+                    val artist = seed.artists.firstOrNull()?.name?.trim().orEmpty()
+                    if (artist.isBlank() || seed.title.isBlank() || seed.durationMs <= 0L) return@get null
+                    val title = LocalTrackResolver.formatTrackTitle(seed.title, seed.version)
+                    val found = client.search("$artist $title", songsOnly = true).songs
+                    matchCloudSeed(seed, found.map { it.track })
+                },
+                load = { id ->
+                    rows = client.related(id.toLong())
+                    rows.map { it.track }
+                },
+            )
+        } ?: return null
+        if (!cloudEnabled || !available(seed) || generation != ytmBackground.generation) return null
+        if (rows.isNotEmpty()) SoundCloud.remember(rows)
+        register(radio.tracks)
+        return radio
+    }
+
     suspend fun radio(seed: FullTrackInfo): WaveRadio? {
         if (!youtubeEnabled || !available(seed)) return null
         val generation = ytmBackground.generation
@@ -115,4 +149,15 @@ internal fun matchRadioSeed(seed: FullTrackInfo, rows: List<YtmCatalog.YtmTrack>
         strictOnly = true,
         markedLimitOverrideMs = 4_000L,
     ).firstOrNull { YtmMatcher.artistMatches(artists, it.uploader) }?.videoId
+}
+
+internal fun matchCloudSeed(seed: FullTrackInfo, rows: List<FullTrackInfo>): String? {
+    val artist = seed.artists.firstOrNull()?.name?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    val title = LocalTrackResolver.formatTrackTitle(seed.title, seed.version).trim()
+    if (title.isBlank() || seed.durationMs <= 0L) return null
+    return rows.asSequence().filter {
+        SoundCloud.id(it.id) != null && it.durationMs > 0L && abs(it.durationMs - seed.durationMs) <= 4_000L &&
+            it.artists.any { row -> artist.equals(row.name.trim(), ignoreCase = true) } &&
+            title.equals(LocalTrackResolver.formatTrackTitle(it.title, it.version).trim(), ignoreCase = true)
+    }.minByOrNull { abs(it.durationMs - seed.durationMs) }?.let { SoundCloud.id(it.id)?.toString() }
 }

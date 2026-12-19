@@ -114,6 +114,13 @@ internal object SoundCloudProtocol {
     fun exportChoices(raw: JSONObject): List<CloudChoice> =
         choices(raw, widevine = false).filter { it.format.codec == "MP3" || (it.format.codec == "AAC" && it.hls) }
 
+    fun related(seed: Long, raw: String): List<CloudTrack> {
+        val rows = if (raw.trimStart().startsWith("[")) JSONArray(raw) else JSONObject(raw).optJSONArray("collection")
+        return rows.objects().mapNotNull(::track)
+            .filter { it.track.id != "sc:$seed" && it.track.durationMs in 90_000L..600_000L }
+            .distinctBy { it.track.id }
+    }
+
     fun track(raw: JSONObject): CloudTrack? {
         val id = raw.optLong("id").takeIf { it > 0 } ?: return null
         val choice = choices(raw).firstOrNull() ?: return null
