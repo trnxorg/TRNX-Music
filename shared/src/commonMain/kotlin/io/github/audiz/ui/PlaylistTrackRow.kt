@@ -112,6 +112,7 @@ internal fun PlaylistTrackRow(
     onAlbumClick: ((albumId: Long, albumTitle: String) -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
     compact: Boolean = false,
+    selecting: Boolean = false,
 ) {
     val toggleLikeFromLocal = LocalToggleTrackLike.current
     val resolvedToggleLike = onToggleLike ?: if (toggleLikeFromLocal != null && track.favoriteId() != null) {
@@ -140,12 +141,12 @@ internal fun PlaylistTrackRow(
 
     var focused by remember(track.id) { mutableStateOf(false) }
     val trackMenu = remember(track.id) { mutableStateOf(false) }
-    HandheldTrackActions(focused, trackMenu)
+    if (!selecting) HandheldTrackActions(focused, trackMenu)
     val playbackModifier = if (onActivate == null) Modifier else Modifier
         .onFocusChanged { focused = it.isFocused }
         .clickable(
             role = Role.Button,
-            onClickLabel = if (isPlaying) "Пауза" else "Воспроизвести",
+            onClickLabel = if (selecting) "Изменить выбор" else if (isPlaying) "Пауза" else "Воспроизвести",
             onClick = onActivate,
         )
         .pointerHoverIcon(PointerIcon.Hand)
@@ -248,7 +249,7 @@ internal fun PlaylistTrackRow(
                             )
                         }
                         trailingContent?.invoke()
-                        PlaylistTrackMenu(
+                        if (!selecting) PlaylistTrackMenu(
                             menuState = trackMenu,
                             cloudId = SoundCloud.selected(track.id),
                             onRadio = radio?.let { open -> { open(track.id, track.title) } },

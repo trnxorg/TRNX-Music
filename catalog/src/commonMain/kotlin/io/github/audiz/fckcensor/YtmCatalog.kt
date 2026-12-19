@@ -84,7 +84,7 @@ object YtmCatalog {
     fun videoIdOf(id: String?): String? = when {
         id == null -> null
         id.startsWith(TRACK_ID_PREFIX) || id.startsWith("yt:") ->
-            id.substringAfter(':').takeIf { it.isNotBlank() && ':' !in it && '/' !in it }
+            id.substringAfter(':').removeSuffix(":0").takeIf { it.isNotBlank() && ':' !in it && '/' !in it }
         else -> null
     }
 

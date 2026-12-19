@@ -2984,6 +2984,21 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         )
     }
 
+    fun downloadSelectedTracksToLocal(selectedTracks: List<FullTrackInfo>) {
+        val active = trackListCoordinator
+        if (active.isDownloadedTracksScreen || selectedTracks.isEmpty()) return
+        val cleanTitle = active.currentScreenTitle.removeSuffix(" [Офлайн-кеш]").trim().ifBlank { "Мой плейлист" }
+        val sourceKey = active.currentCacheKey ?: cleanTitle
+        playlistManager.downloadTrackListToLocal(
+            title = cleanTitle,
+            trackIds = selectedTracks.map { it.id },
+            knownTracks = selectedTracks,
+            selectionOnly = true,
+            description = active.viewedUserPlaylist?.description ?: "",
+            sourceKey = sourceKey,
+        )
+    }
+
     fun cancelPlaylistDownload() {
         playlistManager.cancelPlaylistDownload()
     }

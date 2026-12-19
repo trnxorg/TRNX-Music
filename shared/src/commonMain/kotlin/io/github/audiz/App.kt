@@ -955,6 +955,9 @@ fun App() {
                             onDownloadAllTracks = if (!isWaveQueue && !searchViewModel.isDownloadedTracksScreen) {
                                 { searchViewModel.downloadCurrentTrackListToLocal() }
                             } else null,
+                            onDownloadSelectedTracks = if (!isWaveQueue && !searchViewModel.isDownloadedTracksScreen) {
+                                { selected -> searchViewModel.downloadSelectedTracksToLocal(selected) }
+                            } else null,
                             activeDownloadProgress = searchViewModel.activePlaylistDownloadProgress,
                             onCancelDownload = { searchViewModel.cancelPlaylistDownload() },
                             onDeleteLocalPlaylist = if (!isWaveQueue && searchViewModel.isDownloadedTracksScreen) {

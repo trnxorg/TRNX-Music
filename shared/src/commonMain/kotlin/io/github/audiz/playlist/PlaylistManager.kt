@@ -901,6 +901,7 @@ class PlaylistManager(
         knownTracks: List<FullTrackInfo> = emptyList(),
         description: String = "",
         sourceKey: String? = null,
+        selectionOnly: Boolean = false,
         fetchTrackIds: (suspend () -> List<String>)? = null
     ) = playlistDownloader.downloadTrackListToLocal(
         title = title,
@@ -908,6 +909,7 @@ class PlaylistManager(
         knownTracks = knownTracks,
         description = description,
         sourceKey = sourceKey,
+        selectionOnly = selectionOnly,
         fetchTrackIds = fetchTrackIds,
     )
 

@@ -15,6 +15,7 @@ import io.github.audiz.download.downloadFailure
 import io.github.audiz.player.downloadKey
 import io.github.audiz.localFileExists
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.models.isLocalTrackId
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.PlaylistInfo
 import io.github.audiz.player.LocalTrackResolver
@@ -123,6 +124,7 @@ internal class PlaylistDownloader(
         knownTracks: List<FullTrackInfo> = emptyList(),
         description: String = "",
         sourceKey: String? = null,
+        selectionOnly: Boolean = false,
         fetchTrackIds: (suspend () -> List<String>)? = null
     ) {
         if (activeDownloadJob?.isActive == true) {
@@ -152,7 +154,6 @@ internal class PlaylistDownloader(
             val failedTracks = mutableListOf<FailedDownloadTrack>()
             try {
                 onStatusMessage("⏳ Подготовка скачивания '$cleanTitle'...")
-                val localPl = findOrCreateSyncedLocalPlaylist(cleanTitle, description, resolvedSourceKey)
 
                 val rawTrackIds = try {
                     if (fetchTrackIds != null) {
@@ -173,7 +174,8 @@ internal class PlaylistDownloader(
                 for (raw in rawTrackIds) {
                     val trimmed = raw.trim()
                     if (trimmed.isBlank()) continue
-                    val baseId = trimmed.removePrefix("local:").substringBefore(":")
+                    if (trimmed.startsWith("spotify:")) continue
+                    val baseId = trimmed.publicationKey()
                     if (seenTrackIds.add(baseId)) {
                         cleanTrackIdList.add(trimmed)
                     }
@@ -184,6 +186,7 @@ internal class PlaylistDownloader(
                     return@launch
                 }
 
+                val localPl = findOrCreateSyncedLocalPlaylist(cleanTitle, description, resolvedSourceKey)
                 val totalTracks = cleanTrackIdList.size
                 activeDownloadProgress = activeDownloadProgress?.copy(
                     totalCount = totalTracks,
@@ -231,7 +234,7 @@ internal class PlaylistDownloader(
                     var detailsFetchError: String? = null
                     try {
                         val missingDetailIds = chunk.filter { rawId ->
-                            !rawId.startsWith("local:") &&
+                            !isLocalTrackId(rawId) &&
                                 rawId.publicationKey().toLongOrNull() != null && !knownTracksMap.containsKey(rawId.publicationKey())
                         }
                         if (missingDetailIds.isNotEmpty()) {
@@ -265,7 +268,7 @@ internal class PlaylistDownloader(
                             val baseId = rawId.publicationKey()
                             val track = knownTracksMap[baseId]
 
-                            if (rawId.startsWith("local:")) {
+                            if (isLocalTrackId(rawId)) {
                                 val localPath = rawId.removePrefix("local:")
                                 val exists = withContext(DispatcherIO) { localFileExists(localPath) }
                                 if (exists) {
@@ -324,7 +327,7 @@ internal class PlaylistDownloader(
                             val pinned = downloadKey(track.id)?.contains('@') == true
                             val existingByName = if (!pinned && existingById == null) {
                                 withContext(DispatcherIO) {
-                                    downloadManager.getDownloadedTrackPath(artist, displayTitle)
+                                    downloadManager.getDownloadedTrackPath(artist, displayTitle, track.id)
                                 }
                             } else null
 
@@ -333,7 +336,7 @@ internal class PlaylistDownloader(
                             val canUseLegacyPlainFile = !pinned && hasDistinctVersionTitle && plainNameKey !in unversionedNameKeys
                             val legacyPlainFile = if (canUseLegacyPlainFile) {
                                 withContext(DispatcherIO) {
-                                    downloadManager.getDownloadedTrackPath(artist, plainTitle)
+                                    downloadManager.getDownloadedTrackPath(artist, plainTitle, track.id)
                                 }
                             } else null
 
@@ -454,7 +457,12 @@ internal class PlaylistDownloader(
                                 val preservedExtra = cur.trackPaths.filter { path ->
                                     path !in orderedSet && (path !in supersededLegacyPaths || path in claimedPathsInRun)
                                 }
-                                val mergedPaths = (orderedResolvedPaths + preservedExtra).distinct()
+                                val mergedPaths = if (selectionOnly) {
+                                    // A partial download doesn't redefine the playlist order.
+                                    (cur.trackPaths + orderedResolvedPaths).distinct()
+                                } else {
+                                    (orderedResolvedPaths + preservedExtra).distinct()
+                                }
                                 if (mergedPaths != cur.trackPaths) {
                                     localPlaylists[idx] = cur.copy(
                                         trackPaths = mergedPaths,

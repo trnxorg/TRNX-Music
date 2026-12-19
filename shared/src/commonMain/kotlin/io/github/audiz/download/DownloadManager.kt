@@ -66,8 +66,9 @@ internal fun downloadFailure(error: Throwable): TrackDownloadFailure {
         (status == null && isRetryableDownloadFailure(raw)))
 }
 
-private fun canUseBatchLink(id: String): Boolean =
-    SoundCloud.id(id) == null && YtmFallback.getOverride(id) == null && !YtmFallback.isKnownCensoredTrack(id)
+internal fun canUseBatchLink(id: String): Boolean =
+    id.substringBefore(':').toLongOrNull()?.let { it > 0L } == true &&
+        YtmFallback.getOverride(id) == null && !YtmFallback.isKnownCensoredTrack(id)
 
 /** Повтор имеет смысл только для временных сетевых ошибок, а не для прав, токенов и невалидного аудио. */
 internal fun isRetryableDownloadFailure(message: String): Boolean {
@@ -507,6 +508,7 @@ class DownloadManager(
         cloudSave: CloudSave = CloudSave.AUTO,
     ): TrackDownloadResult {
         return try {
+            if (trackId.startsWith("spotify:")) return TrackDownloadFailure("Spotify не поддерживает скачивание")
             val quality = getSelectedQuality()
             val key = downloadKey(trackId)
             val info = findTrackInfo?.invoke(trackId)

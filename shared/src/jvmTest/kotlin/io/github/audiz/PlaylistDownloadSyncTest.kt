@@ -334,4 +334,59 @@ class PlaylistDownloadSyncTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun preservesMultipleExternalTracksWithoutPrefixCollision() = runBlocking {
+        val (tempDir, dm, pm) = createFixture()
+        try {
+            val ytDir = File(tempDir, "YouTube/Band").apply { mkdirs() }
+            val tracks = (1..38).map { index ->
+                val title = "Track $index"
+                File(ytDir, "Band — $title.m4a").writeBytes("audio_$index".toByteArray())
+                FullTrackInfo(
+                    id = "yt:vid_$index",
+                    title = title,
+                    artists = listOf(FullArtistInfo(0L, "Band")),
+                )
+            }
+            dm.localTrackResolver.invalidateCache()
+
+            pm.downloadTrackListToLocal(
+                title = "YouTube Band",
+                trackIds = tracks.map { it.id },
+                knownTracks = tracks,
+                sourceKey = "yt_artist_band",
+            )
+            waitForDownloadFinish(pm)
+
+            assertEquals(1, pm.localPlaylists.size)
+            assertEquals(38, pm.localPlaylists.first().trackPaths.size)
+            val initial = pm.localPlaylists.first().trackPaths
+            assertEquals(38, initial.distinct().size)
+            val chosen = listOf(tracks.last(), tracks[10])
+            pm.downloadTrackListToLocal(
+                title = "YouTube Band",
+                sourceKey = "yt_artist_band",
+                trackIds = chosen.map { it.id },
+                knownTracks = chosen,
+                selectionOnly = true,
+            )
+            waitForDownloadFinish(pm)
+            assertEquals(initial, pm.localPlaylists.single().trackPaths)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun publicationKeysKeepServiceAndLocalIds() {
+        assertEquals("12345", "12345:6789".publicationKey())
+        assertEquals("ytm:abc123", "yt:abc123".publicationKey())
+        assertEquals("ytm:abc123", "yt:abc123:0".publicationKey())
+        assertEquals("sc:987654", "sc:987654".publicationKey())
+        assertEquals(
+            "C:\\Music\\song.mp3",
+            "local:C:\\Music\\song.mp3".publicationKey(),
+        )
+    }
 }
