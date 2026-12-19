@@ -7,10 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import io.github.audiz.AppConfigKeys
-import io.github.audiz.loadAppConfig
 import io.github.audiz.models.FullTrackInfo
-import io.github.audiz.saveAppConfig
 
 /**
  * Модальное окно, открытое поверх главного экрана. Одновременно открыто не больше одного:
@@ -53,7 +50,10 @@ sealed interface AppDialog {
 }
 
 @Stable
-class AppNavigationState internal constructor(initialMobilePlayerExpanded: Boolean) {
+class AppNavigationState internal constructor(
+    initialMobilePlayerExpanded: Boolean,
+    private val onPersistMobilePlayerExpanded: (Boolean) -> Unit,
+) {
     var showCollections by mutableStateOf(false)
 
     /** Полноэкранный оверлей настроек. Не модальное окно, поэтому живёт отдельно от [AppDialog]. */
@@ -73,13 +73,17 @@ class AppNavigationState internal constructor(initialMobilePlayerExpanded: Boole
 
     fun updateMobilePlayerExpanded(expanded: Boolean) {
         isMobilePlayerExpanded = expanded
-        saveAppConfig(AppConfigKeys.MOBILE_PLAYER_EXPANDED, expanded.toString())
+        onPersistMobilePlayerExpanded(expanded)
     }
 }
 
 @Composable
-fun rememberAppNavigationState(): AppNavigationState = remember {
+fun rememberAppNavigationState(
+    initialMobilePlayerExpanded: Boolean,
+    onPersistMobilePlayerExpanded: (Boolean) -> Unit,
+): AppNavigationState = remember {
     AppNavigationState(
-        initialMobilePlayerExpanded = loadAppConfig(AppConfigKeys.MOBILE_PLAYER_EXPANDED) == "true"
+        initialMobilePlayerExpanded = initialMobilePlayerExpanded,
+        onPersistMobilePlayerExpanded = onPersistMobilePlayerExpanded,
     )
 }

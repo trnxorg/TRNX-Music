@@ -1,6 +1,8 @@
 package io.github.audiz.ui
 
-import io.github.audiz.SearchViewModel
+import io.github.audiz.models.ChartCollection
+import io.github.audiz.models.PersonalPlaylistItemData
+import io.github.audiz.models.PlaylistInfo
 
 /** Блоки главного экрана, которые можно скрывать и переупорядочивать в настройках. */
 enum class HomeSection(val key: String, val title: String, val description: String) {
@@ -95,7 +97,12 @@ private const val GROUP_CHARTS = "Чарты"
 private const val GROUP_EDITORIAL = "Плейлисты редакции"
 private const val GROUP_USER = "Мои плейлисты"
 
-fun SearchViewModel.homeFreshSources(): List<HomeFreshSource> {
+fun buildHomeFreshSources(
+    editorialPlaylists: List<PlaylistInfo>,
+    editorialCharts: List<ChartCollection>,
+    personalPlaylists: List<PersonalPlaylistItemData>,
+    userPlaylists: List<PlaylistInfo>,
+): List<HomeFreshSource> {
     val result = ArrayList<HomeFreshSource>()
     editorialPlaylists.forEach { p ->
         result += HomeFreshSource(

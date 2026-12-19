@@ -80,10 +80,10 @@ class MusicRepository(
     suspend fun undislikeTrack(trackIdWithAlbum: String): Boolean =
         playlistsClient.undislikeTrack(trackIdWithAlbum)
 
-    suspend fun searchInstant(query: String): YandexMusicResponse =
+    suspend fun searchInstant(query: String): SearchResults =
         searchClient.searchInstant(query)
 
-    suspend fun searchSuggestions(query: String): YandexMusicResponse =
+    suspend fun searchSuggestions(query: String): SearchResults =
         searchClient.searchInstant(query, pageSize = 6, types = "artist,track")
 
     suspend fun searchFull(query: String, type: String, page: Int = 0, pageSize: Int = 50): List<TypedResult> =

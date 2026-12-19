@@ -62,7 +62,7 @@ class TrackListCoordinator(
     private val playlistManager: PlaylistManager,
     private val localMediaManager: LocalMediaManager,
     private val getMusicStoragePath: () -> String,
-    private val getSearchResult: () -> YandexMusicResponse?,
+    private val hasActiveSearch: () -> Boolean,
     private val onPlayTrack: (
         trackId: String,
         trackTitle: String,
@@ -316,7 +316,7 @@ class TrackListCoordinator(
         paginationJob?.cancel()
         isDownloadedTracksScreen = false
         if (openScreen) onSetTracksListVisible(true)
-        tracksListOrigin = origin ?: if (getSearchResult() != null) TracksListOrigin.SEARCH else TracksListOrigin.HOME
+        tracksListOrigin = origin ?: if (hasActiveSearch()) TracksListOrigin.SEARCH else TracksListOrigin.HOME
         viewedUserPlaylist = userPlaylist
         if (updatePlaylistContext && !isBrowsingPreview) playlistManager.currentOpenUserPlaylist = userPlaylist
         currentScreenTitle = title
@@ -719,7 +719,7 @@ class TrackListCoordinator(
             title = title,
             cacheKey = cacheKey,
             restoreTrackId = restoreTrackId,
-            origin = origin ?: if (getSearchResult() != null) TracksListOrigin.SEARCH else TracksListOrigin.HOME,
+            origin = origin ?: if (hasActiveSearch()) TracksListOrigin.SEARCH else TracksListOrigin.HOME,
             fetchIdsAndTracksBlock = {
                 withContext(DispatcherIO) {
                     repository.getAlbumWithTracks(albumId)

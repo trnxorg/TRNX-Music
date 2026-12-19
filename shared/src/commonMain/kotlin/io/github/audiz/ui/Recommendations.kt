@@ -37,6 +37,7 @@ import org.trnx.music.handheld.handheldTrackMenu
 internal fun RecommendationGrid(
     viewModel: SearchViewModel,
     cards: List<HomeMix>,
+    onOpenThemes: () -> Unit,
     onAccount: (SearchSource) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -94,7 +95,7 @@ internal fun RecommendationGrid(
         cards.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { mix ->
-                    key(mix) { MixCard(viewModel, mix, onAccount, Modifier.weight(1f)) }
+                    key(mix) { MixCard(viewModel, mix, onAccount, onOpenThemes, Modifier.weight(1f)) }
                 }
             }
         }
@@ -104,7 +105,7 @@ internal fun RecommendationGrid(
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun MixCard(
-    vm: SearchViewModel, mix: HomeMix, onAccount: (SearchSource) -> Unit, modifier: Modifier,
+    vm: SearchViewModel, mix: HomeMix, onAccount: (SearchSource) -> Unit, onOpenThemes: () -> Unit, modifier: Modifier,
 ) {
     val wave = mix == HomeMix.WAVE
     val menu = remember { mutableStateOf(false) }
@@ -151,7 +152,10 @@ private fun MixCard(
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (menu.value && wave) {
-            WaveThemesDialog(vm, onDismiss = { menu.value = false })
+            LaunchedEffect(Unit) {
+                menu.value = false
+                onOpenThemes()
+            }
         } else if (menu.value && (mix == HomeMix.CLOUD || mix == HomeMix.SUPER)) {
             LaunchedEffect(mix) { select(mix, choose = true) }
         } else if (menu.value) {

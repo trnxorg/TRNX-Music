@@ -953,37 +953,15 @@ class WaveManager(
                         remainingQueue = transitionQueue
                     )
 
-                    waveBatchId = nextResponse.batchId
-                    val newTracks = nextResponse.sequence.mapNotNull { it.track }
-
                     // Заменяем треки в очереди ПОСЛЕ текущего играющего (waveCurrentIndex)
                     while (waveTracks.size > waveCurrentIndex + 1) {
                         waveTracks.removeLastOrNull() ?: break
                     }
-                    val existingIds = waveTracks.map { it.id }.toSet()
-                    val pastIds = wavePastTracks.map { it.id }.toSet()
-                    val forbiddenIds = buildSet {
-                        addAll(existingIds)
-                        addAll(pastIds)
-                        oldTrack?.let { add(it.id) }
-                        add(nextTrack.id)
-                    }
-                    val filteredNew = newTracks.filter { it.id !in forbiddenIds }.distinctBy { it.id }
-                    val finalNew = if (filteredNew.isNotEmpty()) {
-                        filteredNew
-                    } else {
-                        newTracks.filter { it.id !in existingIds && it.id != oldTrack?.id && it.id != nextTrack.id }.distinctBy { it.id }
-                    }
-                    waveTracks.addAll(finalNew)
-                    newTracks.forEach { t ->
-                        nextResponse.batchId?.let { b -> waveTrackBatchMap[t.id] = b }
-                    }
-                    nextResponse.sequence.forEach { item ->
-                        val t = item.track
-                        if (item.liked && t != null) {
-                            onTrackLiked?.invoke(t.id)
-                        }
-                    }
+                    val newTracks = applyRotorBatch(
+                        response = nextResponse,
+                        replaceQueue = false,
+                        excludedIds = setOfNotNull(oldTrack?.id, nextTrack.id),
+                    )
                     AppLogger.d("WaveManager", "🌊 Волна: Очередь обновлена новыми рекомендациями (${newTracks.size} шт). Всего в очереди: ${waveTracks.size}")
                     playbackManager?.onQueueUpdated()
                 } catch (e: CancellationException) {
@@ -1061,31 +1039,11 @@ class WaveManager(
                     remainingQueue = transitionQueue
                 )
                 val nextResponse = findUnplayedBatch(initial, radioSessionId)
-
-                waveBatchId = nextResponse.batchId
-                waveTracks.clear()
-                val newTracks = nextResponse.sequence.mapNotNull { it.track }
-                val pastIds = wavePastTracks.map { it.id }.toSet()
-                val forbiddenIds = buildSet {
-                    addAll(pastIds)
-                    current?.let { add(it.id) }
-                }
-                val filteredNew = newTracks.filter { it.id !in forbiddenIds }.distinctBy { it.id }
-                val finalNew = if (filteredNew.isNotEmpty()) {
-                    filteredNew
-                } else {
-                    newTracks.filter { it.id != current?.id }.distinctBy { it.id }
-                }
-                waveTracks.addAll(if (finalNew.isNotEmpty()) finalNew else newTracks)
-                newTracks.forEach { t ->
-                    nextResponse.batchId?.let { b -> waveTrackBatchMap[t.id] = b }
-                }
-                nextResponse.sequence.forEach { item ->
-                    val t = item.track
-                    if (item.liked && t != null) {
-                        onTrackLiked?.invoke(t.id)
-                    }
-                }
+                applyRotorBatch(
+                    response = nextResponse,
+                    replaceQueue = true,
+                    excludedIds = setOfNotNull(current?.id),
+                )
                 waveCurrentIndex = 0
                 isWaveMode = true
                 AppLogger.i("WaveManager", "🌊 Волна: Новая пачка из ${waveTracks.size} треков загружена после skip! Запуск первого трека.")
@@ -1227,32 +1185,11 @@ class WaveManager(
                     remainingQueue = queueTransition
                 )
 
-                waveBatchId = nextResponse.batchId
-                val newTracks = nextResponse.sequence.mapNotNull { it.track }
-                val existingIds = waveTracks.map { it.id }.toSet()
-                val pastIds = wavePastTracks.map { it.id }.toSet()
-                val forbiddenIds = buildSet {
-                    addAll(existingIds)
-                    addAll(pastIds)
-                    finishedTrack?.let { add(it.id) }
-                    add(currentPlayingTrack.id)
-                }
-                val filteredNew = newTracks.filter { it.id !in forbiddenIds }.distinctBy { it.id }
-                val finalNew = if (filteredNew.isNotEmpty()) {
-                    filteredNew
-                } else {
-                    newTracks.filter { it.id !in existingIds && it.id != finishedTrack?.id && it.id != currentPlayingTrack.id }.distinctBy { it.id }
-                }
-                waveTracks.addAll(finalNew)
-                newTracks.forEach { t ->
-                    nextResponse.batchId?.let { b -> waveTrackBatchMap[t.id] = b }
-                }
-                nextResponse.sequence.forEach { item ->
-                    val t = item.track
-                    if (item.liked && t != null) {
-                        onTrackLiked?.invoke(t.id)
-                    }
-                }
+                applyRotorBatch(
+                    response = nextResponse,
+                    replaceQueue = false,
+                    excludedIds = setOfNotNull(finishedTrack?.id, currentPlayingTrack.id),
+                )
                 AppLogger.i("WaveManager", "🌊 Волна: Очередь успешно пополнена! Всего треков: ${waveTracks.size}")
                 playbackManager?.onQueueUpdated()
             } catch (e: CancellationException) {
@@ -1288,31 +1225,11 @@ class WaveManager(
                     remainingQueue = queueList
                 )
                 val nextResponse = findUnplayedBatch(initial, radioSessionId)
-
-                waveBatchId = nextResponse.batchId
-                waveTracks.clear()
-                val newTracks = nextResponse.sequence.mapNotNull { it.track }
-                val pastIds = wavePastTracks.map { it.id }.toSet()
-                val forbiddenIds = buildSet {
-                    addAll(pastIds)
-                    lastFinishedTrack?.let { add(it.id) }
-                }
-                val filteredNew = newTracks.filter { it.id !in forbiddenIds }.distinctBy { it.id }
-                val finalNew = if (filteredNew.isNotEmpty()) {
-                    filteredNew
-                } else {
-                    newTracks.filter { it.id != lastFinishedTrack?.id }.distinctBy { it.id }
-                }
-                waveTracks.addAll(if (finalNew.isNotEmpty()) finalNew else newTracks)
-                newTracks.forEach { t ->
-                    nextResponse.batchId?.let { bId -> waveTrackBatchMap[t.id] = bId }
-                }
-                nextResponse.sequence.forEach { item ->
-                    val t = item.track
-                    if (item.liked && t != null) {
-                        onTrackLiked?.invoke(t.id)
-                    }
-                }
+                applyRotorBatch(
+                    response = nextResponse,
+                    replaceQueue = true,
+                    excludedIds = setOfNotNull(lastFinishedTrack?.id),
+                )
                 waveCurrentIndex = 0
                 isWaveMode = true
                 AppLogger.d("WaveManager", "🌊 Волна: Новая пачка из ${waveTracks.size} треков получена после завершения предыдущей! Запуск.")
@@ -1332,6 +1249,40 @@ class WaveManager(
                 isWaveLoading = false
             }
         }
+    }
+
+    private fun applyRotorBatch(
+        response: RotorSessionResponse,
+        replaceQueue: Boolean,
+        excludedIds: Set<String> = emptySet(),
+    ): List<FullTrackInfo> {
+        waveBatchId = response.batchId
+        if (replaceQueue) waveTracks.clear()
+        val newTracks = response.sequence.mapNotNull { it.track }
+        val existingIds = if (replaceQueue) emptySet() else waveTracks.map { it.id }.toSet()
+        val pastIds = wavePastTracks.map { it.id }.toSet()
+        val forbiddenIds = buildSet {
+            addAll(existingIds)
+            addAll(pastIds)
+            addAll(excludedIds)
+        }
+        val filteredNew = newTracks.filter { it.id !in forbiddenIds }.distinctBy { it.id }
+        val finalNew = if (filteredNew.isNotEmpty()) {
+            filteredNew
+        } else {
+            newTracks.filter { it.id !in existingIds && it.id !in excludedIds }.distinctBy { it.id }
+        }
+        waveTracks.addAll(if (replaceQueue && finalNew.isEmpty()) newTracks else finalNew)
+        response.batchId?.let { batchId ->
+            newTracks.forEach { waveTrackBatchMap[it.id] = batchId }
+        }
+        response.sequence.forEach { item ->
+            val track = item.track
+            if (item.liked && track != null) {
+                onTrackLiked?.invoke(track.id)
+            }
+        }
+        return newTracks
     }
 
     /**

@@ -42,7 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.audiz.models.AlbumInfo
-import io.github.audiz.models.YandexMusicResponse
+import io.github.audiz.models.SearchResults
 import io.github.audiz.models.TypedResult
 import io.github.audiz.models.WaveSearchResultInfo
 import io.github.audiz.models.PlaylistInfo
@@ -76,10 +76,10 @@ internal class SearchResultsState(val sections: SearchResultSections, val listSt
 
 // Remember the selection and scroll offset while the artist or album screen is open.
 @Composable
-internal fun rememberSearchResultsState(result: YandexMusicResponse?, source: SearchSource): SearchResultsState {
-    val listState = remember(result?.result?.text, source) { LazyListState() }
+internal fun rememberSearchResultsState(result: SearchResults?, source: SearchSource): SearchResultsState {
+    val listState = remember(result?.query, source) { LazyListState() }
     return remember(result, source) {
-        SearchResultsState(SearchResultSections(result?.result?.results.orEmpty(), source), listState)
+        SearchResultsState(SearchResultSections(result?.items.orEmpty(), source), listState)
     }
 }
 

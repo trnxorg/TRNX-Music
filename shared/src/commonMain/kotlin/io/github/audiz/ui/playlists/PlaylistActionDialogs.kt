@@ -18,18 +18,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.audiz.SearchViewModel
 import io.github.audiz.getPlatformPresetDirectories
 import io.github.audiz.isPlatformPickerSupported
 import io.github.audiz.launchAudioOrPlaylistFilePicker
 import io.github.audiz.launchDirectoryPicker
+import io.github.audiz.models.CustomMediaSource
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.PlaylistInfo
 
 @Composable
 internal fun AddSourceDialog(
-    viewModel: SearchViewModel,
-    onDismiss: () -> Unit
+    statusMessage: String?,
+    onAddSource: (path: String, customName: String?) -> CustomMediaSource?,
+    onDismiss: () -> Unit,
 ) {
     var sourcePathInput by remember { mutableStateOf("") }
     var sourceCustomName by remember { mutableStateOf("") }
@@ -172,7 +173,7 @@ internal fun AddSourceDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                val error = sourceError ?: viewModel.localMediaStatusMessage
+                val error = sourceError ?: statusMessage
                 if (!error.isNullOrBlank() && (error.startsWith("❌") || error.startsWith("⚠️"))) {
                     Text(
                         text = error,
@@ -187,14 +188,14 @@ internal fun AddSourceDialog(
                 onClick = {
                     val path = sourcePathInput.trim()
                     if (path.isNotBlank()) {
-                        val added = viewModel.addCustomSource(
-                            path = path,
-                            customName = sourceCustomName.trim().ifBlank { null }
+                        val added = onAddSource(
+                            path,
+                            sourceCustomName.trim().ifBlank { null }
                         )
                         if (added != null) {
                             onDismiss()
                         } else {
-                            sourceError = viewModel.localMediaStatusMessage ?: "Не удалось добавить источник"
+                            sourceError = statusMessage ?: "Не удалось добавить источник"
                         }
                     }
                 },

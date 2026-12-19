@@ -22,38 +22,42 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.audiz.DispatcherIO
 import io.github.audiz.player.PlaybackQueueManager
-import io.github.audiz.SearchViewModel
 import io.github.audiz.models.CustomMediaSource
 import io.github.audiz.models.FolderListing
+import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.ui.PlatformScrollbar
 import io.github.audiz.ui.PlaylistTrackRow
 import io.github.audiz.ui.rememberVisiblePlaylistTrackIndices
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun LocalFolderBrowserView(
-    viewModel: SearchViewModel,
     source: CustomMediaSource,
+    initialPath: String?,
+    playerTrackId: String?,
+    playerIsPlaying: Boolean,
+    playerIsPaused: Boolean,
+    onBrowseStateChanged: (CustomMediaSource, String) -> Unit,
+    onBrowseFolder: suspend (path: String, rootPath: String) -> FolderListing,
+    onPlayFolder: (folderPath: String, folderName: String, source: CustomMediaSource, isRecursive: Boolean) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPlaySingleLocalTrack: (track: FullTrackInfo, folderTracks: List<FullTrackInfo>, folderName: String, folderPath: String, source: CustomMediaSource) -> Unit,
+    onAddToUpNext: (FullTrackInfo) -> Unit,
     onBack: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var currentPath by remember(source, viewModel.activeBrowsedFolderPath) {
+    var currentPath by remember(source, initialPath) {
         mutableStateOf(
-            viewModel.activeBrowsedFolderPath?.takeIf { it.startsWith(source.path) } ?: source.path
+            initialPath?.takeIf { it.startsWith(source.path) } ?: source.path
         )
     }
     var folderListing by remember { mutableStateOf<FolderListing?>(null) }
     var isFolderLoading by remember { mutableStateOf(true) }
 
     LaunchedEffect(currentPath) {
-        viewModel.activeBrowsedFolderSource = source
-        viewModel.activeBrowsedFolderPath = currentPath
+        onBrowseStateChanged(source, currentPath)
         isFolderLoading = true
-        folderListing = withContext(DispatcherIO) {
-            viewModel.browseFolder(currentPath, source.path)
-        }
+        folderListing = onBrowseFolder(currentPath, source.path)
         isFolderLoading = false
     }
 
@@ -124,12 +128,7 @@ internal fun LocalFolderBrowserView(
                         if (hasCurrentTracks && hasSubfolders) {
                             FilledTonalButton(
                                 onClick = {
-                                    viewModel.playFolder(
-                                        folderPath = currentPath,
-                                        folderName = folderName,
-                                        source = source,
-                                        isRecursive = false
-                                    )
+                                    onPlayFolder(currentPath, folderName, source, false)
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(8.dp),
@@ -146,12 +145,7 @@ internal fun LocalFolderBrowserView(
 
                             OutlinedButton(
                                 onClick = {
-                                    viewModel.playFolder(
-                                        folderPath = currentPath,
-                                        folderName = folderName,
-                                        source = source,
-                                        isRecursive = true
-                                    )
+                                    onPlayFolder(currentPath, folderName, source, true)
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(8.dp),
@@ -168,12 +162,7 @@ internal fun LocalFolderBrowserView(
                         } else if (hasCurrentTracks) {
                             FilledTonalButton(
                                 onClick = {
-                                    viewModel.playFolder(
-                                        folderPath = currentPath,
-                                        folderName = folderName,
-                                        source = source,
-                                        isRecursive = false
-                                    )
+                                    onPlayFolder(currentPath, folderName, source, false)
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(8.dp),
@@ -190,12 +179,7 @@ internal fun LocalFolderBrowserView(
                         } else if (hasSubfolders) {
                             FilledTonalButton(
                                 onClick = {
-                                    viewModel.playFolder(
-                                        folderPath = currentPath,
-                                        folderName = folderName,
-                                        source = source,
-                                        isRecursive = true
-                                    )
+                                    onPlayFolder(currentPath, folderName, source, true)
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(8.dp),
@@ -318,7 +302,7 @@ internal fun LocalFolderBrowserView(
                                         if (sub.trackCount > 0) {
                                             IconButton(
                                                 onClick = {
-                                                    viewModel.playFolder(folderPath = sub.path, folderName = sub.name, source = source)
+                                                    onPlayFolder(sub.path, sub.name, source, true)
                                                     onDismiss()
                                                 },
                                                 modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand)
@@ -361,10 +345,10 @@ internal fun LocalFolderBrowserView(
 
                         itemsIndexed(listing.tracks, key = { index, track -> "trk_${track.id}_$index" }) { index, track ->
                             val artistsString = track.artists.joinToString { it.name }
-                            val isCurrentTrackActive = (viewModel.playerIsPlaying || viewModel.playerIsPaused) &&
-                                PlaybackQueueManager.isSameTrack(track, viewModel.playerTrackId)
+                            val isCurrentTrackActive = (playerIsPlaying || playerIsPaused) &&
+                                PlaybackQueueManager.isSameTrack(track, playerTrackId)
                             val isCurrentTrackPlaying = isCurrentTrackActive &&
-                                viewModel.playerIsPlaying && !viewModel.playerIsPaused
+                                playerIsPlaying && !playerIsPaused
                             val lazyIndex = tracksStartLazyIndex + index
                             val loadThumbnail by remember(lazyIndex, listState) {
                                 derivedStateOf { lazyIndex in visibleIndices }
@@ -382,20 +366,20 @@ internal fun LocalFolderBrowserView(
                                 narrow = narrowRows,
                                 onActivate = {
                                     if (isCurrentTrackActive) {
-                                        viewModel.togglePlayPause()
+                                        onTogglePlayPause()
                                     } else {
-                                        viewModel.playSingleLocalTrack(
-                                            track = track,
-                                            folderTracks = listing.tracks,
-                                            folderName = folderName,
-                                            folderPath = currentPath,
-                                            source = source
+                                        onPlaySingleLocalTrack(
+                                            track,
+                                            listing.tracks,
+                                            folderName,
+                                            currentPath,
+                                            source
                                         )
                                         onDismiss()
                                     }
                                 },
                                 onAddToPlaylist = null,
-                                onQueue = { viewModel.addToUpNext(track) },
+                                onQueue = { onAddToUpNext(track) },
                                 onRemove = null,
                             )
                         }

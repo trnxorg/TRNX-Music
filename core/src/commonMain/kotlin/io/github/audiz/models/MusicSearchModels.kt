@@ -10,18 +10,23 @@ data class YandexError(
 )
 
 @Serializable
-data class YandexMusicResponse(
+internal data class YandexMusicResponse(
     val invocationInfo: InvocationInfo? = null,
     val error: YandexError? = null,
     val result: SearchResult? = null
 )
 
 @Serializable
-data class SearchResult(
+internal data class SearchResult(
     val searchRequestId: String = "",
     val text: String = "",
     val results: List<TypedResult> = emptyList(),
     val bestResults: List<JsonElement> = emptyList()
+)
+
+data class SearchResults(
+    val query: String,
+    val items: List<TypedResult> = emptyList(),
 )
 
 @Serializable

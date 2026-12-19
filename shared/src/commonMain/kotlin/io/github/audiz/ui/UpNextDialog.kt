@@ -26,14 +26,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
-import io.github.audiz.SearchViewModel
 import io.github.audiz.player.UpNextEntry
+import io.github.audiz.player.UpNextState
 import kotlinx.coroutines.isActive
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismiss: () -> Unit) {
-    val state = viewModel.upNextState
+fun UpNextDialog(
+    state: UpNextState,
+    currentTrackTitle: String,
+    continuationTitle: String,
+    hasPlaybackQueue: Boolean,
+    onMoveTo: (fromIndex: Int, toIndex: Int) -> Unit,
+    onFinishReorder: () -> Unit,
+    onMoveBy: (entryKey: Long, delta: Int) -> Unit,
+    onRemove: (entryKey: Long) -> Unit,
+    onClear: () -> Unit,
+    onOpenPlaylist: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     BackHandler(onBack = onDismiss)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         org.trnx.music.handheld.HandheldDialogInput(onBack = onDismiss)
@@ -56,7 +67,7 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                         }
                     }
                     Text(
-                        "Сейчас: ${viewModel.playerTrackTitle.ifBlank { "Ничего не играет" }}",
+                        "Сейчас: ${currentTrackTitle.ifBlank { "Ничего не играет" }}",
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall
                     )
                     Text(
@@ -80,8 +91,8 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                         val reorderState = remember(listState) {
                             UpNextReorderState(
                                 listState = listState,
-                                onMove = { from, to -> viewModel.moveUpNextTo(from, to, refreshPreload = false) },
-                                onDragFinished = viewModel::finishUpNextReorder,
+                                onMove = onMoveTo,
+                                onDragFinished = onFinishReorder,
                             )
                         }
 
@@ -202,7 +213,7 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                                             enabled = index > 0,
                                             onClick = {
                                                 dismiss()
-                                                viewModel.moveUpNext(entry.key, -1)
+                                                onMoveBy(entry.key, -1)
                                             },
                                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                         )
@@ -212,7 +223,7 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                                             enabled = index < state.pending.lastIndex,
                                             onClick = {
                                                 dismiss()
-                                                viewModel.moveUpNext(entry.key, 1)
+                                                onMoveBy(entry.key, 1)
                                             },
                                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                         )
@@ -221,7 +232,7 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                                             leadingIcon = { Icon(Icons.Default.Close, contentDescription = null) },
                                             onClick = {
                                                 dismiss()
-                                                viewModel.removeFromUpNext(entry.key)
+                                                onRemove(entry.key)
                                             },
                                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                         )
@@ -231,16 +242,16 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                         }
                     }
                     Text(
-                        "Затем: ${viewModel.upNextContinuationTitle.ifBlank { "исходный плейлист" }}",
+                        "Затем: ${continuationTitle.ifBlank { "исходный плейлист" }}",
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(
-                            onClick = viewModel::clearUpNext,
+                            onClick = onClear,
                             enabled = state.pending.isNotEmpty(),
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) { Text("Очистить очередь") }
-                        if (viewModel.hasPlaybackQueue) {
+                        if (hasPlaybackQueue) {
                             TextButton(onClick = onOpenPlaylist, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
                                 Text("Исходный плейлист")
                             }

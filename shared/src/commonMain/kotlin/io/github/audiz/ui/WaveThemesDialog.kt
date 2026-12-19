@@ -70,7 +70,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import io.github.audiz.SearchViewModel
 import io.github.audiz.models.ThematicWavePreset
 import io.github.audiz.models.WaveThemeCategory
 import io.github.audiz.models.WaveThemeOption
@@ -82,14 +81,38 @@ import kotlinx.coroutines.flow.first
 import org.trnx.music.handheld.HandheldDialogInput
 import org.trnx.music.handheld.LocalHandheldControls
 
+internal data class WaveThemesUiState(
+    val recentThematicWaves: List<ThematicWavePreset>,
+    val personalWaveStations: List<WaveThemeOption>,
+    val suggestedWaveArtists: List<WaveThemeOption>,
+    val currentWaveTrackCandidate: WaveThemeOption?,
+    val waveCategories: List<WaveThemeCategory>,
+    val currentWaveSeeds: List<String>,
+    val isWaveMode: Boolean,
+    val isWaveLoading: Boolean,
+    val isWaveCatalogLoading: Boolean,
+    val canLoadCatalog: Boolean,
+    val genreAffinity: Map<String, Int>,
+)
+
+internal data class WaveThemesActions(
+    val onLoadCatalog: (forceRefresh: Boolean) -> Unit,
+    val onStartThematicWave: (title: String, seeds: List<String>) -> Unit,
+    val onSelectWaveTheme: (ThematicWavePreset?) -> Unit,
+)
+
 @Composable
-internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit) {
-    val recent = viewModel.recentThematicWaves.take(3)
+internal fun WaveThemesDialog(
+    state: WaveThemesUiState,
+    actions: WaveThemesActions,
+    onDismiss: () -> Unit,
+) {
+    val recent = state.recentThematicWaves.take(3)
     val recentSeeds = recent.map { it.seeds }.toSet()
-    val personalStations = viewModel.personalWaveStations.filterNot { it.seeds in recentSeeds }
-    val artistWaves = viewModel.suggestedWaveArtists
-    val currentTrackCandidate = viewModel.currentWaveTrackCandidate
-    val categories = viewModel.waveCategories.toList()
+    val personalStations = state.personalWaveStations.filterNot { it.seeds in recentSeeds }
+    val artistWaves = state.suggestedWaveArtists
+    val currentTrackCandidate = state.currentWaveTrackCandidate
+    val categories = state.waveCategories
     val listState = rememberLazyListState()
 
     var searchQuery by remember { mutableStateOf("") }
@@ -98,13 +121,13 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
 
     val selectedByCategory = remember { mutableStateMapOf<String, WaveThemeOption>() }
     LaunchedEffect(Unit) {
-        if (viewModel.personalWaveStations.isEmpty() && viewModel.currentAccessToken.isNotBlank()) {
-            viewModel.loadWaveCatalog()
+        if (state.personalWaveStations.isEmpty() && state.canLoadCatalog) {
+            actions.onLoadCatalog(false)
         }
     }
-    LaunchedEffect(viewModel.currentWaveSeeds, categories) {
-        if (selectedByCategory.isEmpty() && viewModel.currentWaveSeeds.isNotEmpty()) {
-            val activeSeedSet = viewModel.currentWaveSeeds.toSet()
+    LaunchedEffect(state.currentWaveSeeds, categories) {
+        if (selectedByCategory.isEmpty() && state.currentWaveSeeds.isNotEmpty()) {
+            val activeSeedSet = state.currentWaveSeeds.toSet()
             for (cat in categories) {
                 val match = cat.items.firstOrNull { opt -> opt.seeds.all { it in activeSeedSet } }
                 if (match != null) selectedByCategory[cat.id] = match
@@ -121,22 +144,9 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
     }
 
     val coreGenreSeeds = remember { WaveManager.ALL_STYLE_PRESETS.flatMap { it.seeds } }
-    val recentKey = viewModel.recentThematicWaves.map { it.seeds }
-    val personalKey = viewModel.personalWaveStations.toList()
-    val genreAffinity = remember(
-        recentKey,
-        personalKey,
-        viewModel.loadedTracks.size,
-        viewModel.likedTrackIds.size,
-        viewModel.wavePastTracks.size,
-        currentTrackCandidate?.id
-    ) {
-        viewModel.collectGenreAffinityWeights()
-    }
-
-    val prioritizedGenres = remember(categories, genreAffinity) {
+    val prioritizedGenres = remember(categories, state.genreAffinity) {
         val rawGenres = categories.firstOrNull { it.id == "genre" }?.items.orEmpty()
-        WaveCatalogOrganizer.prioritizeGenres(rawGenres, genreAffinity, coreGenreSeeds)
+        WaveCatalogOrganizer.prioritizeGenres(rawGenres, state.genreAffinity, coreGenreSeeds)
     }
     val genreFamilies = remember(prioritizedGenres) {
         WaveCatalogOrganizer.groupGenresByFamily(prioritizedGenres)
@@ -229,13 +239,13 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (viewModel.isWaveCatalogLoading) {
+                        if (state.isWaveCatalogLoading) {
                             Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                             }
                         } else {
                             IconButton(
-                                onClick = { viewModel.loadWaveCatalog(forceRefresh = true) },
+                                onClick = { actions.onLoadCatalog(true) },
                                 modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand)
                             ) {
                                 Icon(Icons.Filled.Refresh, "Обновить подборки волны", modifier = Modifier.size(20.dp))
@@ -283,24 +293,35 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                                             title = "Персональная",
                                             subtitle = "Под ваш вкус",
                                             theme = null,
-                                            viewModel = viewModel,
-                                            onDismiss = onDismiss
+                                            isWaveMode = state.isWaveMode,
+                                            currentWaveSeeds = state.currentWaveSeeds,
+                                            isWaveLoading = state.isWaveLoading,
+                                            onSelect = {
+                                                actions.onSelectWaveTheme(null)
+                                                onDismiss()
+                                            },
                                         )
                                     }
                                 }
 
                                 if (visibleCurrentTrack != null) {
                                     item(key = "current_track_wave") {
+                                        val trackTheme = ThematicWavePreset(
+                                            visibleCurrentTrack.title,
+                                            visibleCurrentTrack.seeds,
+                                            visibleCurrentTrack.subtitle
+                                        )
                                         WaveThemeItem(
                                             title = visibleCurrentTrack.title,
                                             subtitle = visibleCurrentTrack.subtitle,
-                                            theme = ThematicWavePreset(
-                                                visibleCurrentTrack.title,
-                                                visibleCurrentTrack.seeds,
-                                                visibleCurrentTrack.subtitle
-                                            ),
-                                            viewModel = viewModel,
-                                            onDismiss = onDismiss
+                                            theme = trackTheme,
+                                            isWaveMode = state.isWaveMode,
+                                            currentWaveSeeds = state.currentWaveSeeds,
+                                            isWaveLoading = state.isWaveLoading,
+                                            onSelect = {
+                                                actions.onSelectWaveTheme(trackTheme)
+                                                onDismiss()
+                                            },
                                         )
                                     }
                                 }
@@ -313,8 +334,13 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                                             title = display.compactTitle,
                                             subtitle = display.fullTitle.takeIf { display.tags.size > 1 },
                                             theme = theme,
-                                            viewModel = viewModel,
-                                            onDismiss = onDismiss
+                                            isWaveMode = state.isWaveMode,
+                                            currentWaveSeeds = state.currentWaveSeeds,
+                                            isWaveLoading = state.isWaveLoading,
+                                            onSelect = {
+                                                actions.onSelectWaveTheme(theme)
+                                                onDismiss()
+                                            },
                                         )
                                     }
                                 }
@@ -325,10 +351,10 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                                         WaveOptionFlowRow(
                                             options = visiblePersonalStations,
                                             icon = Icons.Filled.AutoAwesome,
-                                            isWaveLoading = viewModel.isWaveLoading,
-                                            isSelected = { viewModel.isWaveMode && viewModel.currentWaveSeeds == it.seeds },
+                                            isWaveLoading = state.isWaveLoading,
+                                            isSelected = { state.isWaveMode && state.currentWaveSeeds == it.seeds },
                                             onOptionClick = { station ->
-                                                viewModel.startThematicWave(station.title, station.seeds)
+                                                actions.onStartThematicWave(station.title, station.seeds)
                                                 onDismiss()
                                             }
                                         )
@@ -341,10 +367,10 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                                         WaveOptionFlowRow(
                                             options = visibleArtistWaves,
                                             icon = Icons.Filled.Person,
-                                            isWaveLoading = viewModel.isWaveLoading,
-                                            isSelected = { viewModel.isWaveMode && viewModel.currentWaveSeeds == it.seeds },
+                                            isWaveLoading = state.isWaveLoading,
+                                            isSelected = { state.isWaveMode && state.currentWaveSeeds == it.seeds },
                                             onOptionClick = { artistWave ->
-                                                viewModel.startThematicWave(artistWave.title, artistWave.seeds)
+                                                actions.onStartThematicWave(artistWave.title, artistWave.seeds)
                                                 onDismiss()
                                             }
                                         )
@@ -362,7 +388,7 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                                             isSearching = isSearching,
                                             showAllGenres = showAllGenres,
                                             selectedFamilyId = selectedGenreFamilyId,
-                                            isWaveLoading = viewModel.isWaveLoading,
+                                            isWaveLoading = state.isWaveLoading,
                                             onToggleOption = { option ->
                                                 toggleCategoryOption(selectedByCategory, category.id, option)
                                             },
@@ -379,7 +405,7 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                                                 val activeInCategory = selectedByCategory[category.id]
                                                 WaveOptionFlowRow(
                                                     options = items,
-                                                    isWaveLoading = viewModel.isWaveLoading,
+                                                    isWaveLoading = state.isWaveLoading,
                                                     isSelected = { activeInCategory?.id == it.id },
                                                     onOptionClick = { option ->
                                                         toggleCategoryOption(selectedByCategory, category.id, option)
@@ -499,10 +525,10 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                                 val startButton: @Composable () -> Unit = {
                                     Button(
                                         onClick = {
-                                            viewModel.startThematicWave(combinedTitle, combinedSeeds)
+                                            actions.onStartThematicWave(combinedTitle, combinedSeeds)
                                             onDismiss()
                                         },
-                                        enabled = !viewModel.isWaveLoading,
+                                        enabled = !state.isWaveLoading,
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                         modifier = Modifier.height(34.dp).pointerHoverIcon(PointerIcon.Hand)
                                     ) {
@@ -973,11 +999,13 @@ private fun WaveThemeItem(
     title: String,
     subtitle: String? = null,
     theme: ThematicWavePreset?,
-    viewModel: SearchViewModel,
-    onDismiss: () -> Unit,
+    isWaveMode: Boolean,
+    currentWaveSeeds: List<String>,
+    isWaveLoading: Boolean,
+    onSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val selected = viewModel.isWaveMode && viewModel.currentWaveSeeds == theme?.seeds.orEmpty()
+    val selected = isWaveMode && currentWaveSeeds == theme?.seeds.orEmpty()
     var focused by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
     val shape = RoundedCornerShape(10.dp)
@@ -985,10 +1013,8 @@ private fun WaveThemeItem(
         modifier = modifier.clip(shape)
             .then(if (focused) Modifier.border(2.dp, accent, shape) else Modifier)
             .onFocusChanged { focused = it.isFocused }
-            .clickable(enabled = !viewModel.isWaveLoading, role = Role.Button) {
-                viewModel.selectWaveTheme(theme)
-                onDismiss()
-            }.pointerHoverIcon(PointerIcon.Hand),
+            .clickable(enabled = !isWaveLoading, role = Role.Button, onClick = onSelect)
+            .pointerHoverIcon(PointerIcon.Hand),
         colors = ListItemDefaults.colors(
             containerColor = if (selected) accent.copy(alpha = 0.12f)
             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)

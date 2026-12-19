@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.audiz.AppConfigKeys
+import io.github.audiz.DispatcherIO
 import io.github.audiz.api.generatePlayUuid
 import io.github.audiz.currentTimeMillis
 import io.github.audiz.getTracksFromLocalPaths
@@ -18,8 +19,11 @@ import io.github.audiz.models.FolderListing
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.LocalSourceType
 import io.github.audiz.readTextFile
+import io.github.audiz.resolveLocalPath
 import io.github.audiz.saveAppConfig
 import io.github.audiz.scanDownloadedTracks
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import io.github.audiz.util.AppLogger
@@ -203,6 +207,26 @@ class LocalMediaManager {
         val clean = normalizePath(folderPath)
         val cleanRoot = rootPath?.let { normalizePath(it) }
         return listFolderContents(clean, cleanRoot)
+    }
+
+    suspend fun browseFolderAsync(folderPath: String, rootPath: String? = null): FolderListing =
+        withContext(DispatcherIO) {
+            browseFolder(folderPath, rootPath)
+        }
+
+    suspend fun countAvailableTracks(trackPaths: List<String>): Int = withContext(DispatcherIO) {
+        try {
+            trackPaths.count { path ->
+                localFileExists(resolveLocalPath(path)) || run {
+                    val fileName = path.substringAfterLast('/').substringAfterLast('\\')
+                    fileName.isNotBlank() && localFileExists(resolveLocalPath(fileName))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            0
+        }
     }
 
     private fun normalizePath(path: String): String {
