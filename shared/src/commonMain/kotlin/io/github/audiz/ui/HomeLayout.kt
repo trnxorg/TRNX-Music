@@ -12,8 +12,7 @@ enum class HomeSection(val key: String, val title: String, val description: Stri
     LIBRARY("library", "Медиатека, История, Устройства", "Дополнительные разделы"),
     CONTINUE("continue", "Продолжить", "Возврат к последнему плейлисту"),
     LOCAL_LIBRARY("local", "Папки и плейлисты", "Локальные папки и плейлисты"),
-    NEW_RELEASES("releases", "Новые релизы", "Альбомы и синглы Яндекса и YouTube Music"),
-    SOUNDCLOUD("drops", "Подборки SoundCloud", "Weekly Wave и Daily Drops");
+    NEW_RELEASES("releases", "Новые релизы", "Альбомы и синглы Яндекса и YouTube Music");
 
     companion object {
         fun fromKey(key: String): HomeSection? = entries.firstOrNull { it.key == key }

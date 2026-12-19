@@ -28,13 +28,22 @@ internal object SoundCloudProtocol {
             .mapNotNull { item ->
                 if (item.optString("kind") != "system-playlist") return@mapNotNull null
                 val urn = item.optString("urn")
-                val kind = when (mixType(urn)) {
+                val type = mixType(urn)
+                val kind = when (type) {
+                    "weekly", "new-for-you" -> {
+                        if (item.optInt("track_count", -1) == 0) return@mapNotNull null
+                        CloudMixKind.PERSONAL
+                    }
                     "personalized-tracks" -> CloudMixKind.RELATED
                     "your-moods" -> CloudMixKind.MIX
                     "artist-stations" -> CloudMixKind.STATION
                     else -> return@mapNotNull null
                 }
-                val title = item.stringOrNull("title")?.removePrefix("Related tracks: ") ?: return@mapNotNull null
+                val title = when (type) {
+                    "weekly" -> "Weekly Wave"
+                    "new-for-you" -> "Daily Drops"
+                    else -> item.stringOrNull("title")?.removePrefix("Related tracks: ") ?: return@mapNotNull null
+                }
                 CloudMix(urn, title, kind)
             }.distinctBy { it.urn }.sortedBy { it.kind }
 

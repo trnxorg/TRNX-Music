@@ -1497,7 +1497,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         try {
             val session = playbackSessionManager.loadSession()
             // A personal feed changes between sessions. Only ask for it on explicit selection.
-            if (HomeMix.fromKey(session?.uuid) != null) {
+            if (HomeMix.isMixKey(session?.uuid)) {
                 isTracksListVisible = false
                 return
             }
@@ -1536,8 +1536,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     }
 
     fun resumeLastSession(session: LastPlaybackSession) {
-        HomeMix.fromKey(session.uuid)?.let {
-            recommendations.load(it, preview = true)
+        if (HomeMix.isMixKey(session.uuid)) {
+            HomeMix.fromKey(session.uuid)?.let { recommendations.load(it, preview = true) }
             return
         }
         if (session.type == LastPlaybackType.WAVE) {
@@ -2009,7 +2009,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         }
     }
 
-    internal fun showMix(mix: HomeMix, tracks: List<FullTrackInfo>, play: FullTrackInfo?) {
+    private fun showMix(mix: HomeMix, tracks: List<FullTrackInfo>, play: FullTrackInfo?) {
         if (tracks.isEmpty() || mix.source !in MusicServices.enabled) return
         registerCatalogTracks(tracks)
         artistAlbums.clear()

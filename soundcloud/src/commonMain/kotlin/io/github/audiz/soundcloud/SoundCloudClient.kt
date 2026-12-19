@@ -37,13 +37,14 @@ interface SoundCloudClient {
     suspend fun search(query: String, songsOnly: Boolean = false): CloudResults
     suspend fun collection(id: Long, album: Boolean): CloudResults
     suspend fun mixes(): List<CloudMix>
-    suspend fun recommendations(daily: Boolean, urn: String? = null): List<CloudTrack>
+    suspend fun recommendations(urn: String): List<CloudTrack>
     suspend fun stream(id: Long, standard: Boolean = false): CloudStream
     suspend fun save(id: Long, mode: CloudSave, tags: io.github.audiz.util.AudioTags,
         path: (String) -> String, beforePublish: () -> Unit): String
 }
 
 enum class CloudMixKind(val heading: String) {
+    PERSONAL("Персональные подборки"),
     RELATED("В вашем вкусе"), MIX("Миксы для вас"), STATION("Станции артистов")
 }
 data class CloudMix(val urn: String, val title: String, val kind: CloudMixKind)

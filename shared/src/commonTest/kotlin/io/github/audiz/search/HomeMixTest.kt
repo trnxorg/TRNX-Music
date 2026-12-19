@@ -21,18 +21,30 @@ class HomeMixTest {
         HomeMix.entries.forEach { assertEquals(it, HomeMix.fromKey(it.key)) }
     }
 
+    @Test fun retiredMixSessionsCannotBeResumedAsAlbums() {
+        for (key in listOf("mix:WEEKLY", "mix:DAILY")) {
+            assertTrue(HomeMix.isMixKey(key))
+            assertFalse(HomeMix.canResume(key, SearchSource.entries))
+        }
+        assertTrue(HomeMix.canResume("mix:CLOUD", listOf(SearchSource.SOUNDCLOUD)))
+        assertFalse(HomeMix.canResume("mix:CLOUD", emptyList()))
+        assertTrue(HomeMix.canResume("album-123", emptyList()))
+        assertTrue(HomeMix.canResume(null, emptyList()))
+    }
+
     @Test fun keepVisibilityButMoveOldDefaultShelves() {
         val saved = HomeLayout.parse("wave:1,releases:1,quick:1,fresh:0,library:1,continue:1,local:1")
         assertFalse(saved.isVisible(HomeSection.FRESH_TRACKS))
         assertEquals(listOf(HomeSection.WAVE, HomeSection.QUICK_ACCESS), saved.visibleSections.take(2))
-        assertEquals(listOf(HomeSection.NEW_RELEASES, HomeSection.SOUNDCLOUD), saved.visibleSections.takeLast(2))
+        assertEquals(HomeSection.NEW_RELEASES, saved.visibleSections.last())
     }
 
     @Test fun customOrderAndHiddenSectionsSurviveChanges() {
-        val saved = HomeLayout.parse("library:1,releases:1,wave:0,quick:1,fresh:1,continue:0,local:1")
+        val saved = HomeLayout.parse("library:1,drops:1,releases:1,wave:0,quick:1,fresh:1,continue:0,local:1")
         assertEquals(listOf(HomeSection.LIBRARY, HomeSection.NEW_RELEASES), saved.visibleSections.take(2))
         assertFalse(saved.isVisible(HomeSection.WAVE))
-        val changed = saved.withVisible(HomeSection.SOUNDCLOUD, false)
+        assertFalse(saved.serialize().contains("drops"))
+        val changed = saved.withVisible(HomeSection.NEW_RELEASES, false)
         assertEquals(changed, HomeLayout.parse(changed.serialize()))
     }
 }

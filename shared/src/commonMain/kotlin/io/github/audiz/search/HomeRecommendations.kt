@@ -44,7 +44,7 @@ private suspend fun SoundCloudClient.personalPicks(related: List<CloudMix>): Lis
     val results = related.shuffled().take(3).map { seed ->
         async {
             try {
-                Result.success(recommendations(daily = false, urn = seed.urn))
+                Result.success(recommendations(seed.urn))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -78,10 +78,6 @@ internal class HomeRecommendations(
             }
         }
     }
-    var shelfMix by mutableStateOf<HomeMix?>(null)
-        private set
-    var shelfTracks by mutableStateOf(emptyList<FullTrackInfo>())
-        private set
     private var request: Job? = null
 
     fun title(mix: HomeMix): String = selections[mix]?.title ?: mix.title
@@ -100,10 +96,6 @@ internal class HomeRecommendations(
 
     fun clearSelection(mix: HomeMix) {
         if (mix.source == loading?.source || mix.source == picker?.mix?.source) cancel()
-        if (mix.source == SearchSource.SOUNDCLOUD) {
-            shelfMix = null
-            shelfTracks = emptyList()
-        }
         rememberChoice(mix, null)
     }
 
@@ -126,7 +118,7 @@ internal class HomeRecommendations(
 
     fun load(
         mix: HomeMix, preview: Boolean, choose: Boolean = false,
-        option: MixOption? = selections[mix], shelf: Boolean = false,
+        option: MixOption? = selections[mix],
     ) {
         if (mix.source !in MusicServices.enabled || mix == HomeMix.WAVE) return
         cancel()
@@ -161,9 +153,9 @@ internal class HomeRecommendations(
                             }
                         }
                         HomeMix.FLOW -> withContext(DispatcherIO) { DeezerGateway.flow().map(fromDeezer) }
-                        HomeMix.CLOUD, HomeMix.WEEKLY, HomeMix.DAILY -> {
+                        HomeMix.CLOUD -> {
                             val client = SoundCloud.backend
-                            val songs = if (mix == HomeMix.CLOUD && selection == null) {
+                            val songs = if (selection == null) {
                                 val all = client.mixes()
                                 val related = all.filter { it.kind == CloudMixKind.RELATED }
                                 if (related.isEmpty()) {
@@ -172,7 +164,7 @@ internal class HomeRecommendations(
                                     return@withTimeout
                                 }
                                 client.personalPicks(related)
-                            } else client.recommendations(mix == HomeMix.DAILY, selection?.id)
+                            } else client.recommendations(selection.id)
                             SoundCloud.remember(songs)
                             songs.map { it.track }
                         }
@@ -180,16 +172,11 @@ internal class HomeRecommendations(
                     }
                     ensureActive()
                     if (mix.source !in MusicServices.enabled) return@withTimeout
-                    when {
-                        tracks.isEmpty() -> onMessage("В подборке «${selection?.title ?: mix.title}» пока нет доступных треков")
-                        shelf -> {
-                            shelfMix = mix
-                            shelfTracks = tracks
-                        }
-                        else -> {
-                            rememberChoice(mix, selection)
-                            onTracks(mix, tracks, if (preview) null else tracks.first())
-                        }
+                    if (tracks.isEmpty()) {
+                        onMessage("В подборке «${selection?.title ?: mix.title}» пока нет доступных треков")
+                    } else {
+                        rememberChoice(mix, selection)
+                        onTracks(mix, tracks, if (preview) null else tracks.first())
                     }
                 }
             } catch (_: TimeoutCancellationException) {

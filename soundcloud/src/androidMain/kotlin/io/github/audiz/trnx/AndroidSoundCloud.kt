@@ -208,24 +208,9 @@ class AndroidSoundCloud(
         SoundCloudProtocol.mixes(home)
     }
 
-    override suspend fun recommendations(daily: Boolean, urn: String?): List<CloudTrack> = io {
-        val feed = if (daily) "new-for-you" else "weekly"
-        val set = if (urn == null) {
-            val user = JSONObject(api("me"))
-            val permalink = user.getString("permalink")
-            require(permalink.matches(Regex("[a-zA-Z0-9_-]+")))
-            val link = "https://soundcloud.com/discover/sets/$feed::$permalink"
-            val resolved = JSONObject(api("resolve", "url" to link, optional = true))
-            if (SoundCloudProtocol.mixType(resolved.optString("urn")) == feed && resolved.has("tracks")) resolved
-            else {
-                val id = user.getLong("id")
-                JSONObject(api("system-playlists/soundcloud:system-playlists:$feed:$id", optional = true))
-            }
-        } else {
-            require(SoundCloudProtocol.mixType(urn) != null)
-            JSONObject(api("system-playlists/$urn"))
-        }
-        if (urn == null && SoundCloudProtocol.mixType(set.optString("urn")) != feed) return@io emptyList()
+    override suspend fun recommendations(urn: String): List<CloudTrack> = io {
+        require(SoundCloudProtocol.mixType(urn) != null)
+        val set = JSONObject(api("system-playlists/$urn"))
         playlistRows(set).mapNotNull(SoundCloudProtocol::track).distinctBy { it.track.id }
     }
 

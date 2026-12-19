@@ -137,7 +137,6 @@ internal fun HomeHub(
     state: HomeHubUiState,
     actions: HomeHubActions,
     waveGrid: @Composable (List<HomeMix>, Modifier) -> Unit,
-    cloudShelf: @Composable (Modifier) -> Unit,
     cancelRecommendations: () -> Unit,
     scrollState: ScrollState,
     onOpenMediaLibrary: () -> Unit,
@@ -156,9 +155,8 @@ internal fun HomeHub(
         enabled = layout.isVisible(HomeSection.FRESH_TRACKS),
     )
     val lastSession = state.lastSession
-    val lastMix = HomeMix.fromKey(lastSession?.uuid)
     val hasContinue = lastSession != null && lastSession.type != LastPlaybackType.WAVE && !state.playerIsPlaying &&
-        (lastMix == null || lastMix.source in MusicServices.enabled)
+        HomeMix.canResume(lastSession.uuid, MusicServices.enabled)
     val hasNewReleases = state.releaseFeed.releases.any { !it.coverUri.isNullOrBlank() }
     val hasLocalLibrary = state.localPlaylists.isNotEmpty() || state.customMediaSources.isNotEmpty() ||
         isPlatformPickerSupported
@@ -169,7 +167,6 @@ internal fun HomeHub(
         when (it) {
             HomeSection.WAVE -> cards.isNotEmpty() || SearchSource.LOCAL in enabled
             HomeSection.NEW_RELEASES -> hasNewReleases
-            HomeSection.SOUNDCLOUD -> SearchSource.SOUNDCLOUD in enabled
             HomeSection.FRESH_TRACKS -> freshTracks != null
             HomeSection.CONTINUE -> hasContinue
             HomeSection.LOCAL_LIBRARY -> hasLocalLibrary
@@ -225,7 +222,6 @@ internal fun HomeHub(
                         ) {
                             when (section) {
                                 HomeSection.WAVE -> waveGrid(cards, positionModifier)
-                                HomeSection.SOUNDCLOUD -> cloudShelf(positionModifier)
                                 HomeSection.NEW_RELEASES -> HomeNewReleasesShelf(
                                     editorialNewReleases = state.releaseFeed.releases,
                                     onOpenAlbum = actions.onOpenRelease,

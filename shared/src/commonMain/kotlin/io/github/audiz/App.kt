@@ -664,9 +664,6 @@ fun App() {
                                                 io.github.audiz.ui.RecommendationGrid(searchViewModel, cards,
                                                     { dialog = AppDialog.WaveThemes }, { homeAccount = it }, mod)
                                             },
-                                            cloudShelf = { mod ->
-                                                io.github.audiz.ui.SoundCloudShelf(searchViewModel, { homeAccount = it }, mod)
-                                            },
                                             cancelRecommendations = searchViewModel.recommendations::cancel,
                                             scrollState = homeScrollState,
                                             hasHeroCover = showHeroCoverBackdrop,
