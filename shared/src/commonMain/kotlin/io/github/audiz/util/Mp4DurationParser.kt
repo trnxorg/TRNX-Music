@@ -56,6 +56,7 @@ object Mp4DurationParser {
         var lastFragmentDur = 0L
         var sumFragmentDurs = 0L
         var sawMoof = false
+        var useTimestamps = true
 
         while (pos + 8L <= fileLen) {
             val box = readBoxHeader(source, pos, fileLen, scratch) ?: break
@@ -84,7 +85,9 @@ object Mp4DurationParser {
                         fallbackDefaultSampleDuration = moovInfo.trexDefaultSampleDuration,
                         scratch = scratch,
                     )
-                    if (frag.tfdt != null) {
+                    if (frag.tfdt == null || (lastTfdt != null && frag.tfdt <= lastTfdt)) {
+                        useTimestamps = false
+                    } else {
                         if (firstTfdt == null) firstTfdt = frag.tfdt
                         lastTfdt = frag.tfdt
                     }
@@ -101,7 +104,7 @@ object Mp4DurationParser {
                 moovInfo.mvhdTimescale > 0L -> moovInfo.mvhdTimescale
                 else -> 44100L
             }
-            val totalTicks = if (lastTfdt != null) {
+            val totalTicks = if (useTimestamps && lastTfdt != null) {
                 (lastTfdt - (firstTfdt ?: 0L)) + lastFragmentDur
             } else {
                 sumFragmentDurs
