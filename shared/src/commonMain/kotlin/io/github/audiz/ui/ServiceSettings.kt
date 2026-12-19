@@ -23,6 +23,7 @@ internal val SearchSource.monoLogo: DrawableResource get() = when (this) {
     SearchSource.YOUTUBE_VIDEO -> Res.drawable.mono_youtube
     SearchSource.SOUNDCLOUD -> Res.drawable.mono_soundcloud
     SearchSource.SPOTIFY -> Res.drawable.mono_spotify
+    SearchSource.LOCAL -> Res.drawable.source_local
 }
 
 @Composable

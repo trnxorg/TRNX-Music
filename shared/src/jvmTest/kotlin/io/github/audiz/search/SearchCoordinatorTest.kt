@@ -51,6 +51,27 @@ class SearchCoordinatorTest {
     }
 
     @Test
+    fun localSearchDoesNotSendQueriesOrNumericLinksToTheNetwork() = runBlocking {
+        var requests = 0
+        val client = HttpClient(MockEngine {
+            requests++
+            fail("unexpected network request")
+        })
+        try {
+            lateinit var job: Job
+            val search = coordinator(client) { action -> launch(block = action).also { job = it } }
+            search.searchQuery = "123456"
+            search.performSearch(SearchTarget(SearchSource.LOCAL))
+            job.join()
+            assertEquals(0, requests)
+            assertEquals("123456", search.searchResult?.query)
+            assertNull(search.activeSearchQuery)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
     fun switchingToSpotifyCancelsPendingSearchWithoutAnotherCatalogRequest() {
         val client = HttpClient(MockEngine { fail("unexpected network request") })
         val pending = Job()

@@ -120,6 +120,7 @@ internal fun SourceIcon(source: SearchSource) {
         SearchSource.DEEZER -> Res.drawable.source_deezer
         SearchSource.SOUNDCLOUD -> Res.drawable.source_soundcloud
         SearchSource.SPOTIFY -> Res.drawable.source_spotify
+        SearchSource.LOCAL -> Res.drawable.source_local
         SearchSource.YOUTUBE_VIDEO -> Res.drawable.source_youtube
         SearchSource.YOUTUBE_MUSIC -> Res.drawable.source_youtube_music
     }

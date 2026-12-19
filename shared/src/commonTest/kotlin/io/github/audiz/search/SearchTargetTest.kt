@@ -22,7 +22,7 @@ class SearchTargetTest {
         for ((source, key) in listOf(
             SearchSource.DEEZER to "deezer", SearchSource.YOUTUBE_VIDEO to "youtube",
             SearchSource.YOUTUBE_MUSIC to "ytm", SearchSource.SOUNDCLOUD to "soundcloud",
-            SearchSource.SPOTIFY to "spotify",
+            SearchSource.SPOTIFY to "spotify", SearchSource.LOCAL to "local",
         )) {
             val target = SearchTarget(source).clearQuery()
             assertEquals(source, target.source)
@@ -46,7 +46,7 @@ class SearchTargetTest {
         assertEquals(SearchSource.YANDEX, SearchTarget().source)
         assertEquals(
             listOf(SearchSource.YANDEX, SearchSource.DEEZER, SearchSource.YOUTUBE_MUSIC,
-                SearchSource.YOUTUBE_VIDEO, SearchSource.SOUNDCLOUD, SearchSource.SPOTIFY),
+                SearchSource.YOUTUBE_VIDEO, SearchSource.SOUNDCLOUD, SearchSource.SPOTIFY, SearchSource.LOCAL),
             SearchSource.entries.toList(),
         )
     }

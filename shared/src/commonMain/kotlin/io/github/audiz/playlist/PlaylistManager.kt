@@ -861,15 +861,10 @@ class PlaylistManager(
     }
 
     fun isTrackInAnyPlaylist(track: FullTrackInfo): Boolean {
-        val cleanTrackId = (track.realId?.ifBlank { null } ?: track.id).removePrefix("local:").substringBefore(":")
-        val rawTrackId = track.id.removePrefix("local:").substringBefore(":")
-
-        if (userPlaylistsTrackIds.values.any { ids ->
-            ids.contains(cleanTrackId) || ids.contains(rawTrackId) || ids.contains(track.id)
-        }) {
+        val yandexId = track.yandexPlaylistId()
+        if (yandexId != null && userPlaylistsTrackIds.values.any { it.contains(yandexId) || it.contains(track.id) }) {
             return true
         }
-
         return localPlaylists.any { isTrackInLocalPlaylist(it, track) }
     }
 
@@ -893,15 +888,8 @@ class PlaylistManager(
             }
         }
 
-        val cleanTrackId = (track.realId?.ifBlank { null } ?: track.id).removePrefix("local:").substringBefore(":")
-        val rawTrackId = track.id.removePrefix("local:").substringBefore(":")
-
-        for (ids in userPlaylistsTrackIds.values) {
-            if (ids.contains(cleanTrackId) || ids.contains(rawTrackId) || ids.contains(track.id)) {
-                count++
-            }
-        }
-        return count
+        val yandexId = track.yandexPlaylistId() ?: return count
+        return count + userPlaylistsTrackIds.values.count { yandexId in it || track.id in it }
     }
 
     fun downloadYandexPlaylistToLocal(playlist: PlaylistInfo) =
@@ -1006,7 +994,7 @@ class PlaylistManager(
             }
         }
 
-        if (isLocalTrackId(trackId) || getAccessToken().isBlank()) return
+        if (isLocalTrackId(trackId) || io.github.audiz.external.isExternalTrackId(trackId) || getAccessToken().isBlank()) return
 
         launchSafe {
             if (wasLiked) {
@@ -1068,7 +1056,7 @@ class PlaylistManager(
             }
         }
 
-        if (!isLocalTrackId(trackId) && getAccessToken().isNotBlank()) {
+        if (!isLocalTrackId(trackId) && !io.github.audiz.external.isExternalTrackId(trackId) && getAccessToken().isNotBlank()) {
             launchSafe {
                 if (wasDisliked) {
                     val success = repository.undislikeTrack(trackKey)
@@ -1125,7 +1113,7 @@ class PlaylistManager(
                 likedTrackIds.removeAll(legacyLikes)
             }
 
-            if (!isLocalTrackId(trackId) && getAccessToken().isNotBlank()) {
+            if (!isLocalTrackId(trackId) && !io.github.audiz.external.isExternalTrackId(trackId) && getAccessToken().isNotBlank()) {
                 launchSafe {
                     if (wasLiked) {
                         repository.unlikeTrack(trackKey)

@@ -200,7 +200,7 @@ internal class SearchCoordinator(
         activeSearchQuery = query
         searchJob = launchSafe {
             try {
-                if (target.tab != "all") {
+                if (target.source != SearchSource.LOCAL && target.tab != "all") {
                     val rows = catalogs.search(target, query)
                     if (isActive) searchResult = SearchResults(query, rows)
                     return@launchSafe
@@ -209,6 +209,10 @@ internal class SearchCoordinator(
                     findMatchingLocalTracks(query).map { TypedResult("track", track = it.toTrackInfo()) }
                 }
                 if (!isActive) return@launchSafe
+                if (target.source == SearchSource.LOCAL) {
+                    searchResult = SearchResults(query, localResults)
+                    return@launchSafe
+                }
                 if (localResults.isNotEmpty()) {
                     searchResult = SearchResults(query = query, items = localResults)
                 }

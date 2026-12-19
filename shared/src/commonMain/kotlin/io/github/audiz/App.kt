@@ -46,9 +46,14 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.text.font.FontWeight
 import io.github.audiz.ui.AppDialog
+import io.github.audiz.ui.AppNotificationController
+import io.github.audiz.ui.AppNotificationKind
+import io.github.audiz.ui.AppNotificationOverlay
+import io.github.audiz.ui.classifyNotificationKind
 import io.github.audiz.ui.buildHomeFreshSources
 import io.github.audiz.ui.rememberAppNavigationState
 import io.github.audiz.ui.SearchInputField
@@ -106,33 +111,6 @@ fun App() {
 
     val trackers = searchViewModel.trackers
     var versionTrack by remember { mutableStateOf<io.github.audiz.models.FullTrackInfo?>(null) }
-    val messageHost = remember { SnackbarHostState() }
-    LaunchedEffect(searchViewModel) {
-        searchViewModel.messages.collectLatest { message ->
-            messageHost.currentSnackbarData?.dismiss()
-            messageHost.showSnackbar(message, duration = SnackbarDuration.Short)
-        }
-    }
-
-    val streamWarningHost = remember { SnackbarHostState() }
-    LaunchedEffect(searchViewModel) {
-        // Фильтрация по текущему треку уже выполняется в PlaybackManager.
-        searchViewModel.playbackManager.streamReadFailures.collectLatest {
-            streamWarningHost.currentSnackbarData?.dismiss()
-            streamWarningHost.showSnackbar(
-                "Нет связи с аудиосервером — трек не загружается",
-                duration = SnackbarDuration.Long
-            )
-        }
-    }
-
-    LaunchedEffect(searchViewModel) {
-        searchViewModel.playbackErrors.collectLatest { message ->
-            streamWarningHost.currentSnackbarData?.dismiss()
-            streamWarningHost.showSnackbar(message, duration = SnackbarDuration.Long)
-        }
-    }
-
     val supportScope = rememberCoroutineScope()
     val starPromptManager = remember { io.github.audiz.support.StarPromptManager() }
 
@@ -285,6 +263,61 @@ fun App() {
             var trackerSettings by remember { mutableStateOf(false) }
             var homeAccount by remember { mutableStateOf<io.github.audiz.search.SearchSource?>(null) }
             var showYamSyncDialog by remember { mutableStateOf(false) }
+
+            val notifications = remember { AppNotificationController() }
+
+            LaunchedEffect(searchViewModel) {
+                searchViewModel.messages.collectLatest { message ->
+                    val kind = classifyNotificationKind(message)
+                    notifications.show(
+                        rawMessage = message,
+                        kind = kind,
+                        onClick = if (kind == AppNotificationKind.ERROR) {
+                            { dialog = AppDialog.Logs }
+                        } else null,
+                    )
+                }
+            }
+
+            LaunchedEffect(searchViewModel) {
+                // Фильтрация по текущему треку уже выполняется в PlaybackManager.
+                searchViewModel.playbackManager.streamReadFailures.collectLatest {
+                    notifications.show(
+                        rawMessage = "Нет связи с аудиосервером — трек не загружается",
+                        kind = AppNotificationKind.WARNING,
+                        autoDismissMs = 5_500L,
+                    )
+                }
+            }
+
+            LaunchedEffect(searchViewModel) {
+                searchViewModel.playbackErrors.collectLatest { message ->
+                    notifications.show(
+                        rawMessage = message,
+                        kind = AppNotificationKind.ERROR,
+                        onClick = { dialog = AppDialog.Logs },
+                        autoDismissMs = 6_000L,
+                    )
+                }
+            }
+
+            LaunchedEffect(searchViewModel.errorMessage) {
+                val error = searchViewModel.errorMessage ?: return@LaunchedEffect
+                val isMissingFilesError = error.contains("YamSync", ignoreCase = true) ||
+                    error.contains("не найдены на устройстве", ignoreCase = true) ||
+                    error.contains("не скачаны", ignoreCase = true)
+                notifications.show(
+                    rawMessage = error,
+                    kind = AppNotificationKind.ERROR,
+                    actionLabel = if (isMissingFilesError) "YamSync" else null,
+                    onAction = if (isMissingFilesError) {
+                        { showYamSyncDialog = true }
+                    } else null,
+                    onClick = { dialog = AppDialog.Logs },
+                    autoDismissMs = 6_500L,
+                )
+                searchViewModel.errorMessage = null
+            }
 
             LaunchedEffect(Unit) {
                 DeepLinkHandler.pendingYamSyncUri.collect { uri ->
@@ -665,73 +698,6 @@ fun App() {
 
                             Spacer(modifier = Modifier.height(if (compactSearch) 8.dp else 16.dp))
 
-                            searchViewModel.errorMessage?.let { error ->
-                                val displayText = if (error.startsWith("⚠️")) error else "⚠️ Ошибка: $error"
-                                val isMissingFilesError = error.contains("YamSync", ignoreCase = true) ||
-                                    error.contains("не найдены на устройстве", ignoreCase = true) ||
-                                    error.contains("не скачаны", ignoreCase = true)
-                                Card(
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-                                    ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Text(
-                                                text = displayText,
-                                                color = MaterialTheme.colorScheme.error,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                modifier = Modifier.weight(1f).clickable { dialog = AppDialog.Logs }
-                                            )
-                                            IconButton(
-                                                onClick = { searchViewModel.errorMessage = null },
-                                                modifier = Modifier.size(40.dp).pointerHoverIcon(PointerIcon.Hand)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Close,
-                                                    contentDescription = "Закрыть",
-                                                    modifier = Modifier.size(16.dp),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "📋 Нажмите на текст, чтобы открыть логи",
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.clickable { dialog = AppDialog.Logs }
-                                            )
-                                            if (isMissingFilesError) {
-                                                TextButton(
-                                                    onClick = {
-                                                        searchViewModel.errorMessage = null
-                                                        showYamSyncDialog = true
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                    modifier = Modifier.height(28.dp)
-                                                ) {
-                                                    Text("🔄 Открыть YamSync", fontSize = 11.sp)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
-
                             // Информационная строка (без ошибки): статусы торрента и пр.
                             searchViewModel.infoMessage?.let { info ->
                                 Card(
@@ -1009,7 +975,6 @@ fun App() {
             Box(modifier = Modifier.fillMaxSize().onGloballyPositioned { appTopInRoot = it.positionInRoot().y }) {
             Scaffold(
                 containerColor = Color.Transparent,
-                snackbarHost = { SnackbarHost(messageHost) },
                 bottomBar = {
                     if (!usesCompactFullPlayer) Column(
                         modifier = Modifier
@@ -1142,52 +1107,6 @@ fun App() {
                 }
             }
 
-            SnackbarHost(
-                hostState = streamWarningHost,
-                modifier = Modifier.align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .widthIn(max = 400.dp),
-            ) { warning ->
-                val errorColors = MaterialTheme.colorScheme
-                Snackbar(
-                    shape = RoundedCornerShape(16.dp),
-                    containerColor = errorColors.errorContainer,
-                    contentColor = errorColors.onErrorContainer,
-                    modifier = Modifier.shadow(8.dp, RoundedCornerShape(16.dp)),
-                    dismissAction = {
-                        IconButton(
-                            onClick = warning::dismiss,
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Закрыть уведомление",
-                                tint = errorColors.onErrorContainer,
-                            )
-                        }
-                    },
-                ) {
-                    androidx.compose.foundation.layout.Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = errorColors.error,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            warning.visuals.message,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
-
             AppDialogsHost(
                 searchViewModel = searchViewModel,
                 customWallpaper = customWallpaper,
@@ -1251,6 +1170,11 @@ fun App() {
                     onClose = { trackers.close() },
                 )
             }
+
+            AppNotificationOverlay(
+                controller = notifications,
+                modifier = Modifier.align(Alignment.TopCenter).zIndex(100f),
+            )
             }
         }
         }

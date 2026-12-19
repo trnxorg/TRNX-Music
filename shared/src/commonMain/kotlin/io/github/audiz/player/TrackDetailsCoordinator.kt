@@ -55,8 +55,7 @@ class TrackDetailsCoordinator(
             if (localAudioPath != null) {
                 loadSiblingLrcFile(localAudioPath)?.let { return@withContext listOf(it) }
             }
-            val yandexId = trackInfo?.realId?.takeIf { !isLocalTrackId(it) }
-                ?: trackId?.takeIf { !isLocalTrackId(it) }
+            val yandexId = detailsYandexId(trackId, trackInfo?.realId)
             repository.fetchTrackLyricsVariants(
                 yandexTrackId = yandexId,
                 title = cleanTitle,
@@ -125,8 +124,7 @@ class TrackDetailsCoordinator(
         val cacheKey = "${state.trackId.orEmpty()}|$cleanTitle|${state.artistName}|tr=$allowTranslation"
         val trackInfo = getActiveTrack()
         val localAudioPath = resolveLocalAudioPathForLyrics(state.trackId, trackInfo, state.artistName, cleanTitle)
-        val yandexId = trackInfo?.realId?.takeIf { !isLocalTrackId(it) }
-            ?: state.trackId?.takeIf { !isLocalTrackId(it) }
+        val yandexId = detailsYandexId(state.trackId, trackInfo?.realId)
         val chartPositionsSnapshot = collectTrackChartPositions(yandexId)
 
         if (!forceRefresh) {
@@ -269,5 +267,12 @@ class TrackDetailsCoordinator(
             }
         }
         return names.distinct()
+    }
+}
+
+internal fun detailsYandexId(id: String?, realId: String?): String? {
+    if (io.github.audiz.external.isExternalTrackId(id)) return null
+    return listOfNotNull(realId, id).firstOrNull {
+        !isLocalTrackId(it) && !io.github.audiz.external.isExternalTrackId(it)
     }
 }
