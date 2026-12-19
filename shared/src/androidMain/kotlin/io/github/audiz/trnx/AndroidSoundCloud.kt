@@ -27,10 +27,12 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
         .connectTimeout(7, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS).build()
     private val discovering = Mutex()
     private val site = "https://soundcloud.com/"
+    private val mobileSite = "https://m.soundcloud.com/"
     private val asset = Regex("""<script[^>]+src="(https://[^"]+\.sndcdn\.com/[^"]+\.js)"""")
     private val clientPattern = Regex("""client_id\s*:\s*"([0-9a-zA-Z]{32})"""")
 
-    private fun session(): String? = CookieManager.getInstance().getCookie(site)?.split(';')
+    private fun session(): String? = cookieAt(site) ?: cookieAt(mobileSite)
+    private fun cookieAt(origin: String): String? = CookieManager.getInstance().getCookie(origin)?.split(';')
         ?.firstOrNull { it.trim().startsWith("oauth_token=") }?.substringAfter('=')?.trim()
         ?.takeIf { it.isNotBlank() && it.all { c -> c.code in 33..126 } }
 
@@ -39,9 +41,10 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
     override fun hasSession() = login.active() != null
     override fun logout() {
         val cookies = CookieManager.getInstance()
-        for (domain in listOf("", "; Domain=.soundcloud.com")) {
-            cookies.setCookie(site, "oauth_token=; Path=/; Max-Age=0; Secure; HttpOnly$domain")
-        }
+        val expired = "oauth_token=; Path=/; Max-Age=0; Secure; HttpOnly"
+        cookies.setCookie(site, expired)
+        cookies.setCookie(site, "$expired; Domain=.soundcloud.com")
+        cookies.setCookie(mobileSite, expired)
         cookies.flush()
         login.clear()
         SoundCloudPlayback.clear()
