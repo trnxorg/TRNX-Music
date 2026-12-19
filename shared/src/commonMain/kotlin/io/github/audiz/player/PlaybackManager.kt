@@ -1145,6 +1145,13 @@ class PlaybackManager(
                     }
                     effectiveTrackId = resolved.first
                     if (effectiveAlbumId == null) effectiveAlbumId = resolved.second
+                    waveBridge?.onTrackIdResolved(targetTrackId, effectiveTrackId)
+                    upNextQueue.bindResolvedTrackId(targetTrackId, effectiveTrackId)
+                    standaloneTrack?.let { standalone ->
+                        if (PlaybackQueueManager.isSameTrack(standalone, targetTrackId) && standalone.realId != effectiveTrackId) {
+                            standaloneTrack = standalone.copy(realId = effectiveTrackId)
+                        }
+                    }
                 }
 
                 // 2.5. Быстрая проверка доступности YouTube до запуска прокси/FFmpeg (исключает 3-минутные таймауты).

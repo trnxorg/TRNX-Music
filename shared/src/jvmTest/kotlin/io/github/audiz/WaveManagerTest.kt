@@ -472,5 +472,25 @@ class WaveManagerTest {
         assertEquals(2, manager.waveCurrentIndex)
         assertEquals("yt:fresh_next", manager.currentWaveTrack?.id)
     }
+
+    @Test
+    fun testOnTrackIdResolvedBindsRealIdForHighlightingAndMatching() {
+        val manager = WaveManager(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            repository = MusicRepository(),
+            getAccessToken = { "" },
+        )
+        val deezerTrack = FullTrackInfo(id = "dz:987654", title = "Fade to Grey")
+        manager.installInitialTracks(listOf(deezerTrack))
+        manager.playWaveTrack(0)
+
+        manager.onTrackIdResolved("dz:987654", "12345678")
+
+        val updated = manager.waveTracks.first()
+        assertEquals("dz:987654", updated.id)
+        assertEquals("12345678", updated.realId)
+        assertTrue(io.github.audiz.player.PlaybackQueueManager.isSameTrack(updated, "12345678"))
+        assertTrue(io.github.audiz.player.PlaybackQueueManager.isSameTrack(manager.currentWaveTrack!!, "12345678"))
+    }
 }
 

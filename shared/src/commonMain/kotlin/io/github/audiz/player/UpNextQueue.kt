@@ -155,6 +155,37 @@ class UpNextQueue {
 
     fun discardFailedCurrent() { state = state.copy(current = null) }
 
+    fun bindResolvedTrackId(originalTrackId: String, resolvedTrackId: String) {
+        if (originalTrackId == resolvedTrackId || resolvedTrackId.isBlank()) return
+        fun FullTrackInfo.withResolvedId(): FullTrackInfo =
+            if (PlaybackQueueManager.isSameTrack(this, originalTrackId) && realId != resolvedTrackId) {
+                copy(realId = resolvedTrackId)
+            } else {
+                this
+            }
+        fun QueueVisit.withResolvedId(): QueueVisit {
+            val updated = track.withResolvedId()
+            return if (updated !== track) copy(track = updated) else this
+        }
+        fun UpNextEntry.withResolvedId(): UpNextEntry {
+            val updated = track.withResolvedId()
+            return if (updated !== track) copy(track = updated) else this
+        }
+        val cur = state
+        val nextCurrent = cur.current?.withResolvedId()
+        val nextResume = cur.resumeTrack?.withResolvedId()
+        val nextPending = cur.pending.map { it.withResolvedId() }
+        val nextHistory = cur.history.map { it.withResolvedId() }
+        val nextForward = cur.forward.map { it.withResolvedId() }
+        state = cur.copy(
+            current = nextCurrent,
+            resumeTrack = nextResume,
+            pending = nextPending,
+            history = nextHistory,
+            forward = nextForward,
+        )
+    }
+
     fun findTrack(id: String): FullTrackInfo? {
         fun FullTrackInfo.matches() = PlaybackQueueManager.isSameTrack(this, id)
         return state.current?.track?.takeIf { it.matches() }

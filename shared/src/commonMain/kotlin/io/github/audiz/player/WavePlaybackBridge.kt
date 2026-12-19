@@ -38,4 +38,6 @@ interface WavePlaybackBridge {
     fun getWavePlaybackHistory(): List<FullTrackInfo> = emptyList()
 
     fun isRecentWaveRepeat(track: FullTrackInfo): Boolean = false
+
+    fun onTrackIdResolved(originalTrackId: String, resolvedTrackId: String) {}
 }

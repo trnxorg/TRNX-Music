@@ -2348,6 +2348,30 @@ class WaveManager(
         return newTracks
     }
 
+    override fun onTrackIdResolved(originalTrackId: String, resolvedTrackId: String) {
+        if (originalTrackId == resolvedTrackId || resolvedTrackId.isBlank()) return
+        fun FullTrackInfo.withResolvedId(): FullTrackInfo =
+            if (PlaybackQueueManager.isSameTrack(this, originalTrackId) && realId != resolvedTrackId) {
+                copy(realId = resolvedTrackId)
+            } else {
+                this
+            }
+
+        for (i in waveTracks.indices) {
+            val updated = waveTracks[i].withResolvedId()
+            if (updated !== waveTracks[i]) waveTracks[i] = updated
+        }
+        for (i in wavePastTracks.indices) {
+            val updated = wavePastTracks[i].withResolvedId()
+            if (updated !== wavePastTracks[i]) wavePastTracks[i] = updated
+        }
+        for (i in waveFutureTracks.indices) {
+            val updated = waveFutureTracks[i].withResolvedId()
+            if (updated !== waveFutureTracks[i]) waveFutureTracks[i] = updated
+        }
+        activeWaveTrack = activeWaveTrack?.withResolvedId()
+    }
+
     fun removeTrackFromQueue(trackId: String, playNextIfCurrent: Boolean = false) {
         val removedIndices = waveTracks.indices.filter { PlaybackQueueManager.isSameTrack(waveTracks[it], trackId) }
         val removedCurrent = waveTracks.getOrNull(waveCurrentIndex)?.let { PlaybackQueueManager.isSameTrack(it, trackId) } == true
