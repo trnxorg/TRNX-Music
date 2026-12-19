@@ -494,6 +494,23 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     val homeFreshSourceKey: String? get() = settingsManager.homeFreshSourceKey
     fun saveHomeFreshSource(key: String?) = settingsManager.saveHomeFreshSource(key)
 
+    val proxySettings: io.github.audiz.network.ProxySettings get() = settingsManager.proxySettings
+    val isTestingProxy: Boolean get() = settingsManager.isTestingProxy
+    val proxyTestResult: io.github.audiz.network.ProxyTestResult? get() = settingsManager.proxyTestResult
+    private var proxyTestJob: Job? = null
+
+    fun saveProxySettings(settings: io.github.audiz.network.ProxySettings) {
+        proxyTestJob?.cancel()
+        settingsManager.saveProxySettings(settings)
+    }
+
+    fun testProxyConnection(settings: io.github.audiz.network.ProxySettings) {
+        proxyTestJob?.cancel()
+        proxyTestJob = viewModelScope.launch {
+            settingsManager.testProxyConnection(settings)
+        }
+    }
+
     val trackTitleMarqueeMode: io.github.audiz.ui.TrackTitleMarqueeMode
         get() = settingsManager.trackTitleMarqueeMode
 

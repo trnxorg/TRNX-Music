@@ -5,7 +5,6 @@ import io.github.audiz.core.PortableConcurrentMap
 import io.github.audiz.core.currentTimeMillis
 import io.github.audiz.core.platformRequiresMp4Audio
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -172,17 +171,7 @@ object YtmCatalog {
     private const val BROWSER_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    private val client: HttpClient by lazy {
-        HttpClient {
-            followRedirects = true
-            expectSuccess = false
-            install(HttpTimeout) {
-                requestTimeoutMillis = 12_000
-                connectTimeoutMillis = 6_000
-                socketTimeoutMillis = 12_000
-            }
-        }
-    }
+    private val client: HttpClient get() = io.github.audiz.network.CatalogNetwork.youtube
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 

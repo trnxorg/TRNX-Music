@@ -6,10 +6,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.audiz.AppConfigKeys
+import io.github.audiz.DispatcherIO
 import io.github.audiz.YandexCookieService
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.api.PlusStatus
 import io.github.audiz.dsp.AudioVisualizer
+import io.github.audiz.network.ProxyConnectionTester
+import io.github.audiz.network.ProxySettings
+import io.github.audiz.network.ProxyTestResult
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import io.github.audiz.ui.HomeLayout
 import io.github.audiz.ui.TrackTitleMarqueeMode
 import io.github.audiz.ui.defaultAppTheme
@@ -23,6 +30,8 @@ import io.github.audiz.loadSavedSessionToken
 import io.github.audiz.saveAppConfig
 import io.github.audiz.saveMusicStoragePath
 import io.github.audiz.saveSessionToken
+
+private val settingsJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 class SettingsManager(
     private val repository: MusicRepository,
@@ -328,5 +337,44 @@ class SettingsManager(
     fun saveLastAddToPlaylistTab(index: Int) {
         lastAddToPlaylistTab = index
         saveAppConfig(AppConfigKeys.LAST_ADD_TO_PLAYLIST_TAB, index.toString())
+    }
+
+    var proxySettings by mutableStateOf(loadProxySettings())
+        private set
+
+    var isTestingProxy by mutableStateOf(false)
+        private set
+
+    var proxyTestResult by mutableStateOf<ProxyTestResult?>(null)
+        private set
+
+    init {
+        repository.updateProxy(proxySettings)
+    }
+
+    fun saveProxySettings(settings: ProxySettings) {
+        val normalized = settings.normalized()
+        proxySettings = normalized
+        proxyTestResult = null
+        saveAppConfig(AppConfigKeys.PROXY_SETTINGS, settingsJson.encodeToString(normalized))
+        repository.updateProxy(normalized)
+    }
+
+    suspend fun testProxyConnection(settings: ProxySettings) {
+        isTestingProxy = true
+        proxyTestResult = null
+        try {
+            proxyTestResult = withContext(DispatcherIO) {
+                ProxyConnectionTester.test(settings)
+            }
+        } finally {
+            isTestingProxy = false
+        }
+    }
+
+    private fun loadProxySettings(): ProxySettings {
+        val raw = loadAppConfig(AppConfigKeys.PROXY_SETTINGS) ?: return ProxySettings()
+        return runCatching { settingsJson.decodeFromString<ProxySettings>(raw) }
+            .getOrDefault(ProxySettings())
     }
 }

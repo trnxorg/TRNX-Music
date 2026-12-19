@@ -83,6 +83,7 @@ class MediaStreamClient(
     private val context: ApiSessionContext
 ) {
     private val client get() = context.client
+    private val catalogClient get() = io.github.audiz.network.CatalogNetwork.media(client)
 
     private fun HttpRequestBuilder.applyAuthHeaders() {
         with(context) { applyAuthHeaders() }
@@ -251,8 +252,9 @@ class MediaStreamClient(
         endByte: Long,
         hop: Int = 0,
         userAgent: String? = null,
+        external: Boolean = true,
     ): HttpResponse {
-        val resp = client.get(url) {
+        val resp = (if (external) catalogClient else client).get(url) {
             header("Range", "bytes=$startByte-$endByte")
             header("User-Agent", userAgent ?: MEDIA_UA)
             header("Accept", "*/*")
@@ -273,7 +275,7 @@ class MediaStreamClient(
             }
             val target = resolveRedirectTarget(url, loc)
             CoreLogger.d("MediaStreamClient", "Редирект ${resp.status.value} (hop=${hop + 1})")
-            return getWithRedirects(target, startByte, endByte, hop + 1, userAgent)
+            return getWithRedirects(target, startByte, endByte, hop + 1, userAgent, external)
         }
         return resp
     }
@@ -288,7 +290,7 @@ class MediaStreamClient(
         hop: Int = 0,
         userAgent: String? = null,
     ): HttpResponse {
-        val resp = client.get(url) {
+        val resp = catalogClient.get(url) {
             header("User-Agent", userAgent ?: MEDIA_UA)
             header("Accept", "*/*")
             header("Accept-Encoding", "identity")
@@ -332,8 +334,9 @@ class MediaStreamClient(
         startByte: Long,
         endByte: Long,
         userAgent: String? = null,
+        external: Boolean = false,
     ): ByteArray {
-        val resp = getWithRedirects(directUrl, startByte, endByte, userAgent = userAgent)
+        val resp = getWithRedirects(directUrl, startByte, endByte, userAgent = userAgent, external = external)
         // 416 (Requested Range Not Satisfiable) — реальный конец файла ближе,
         // чем обещала мета: возвращаем пусто, плеер корректно увидит EOF.
         if (resp.status.value == 416) return ByteArray(0)

@@ -12,7 +12,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONArray
@@ -35,8 +34,11 @@ class AndroidSoundCloud(
     private val publisher: CloudPublisher,
 ) : SoundCloudClient {
     private val prefs = context.getSharedPreferences("trnx_sc", Context.MODE_PRIVATE)
-    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .connectTimeout(7, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS).build()
+    private val routed = io.github.audiz.network.RoutedOkHttp {
+        followRedirects(false).followSslRedirects(false)
+        .connectTimeout(7, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS)
+    }
+    private val http get() = routed.client()
     private val discovering = Mutex()
     private val site = "https://soundcloud.com/"
     private val mobileSite = "https://m.soundcloud.com/"

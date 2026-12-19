@@ -136,6 +136,9 @@ internal fun AppDialogsHost(
                 personalPlaylists = searchViewModel.personalPlaylists,
                 userPlaylists = searchViewModel.userPlaylists,
             ),
+            proxySettings = searchViewModel.proxySettings,
+            isTestingProxy = searchViewModel.isTestingProxy,
+            proxyTestResult = searchViewModel.proxyTestResult,
         ),
         actions = SettingsActions(
             onClose = closeSettings,
@@ -189,6 +192,8 @@ internal fun AppDialogsHost(
             onToggleHomeRowCoversPinned = searchViewModel.homeMediaCoordinator::toggleHomeRowCoversPinned,
             onSaveHomeLayout = searchViewModel::saveHomeLayout,
             onSaveHomeFreshSource = searchViewModel::saveHomeFreshSource,
+            onSaveProxySettings = searchViewModel::saveProxySettings,
+            onTestProxyConnection = searchViewModel::testProxyConnection,
         )
     )
 

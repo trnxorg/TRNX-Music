@@ -76,6 +76,7 @@ object AppConfigKeys {
     const val WINDOW_WIDTH = "window_width"
     const val WINDOW_HEIGHT = "window_height"
     const val WINDOW_IS_MAXIMIZED = "window_is_maximized"
+    const val PROXY_SETTINGS = "proxy_settings"
 
     fun eqBand(index: Int): String = "eq_band_$index"
 }

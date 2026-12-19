@@ -10,7 +10,11 @@ import kotlin.random.Random
 import io.github.audiz.core.CoreLogger
 import kotlinx.coroutines.CancellationException
 
-class YnisonService(private val client: HttpClient) {
+class YnisonService(private val getClient: () -> HttpClient) {
+    constructor(client: HttpClient) : this({ client })
+
+    private val client: HttpClient
+        get() = getClient()
 
     var lastYnisonHost: String? = null
         private set

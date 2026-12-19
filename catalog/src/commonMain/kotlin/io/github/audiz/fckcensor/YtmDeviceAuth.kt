@@ -2,7 +2,6 @@ package io.github.audiz.fckcensor
 
 import io.github.audiz.core.CoreLogger
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -67,17 +66,7 @@ object YtmDeviceAuth {
     private const val DEVICE_CODE_URL = "https://oauth2.googleapis.com/device/code"
     private const val TOKEN_URL = "https://oauth2.googleapis.com/token"
 
-    private val client: HttpClient by lazy {
-        HttpClient {
-            followRedirects = true
-            expectSuccess = false
-            install(HttpTimeout) {
-                requestTimeoutMillis = 12_000
-                connectTimeoutMillis = 6_000
-                socketTimeoutMillis = 12_000
-            }
-        }
-    }
+    private val client: HttpClient get() = io.github.audiz.network.CatalogNetwork.youtube
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 

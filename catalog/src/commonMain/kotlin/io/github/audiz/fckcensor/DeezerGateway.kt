@@ -2,7 +2,6 @@ package io.github.audiz.fckcensor
 
 import io.github.audiz.core.CoreLogger
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -102,17 +101,7 @@ object DeezerGateway {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    private val client: HttpClient by lazy {
-        HttpClient {
-            followRedirects = true
-            expectSuccess = false
-            install(HttpTimeout) {
-                requestTimeoutMillis = 15_000
-                connectTimeoutMillis = 8_000
-                socketTimeoutMillis = 15_000
-            }
-        }
-    }
+    private val client: HttpClient get() = io.github.audiz.network.CatalogNetwork.deezer
 
     private const val GW_URL = "https://www.deezer.com/ajax/gw-light.php"
     private const val GET_URL = "https://media.deezer.com/v1/get_url"

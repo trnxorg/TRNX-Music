@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonOutline
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,6 +42,10 @@ import androidx.compose.ui.text.font.FontWeight
 import io.github.audiz.addons.AiFilterMode
 import io.github.audiz.api.PlusStatus
 import io.github.audiz.fckcensor.FckCensorControl
+import io.github.audiz.network.ProxyScope
+import io.github.audiz.network.ProxySettings
+import io.github.audiz.network.ProxyTestResult
+import io.github.audiz.network.ProxyType
 import io.github.audiz.player.RecentPlaybackHistory
 import androidx.compose.ui.unit.dp
 import org.trnx.music.handheld.handheldFocusGroup
@@ -89,6 +94,9 @@ data class SettingsState(
     val homeLayout: HomeLayout = HomeLayout(),
     val homeFreshSourceKey: String? = null,
     val homeFreshSources: List<HomeFreshSource> = emptyList(),
+    val proxySettings: ProxySettings = ProxySettings(),
+    val isTestingProxy: Boolean = false,
+    val proxyTestResult: ProxyTestResult? = null,
 )
 
 data class SettingsActions(
@@ -135,6 +143,8 @@ data class SettingsActions(
     val onServicesChanged: () -> Unit = {},
     val onYoutubeLogout: () -> Unit = {},
     val onCloudChanged: () -> Unit = {},
+    val onSaveProxySettings: (ProxySettings) -> Unit = {},
+    val onTestProxyConnection: (ProxySettings) -> Unit = {},
 )
 
 @Composable
@@ -355,6 +365,7 @@ private enum class SettingsSection(
         "Главная", Icons.Filled.Home,
         listOf(SettingsBlock.HomeBackgrounds, SettingsBlock.HomeSections, SettingsBlock.HomeFreshSource)
     ),
+    Network("Сеть и прокси", Icons.Filled.Public, listOf(SettingsBlock.Proxy)),
     MyWave("Моя волна", Icons.Filled.Waves, listOf(SettingsBlock.WaveLoopProtection)),
     Addons("Дополнения", Icons.Filled.Extension, emptyList()),
     Diagnostics("Диагностика", Icons.Filled.MonitorHeart, listOf(SettingsBlock.Logs, SettingsBlock.WaveConnection)),
@@ -373,6 +384,16 @@ private enum class SettingsSection(
             "$theme · ${AppAccentColor.fromKey(state.accentColor).title}"
         }
         Home -> "${state.homeLayout.visibleSections.size} из ${HomeSection.entries.size} блоков на главной"
+        Network -> {
+            val proxy = state.proxySettings
+            if (!proxy.isConfigured) {
+                "Системная сеть"
+            } else {
+                val proto = if (proxy.type == ProxyType.SOCKS5) "SOCKS5" else "HTTP"
+                val scopeLabel = if (proxy.scope == ProxyScope.EXTERNAL_ONLY) "внешние" else "с Яндексом"
+                "$proto · ${proxy.host}:${proxy.port} · $scopeLabel"
+            }
+        }
         MyWave -> if (state.waveLoopProtectionEnabled) "Защита от зацикливания включена" else null
         Addons -> "Версии треков · ${state.fckCensorControl.title}"
         Account -> SettingsPage.entries.filter { it.section == Account && it.visible }.joinToString(" · ") { it.title }

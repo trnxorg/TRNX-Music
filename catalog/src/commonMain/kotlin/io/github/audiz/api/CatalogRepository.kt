@@ -217,7 +217,7 @@ fun MusicRepository.youtubeDownload(trackId: String): YoutubeDownload? {
         alternative = { engine.audioStreams(videoId) },
         sizeOf = mediaStreamClient::fetchContentSize,
         fetchRange = { stream, start, end ->
-            mediaStreamClient.fetchEncryptedRange(stream.url, start, end, stream.userAgent)
+            mediaStreamClient.fetchEncryptedRange(stream.url, start, end, stream.userAgent, external = true)
         },
     )
 }
@@ -238,7 +238,9 @@ suspend fun MusicRepository.refreshTrackStreamMeta(
 /** One decoding path for playback, read-ahead and saving. The end offset is inclusive. */
 suspend fun MusicRepository.readAudioRange(meta: TrackStreamMeta, start: Long, end: Long): ByteArray {
     require(start >= 0 && end in start until meta.totalSizeBytes)
-    val bytes = fetchEncryptedRange(meta.directUrl, start, end, meta.userAgent)
+    val bytes = mediaStreamClient.fetchEncryptedRange(
+        meta.directUrl, start, end, meta.userAgent, external = !meta.encrypted || meta.dzBlowfish,
+    )
     return decodeAudioRange(meta, bytes, start, end)
 }
 

@@ -74,10 +74,22 @@ class YoutubeBackend(private val context: Context) : YoutubeEngine {
         lock.readLock().lock()
         val watchdog = Executors.newSingleThreadScheduledExecutor()
         val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        var proxyFile: File? = null
         try {
             request.addOption("--ignore-config").addOption("--no-plugin-dirs").addOption("--no-colors")
                 .addOption("--socket-timeout", 7).addOption("--retries", 0).addOption("--extractor-retries", 0).addOption("--fragment-retries", 1)
                 .addOption("--no-playlist")
+            io.github.audiz.network.CatalogNetwork.proxy?.let { proxy ->
+                // Keep HTTP credentials out of process arguments and diagnostic output.
+                val url = YoutubeProtocol.proxyUrl(proxy)
+                if (proxy.username.isEmpty()) request.addOption("--proxy", url)
+                else {
+                    val file = File.createTempFile("yt-network-", ".conf", context.cacheDir)
+                    proxyFile = file
+                    file.writeText("--proxy $url\\n")
+                    request.addOption("--config-locations", file.absolutePath)
+                }
+            }
             val start = System.nanoTime()
             watchdog.scheduleAtFixedRate({
                 try {
@@ -95,6 +107,7 @@ class YoutubeBackend(private val context: Context) : YoutubeEngine {
             val (code, message) = if (timedOut.get()) "timeout" to "YouTube не ответил вовремя." else YoutubeProtocol.error(error.message.orEmpty())
             throw YoutubeFailure(code, message)
         } finally {
+            proxyFile?.delete()
             watchdog.shutdownNow()
             lock.readLock().unlock()
         }

@@ -3,6 +3,8 @@ package io.github.audiz.api
 import io.github.audiz.YandexCookieService
 import io.github.audiz.core.NativeTrackSigner
 import io.github.audiz.core.constantTimeEquals
+import io.github.audiz.network.ProxySettings
+import io.github.audiz.network.createPlatformHttpClient
 import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.plugins.*
@@ -16,8 +18,26 @@ import kotlinx.serialization.json.*
 import kotlinx.coroutines.CancellationException
 
 class ApiSessionContext(
-    val client: HttpClient = createDefaultHttpClient()
+    initialClient: HttpClient = createDefaultHttpClient()
 ) {
+    @kotlin.concurrent.Volatile
+    var client: HttpClient = initialClient
+        private set
+
+    private var appliedProxy: ProxySettings? = null
+
+    fun updateProxy(settings: ProxySettings) {
+        val target = settings.normalized().takeIf { it.appliesToAll() }
+        if (target == appliedProxy) return
+        val previous = client
+        client = if (target != null) {
+            createPlatformHttpClient(target) { applyDefaultConfig() }
+        } else {
+            createDefaultHttpClient()
+        }
+        appliedProxy = target
+        previous.close()
+    }
     val trackSigner = NativeTrackSigner()
 
     val json: Json = Json {
@@ -118,6 +138,10 @@ class ApiSessionContext(
         const val ACCEPT_LANGUAGE_RU = "ru-RU,ru;q=0.9,en;q=0.8"
 
         fun createDefaultHttpClient(): HttpClient = HttpClient {
+            applyDefaultConfig()
+        }
+
+        private fun HttpClientConfig<*>.applyDefaultConfig() {
             followRedirects = false
             expectSuccess = false
             install(ContentNegotiation) {

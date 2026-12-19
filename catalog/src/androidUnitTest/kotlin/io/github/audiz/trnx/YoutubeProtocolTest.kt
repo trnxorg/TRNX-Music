@@ -5,6 +5,16 @@ import kotlin.test.*
 
 class YoutubeProtocolTest {
     @Test
+    fun proxyArgumentsAreEncodedAndRestrictedToHosts() {
+        val proxy = io.github.audiz.network.ProxySettings(
+            enabled = true, host = "::1", port = 8000, username = "proxy user", password = "a@b#c:d",
+        )
+        assertEquals("http://proxy%20user:a%40b%23c%3Ad@[::1]:8000", YoutubeProtocol.proxyUrl(proxy))
+        assertFailsWith<IllegalArgumentException> { YoutubeProtocol.proxyUrl(proxy.copy(host = "bad/url")) }
+        assertFalse(proxy.toString().contains(proxy.password))
+    }
+
+    @Test
     fun extractsOnlyDownloadableFormatsOfTheSelectedVideoAndLanguage() {
         val id = "Abcdef123_-"
         val data = JSONObject("""

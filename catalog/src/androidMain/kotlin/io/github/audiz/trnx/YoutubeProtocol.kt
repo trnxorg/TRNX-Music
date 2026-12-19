@@ -10,6 +10,15 @@ import java.util.Locale
 
 /** Values crossing the UI / yt-dlp boundary. No shell command strings or media URLs. */
 internal object YoutubeProtocol {
+    fun proxyUrl(proxy: io.github.audiz.network.ProxySettings): String {
+        require(proxy.isConfigured)
+        val scheme = if (proxy.type == io.github.audiz.network.ProxyType.HTTP) "http" else "socks5"
+        val host = if (':' in proxy.host) "[${proxy.host}]" else proxy.host
+        fun encode(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+        val auth = if (proxy.username.isEmpty()) "" else "${encode(proxy.username)}:${encode(proxy.password)}@"
+        return "$scheme://$auth$host:${proxy.port}"
+    }
+
     private val videoId = Regex("[A-Za-z0-9_-]{11}")
     fun id(value: String): String = value.also { require(videoId.matches(it)) { "Неверная ссылка YouTube" } }
     fun url(value: String) = "https://www.youtube.com/watch?v=${id(value)}"

@@ -75,6 +75,7 @@ internal enum class SettingsBlock {
     HomeBackgrounds,
     HomeSections,
     HomeFreshSource,
+    Proxy,
     AiFilter,
     FckCensor,
     Youtube,
@@ -120,6 +121,7 @@ internal enum class SettingsBlock {
             SoundCloud -> SoundCloudSettings(actions.onCloudChanged)
             Spotify -> SpotifyAccountBlock()
             RuTracker -> RuTrackerAccountBlock(actions.onRuTrackerReady)
+            Proxy -> ProxyNetworkSettings(state, actions)
         }
     }
 }

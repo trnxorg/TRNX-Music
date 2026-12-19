@@ -1,19 +1,24 @@
 package io.github.audiz.api
 
 import io.github.audiz.models.*
+import io.github.audiz.network.ProxySettings
 
 open class MusicRepository(
     val context: ApiSessionContext = ApiSessionContext(),
     val searchClient: SearchClient = SearchClient(context),
     val playlistsClient: PlaylistsClient = PlaylistsClient(context, searchClient),
     val mediaStreamClient: MediaStreamClient = MediaStreamClient(context),
-    val ynisonService: YnisonService = YnisonService(context.client),
+    val ynisonService: YnisonService = YnisonService { context.client },
     val waveClient: WaveClient = WaveClient(context, ynisonService),
     val lyricsClient: LyricsClient = LyricsClient(context),
     val trackInfoClient: TrackInfoClient = TrackInfoClient(context) { text ->
         lyricsClient.translateText(text, targetLang = "ru")
     },
 ) {
+    fun updateProxy(settings: ProxySettings) {
+        context.updateProxy(settings)
+        io.github.audiz.network.CatalogNetwork.updateProxy(settings)
+    }
     fun getAccessToken(): String = context.accessToken
 
     fun getSessionToken(): String = context.accessToken

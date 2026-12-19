@@ -6,7 +6,6 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import okhttp3.HttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -107,9 +106,12 @@ internal class CloudReader(
 
     companion object {
         private val contentRange = Regex("""bytes (\d+)-(\d+)/(\d+)""")
-        private val client = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS)
+        private val routed = io.github.audiz.network.RoutedOkHttp {
+            connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(3, TimeUnit.SECONDS).followRedirects(false)
-            .protocols(listOf(Protocol.HTTP_1_1)).build()
+            .protocols(listOf(Protocol.HTTP_1_1))
+        }
+        private val client get() = routed.client()
     }
 }
 
