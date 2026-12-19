@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.audiz.search.SearchSource
 import io.github.audiz.search.MusicServices
+import io.github.audiz.search.forEachSearchRow
 import org.jetbrains.compose.resources.painterResource
 import yandexmusicdownloader.shared.generated.resources.*
 
@@ -88,7 +89,16 @@ internal fun SearchEngineSelector(
             Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            MusicServices.enabled.forEach { item ->
+            MusicServices.enabled.forEachSearchRow(MusicServices.current.torrents, torrentRow = {
+                DropdownMenuItem(
+                    text = { Text("Торренты") },
+                    leadingIcon = { Image(painterResource(Res.drawable.source_rutracker), null, Modifier.size(24.dp)) },
+                    onClick = {
+                        expanded = false
+                        onTorrentClick()
+                    },
+                )
+            }) { item ->
                 DropdownMenuItem(
                     text = { Text(item.label, maxLines = 1) },
                     leadingIcon = { SourceIcon(item) },
@@ -101,14 +111,6 @@ internal fun SearchEngineSelector(
                     },
                 )
             }
-            if (MusicServices.current.torrents) DropdownMenuItem(
-                text = { Text("Торренты") },
-                leadingIcon = { Image(painterResource(Res.drawable.source_rutracker), null, Modifier.size(24.dp)) },
-                onClick = {
-                    expanded = false
-                    onTorrentClick()
-                },
-            )
         }
     }
 }

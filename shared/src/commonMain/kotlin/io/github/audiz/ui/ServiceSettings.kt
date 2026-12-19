@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.audiz.search.MusicServices
+import io.github.audiz.search.forEachSearchRow
 import io.github.audiz.search.SearchSource
 import io.github.audiz.search.ServiceSelection
 import org.jetbrains.compose.resources.DrawableResource
@@ -43,13 +44,14 @@ internal fun ServiceSettings(onChanged: () -> Unit) {
     Text("Выберите каталоги для поиска и подбора других версий.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(8.dp))
-    available.forEach { source ->
+    available.forEachSearchRow(showTorrents = true, torrentRow = {
+        ServiceRow("Торренты", Res.drawable.mono_rutracker, selection.torrents) {
+            applySelection(selection.copy(torrents = it))
+        }
+    }) { source ->
         ServiceRow(source.label, source.monoLogo, source in selection, source != single) {
             applySelection(selection.withSource(source, it, available))
         }
-    }
-    ServiceRow("Торренты", Res.drawable.mono_rutracker, selection.torrents) {
-        applySelection(selection.copy(torrents = it))
     }
 }
 

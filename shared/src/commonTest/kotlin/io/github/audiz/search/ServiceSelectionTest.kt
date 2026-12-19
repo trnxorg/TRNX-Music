@@ -9,6 +9,17 @@ class ServiceSelectionTest {
     private val sources = SearchSource.entries.toList()
 
     @Test
+    fun localSearchFollowsTorrentsAndSurvivesHidingThem() {
+        fun rows(enabled: List<SearchSource>, torrents: Boolean) = buildList {
+            enabled.forEachSearchRow(torrents, torrentRow = { add("Торренты") }) { add(it.label) }
+        }
+        val both = listOf(SearchSource.YANDEX, SearchSource.LOCAL)
+        assertEquals(listOf("Яндекс Музыка", "Торренты", "На устройстве"), rows(both, true))
+        assertEquals(listOf("Яндекс Музыка", "На устройстве"), rows(both, false))
+        assertEquals(listOf("Яндекс Музыка", "Торренты"), rows(both.take(1), true))
+    }
+
+    @Test
     fun spotifyRequiresExplicitOptInOnFreshAndExistingInstalls() {
         assertEquals(ServiceSelection(), ServiceSelection.decode(null, sources))
         assertEquals(ServiceSelection(), ServiceSelection.decode("unused", sources))
