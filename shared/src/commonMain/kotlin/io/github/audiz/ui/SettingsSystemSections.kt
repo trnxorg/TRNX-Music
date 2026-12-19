@@ -45,6 +45,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.audiz.YandexCookieService
+import io.github.audiz.api.PlusStatus
 import io.github.audiz.player.RecentPlaybackHistory
 import kotlin.math.roundToInt
 
@@ -214,24 +215,35 @@ internal fun YandexAccountSettings(state: SettingsState, actions: SettingsAction
 
     if (state.currentAccessToken.isNotBlank()) {
         Spacer(modifier = Modifier.height(8.dp))
-        val badgeColor = when (state.hasPlusSubscription) {
-            true -> Color(0xFF4CAF50)
-            false -> Color(0xFFFFA000)
-            null -> MaterialTheme.colorScheme.onSurfaceVariant
+        val badgeColor = when (state.plusStatus) {
+            PlusStatus.ACTIVE -> Color(0xFF4CAF50)
+            PlusStatus.INACTIVE -> Color(0xFFFFA000)
+            PlusStatus.FULL_TRACKS -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
-        val badgeIcon = when (state.hasPlusSubscription) {
-            true -> "👑"
-            false -> "⚠️"
+        val badgeIcon = when (state.plusStatus) {
+            PlusStatus.ACTIVE -> "👑"
+            PlusStatus.INACTIVE -> "⚠️"
+            PlusStatus.FULL_TRACKS -> "✓"
             null -> "⏳"
+            else -> "ℹ️"
         }
-        val badgeTitle = when (state.hasPlusSubscription) {
-            true -> "Подписка Яндекс Плюс активна"
-            false -> "Подписка Яндекс Плюс не активна"
+        val badgeTitle = when (state.plusStatus) {
+            PlusStatus.ACTIVE -> "Подписка Яндекс Плюс активна"
+            PlusStatus.INACTIVE -> "Подписка Яндекс Плюс не активна"
+            PlusStatus.FULL_TRACKS -> "Доступны полные треки"
+            PlusStatus.UNKNOWN -> "Статус Плюса неизвестен"
+            PlusStatus.SIGN_IN_REQUIRED -> "Нужен повторный вход"
+            PlusStatus.UNAVAILABLE -> "Не удалось проверить Плюс"
             null -> "Проверка подписки Яндекс Плюс..."
         }
-        val badgeSubtitle = when (state.hasPlusSubscription) {
-            true -> "Доступны персональные рекомендации и все стили Волны"
-            false -> "Базовый режим: доступны чарты и стандартная Моя Волна"
+        val badgeSubtitle = when (state.plusStatus) {
+            PlusStatus.ACTIVE -> "Доступны персональные рекомендации и все стили Волны"
+            PlusStatus.INACTIVE -> "Базовый режим: доступны чарты и стандартная Моя Волна"
+            PlusStatus.FULL_TRACKS -> "Яндекс не подтвердил статус Плюса."
+            PlusStatus.UNKNOWN -> "Яндекс не вернул данные о подписке."
+            PlusStatus.SIGN_IN_REQUIRED -> "Войдите в Яндекс Музыку ещё раз."
+            PlusStatus.UNAVAILABLE -> "Повторите проверку позже."
             null -> "Запрашиваем статус аккаунта в Яндекс Музыке..."
         }
 
@@ -271,6 +283,7 @@ internal fun YandexAccountSettings(state: SettingsState, actions: SettingsAction
                 }
                 IconButton(
                     onClick = { actions.onRefreshPlusSubscription() },
+                    enabled = state.plusStatus != null,
                     modifier = Modifier
                         .size(32.dp)
                         .pointerHoverIcon(PointerIcon.Hand)

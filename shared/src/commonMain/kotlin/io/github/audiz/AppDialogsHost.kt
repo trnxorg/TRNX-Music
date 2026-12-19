@@ -111,7 +111,7 @@ internal fun AppDialogsHost(
             youtubeLoudnessOffsetDb = searchViewModel.youtubeLoudnessOffsetDb,
             yandexLoudnessOffsetDb = searchViewModel.yandexLoudnessOffsetDb,
             isUiWatchdogActive = searchViewModel.isUiWatchdogActive,
-            hasPlusSubscription = searchViewModel.hasPlusSubscription,
+            plusStatus = searchViewModel.plusStatus,
             aiFilterMode = searchViewModel.aiFilterCoordinator.aiFilterMode,
             aiBlacklistVersion = searchViewModel.aiFilterCoordinator.aiBlacklist?.version,
             waveLoopProtectionEnabled = searchViewModel.waveLoopProtectionEnabled,

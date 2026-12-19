@@ -74,7 +74,7 @@ class MusicRepository(
 
     suspend fun getAccountUid(): String? = context.getAccountUid()
 
-    suspend fun getAccountPlusInfo(): Boolean = context.getAccountPlusInfo()
+    suspend fun getAccountPlusInfo(): PlusStatus = context.getAccountPlusInfo()
 
     suspend fun getLikedArtists(): List<FullArtistInfo> = playlistsClient.getLikedArtists()
 

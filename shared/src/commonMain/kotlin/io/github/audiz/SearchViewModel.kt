@@ -309,7 +309,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         get() = settingsManager.storageStatusMessage
         set(value) { settingsManager.storageStatusMessage = value }
 
-    val hasPlusSubscription: Boolean? get() = settingsManager.hasPlusSubscription
+    val plusStatus get() = settingsManager.plusStatus
     fun refreshPlusSubscription() {
         launchSafe { settingsManager.checkPlusSubscription() }
     }

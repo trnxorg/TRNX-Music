@@ -116,6 +116,11 @@ kotlin {
         jvmMain.get().dependsOn(jvmAndAndroidMain)
         androidMain.get().dependsOn(jvmAndAndroidMain)
 
+        jvmTest.dependencies {
+            implementation(kotlin("test"))
+            implementation("io.ktor:ktor-client-mock:3.0.0")
+        }
+
         jvmMain.dependencies {
             implementation("io.ktor:ktor-client-cio:3.0.0")
             implementation("net.java.dev.jna:jna:5.16.0")

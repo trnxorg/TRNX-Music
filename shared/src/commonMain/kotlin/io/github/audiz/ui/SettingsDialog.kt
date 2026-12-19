@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import io.github.audiz.addons.AiFilterMode
+import io.github.audiz.api.PlusStatus
 import io.github.audiz.ai.AiProviderConfig
 import io.github.audiz.ai.AiProviderTestResult
 import io.github.audiz.ai.AiTokenUsageStats
@@ -69,7 +70,7 @@ data class SettingsState(
     val youtubeLoudnessOffsetDb: Float = VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat(),
     val yandexLoudnessOffsetDb: Float = VolumeNormalization.DEFAULT_YANDEX_OFFSET_DB.toFloat(),
     val isUiWatchdogActive: Boolean = false,
-    val hasPlusSubscription: Boolean? = null,
+    val plusStatus: PlusStatus? = null,
     val aiFilterMode: AiFilterMode = AiFilterMode.LABELS,
     val aiBlacklistVersion: Int? = null,
     val waveLoopProtectionEnabled: Boolean = false,
