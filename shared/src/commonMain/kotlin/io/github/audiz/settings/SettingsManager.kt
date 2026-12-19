@@ -343,6 +343,12 @@ class SettingsManager(
     var proxyTestResult by mutableStateOf<ProxyTestResult?>(null)
         private set
 
+    var isTestingYouTubeRadio by mutableStateOf(false)
+        private set
+
+    var youTubeRadioTestResult by mutableStateOf<ProxyTestResult?>(null)
+        private set
+
     init {
         repository.updateProxy(proxySettings)
     }
@@ -351,6 +357,7 @@ class SettingsManager(
         val normalized = settings.normalized()
         proxySettings = normalized
         proxyTestResult = null
+        youTubeRadioTestResult = null
         saveAppConfig(AppConfigKeys.PROXY_SETTINGS, settingsJson.encodeToString(normalized))
         repository.updateProxy(normalized)
         io.github.audiz.stream.LocalStreamProxy.invalidateAllSessions()
@@ -377,6 +384,18 @@ class SettingsManager(
             }
         } finally {
             isTestingProxy = false
+        }
+    }
+
+    suspend fun testYouTubeRadio(settings: ProxySettings) {
+        isTestingYouTubeRadio = true
+        youTubeRadioTestResult = null
+        try {
+            youTubeRadioTestResult = withContext(DispatcherIO) {
+                ProxyConnectionTester.testYouTubeRadio(settings)
+            }
+        } finally {
+            isTestingYouTubeRadio = false
         }
     }
 

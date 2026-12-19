@@ -131,6 +131,8 @@ internal fun AppDialogsHost(
             proxySettings = searchViewModel.proxySettings,
             isTestingProxy = searchViewModel.isTestingProxy,
             proxyTestResult = searchViewModel.proxyTestResult,
+            isTestingYouTubeRadio = searchViewModel.isTestingYouTubeRadio,
+            youTubeRadioTestResult = searchViewModel.youTubeRadioTestResult,
             tasteStatistics = searchViewModel.tasteStatistics,
             isTasteStatisticsLoading = searchViewModel.isTasteStatisticsLoading,
             isTasteExporting = searchViewModel.isTasteExporting,
@@ -196,6 +198,7 @@ internal fun AppDialogsHost(
             onToggleSoundCloud = searchViewModel::setSoundCloudEnabled,
             onSaveProxySettings = searchViewModel::saveProxySettings,
             onTestProxyConnection = searchViewModel::testProxyConnection,
+            onTestYouTubeRadio = searchViewModel::testYouTubeRadio,
             onRefreshTasteStatistics = searchViewModel::refreshTasteStatistics,
             onExportWaveDiagnostics = searchViewModel::exportWaveDiagnostics,
             onPlayTasteTrackList = { tracks, startTrack ->

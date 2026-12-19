@@ -428,7 +428,7 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
         )
     }
 
-    if (enabled || hasChanges || state.isSoundCloudEnabled) {
+    if (enabled || hasChanges || state.isSoundCloudEnabled || state.isYouTubeEnabled) {
         Spacer(Modifier.height(12.dp))
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -444,6 +444,28 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
                     Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Сохранить", maxLines = 1, softWrap = false)
+                }
+            }
+            if (state.isYouTubeEnabled) {
+                OutlinedButton(
+                    onClick = { actions.onTestYouTubeRadio(buildDraft()) },
+                    enabled = !state.isTestingYouTubeRadio && (!enabled || (isHostValid && isPortValid)),
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                ) {
+                    if (state.isTestingYouTubeRadio) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(Icons.Filled.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (state.isTestingYouTubeRadio) "Проверка..." else "Проверить YouTube Radio",
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
             if (state.isSoundCloudEnabled) {
@@ -471,33 +493,53 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
         }
     }
 
+    state.youTubeRadioTestResult?.let { result ->
+        Spacer(Modifier.height(10.dp))
+        ProxyTestStatusRow(
+            result = result,
+            serviceName = "YouTube Radio",
+        )
+    }
+
     state.proxyTestResult?.let { result ->
         Spacer(Modifier.height(10.dp))
-        val (isOk, text) = when (result) {
-            is ProxyTestResult.Success -> {
-                val route = if (result.viaProxy) "через прокси" else "напрямую"
-                true to "SoundCloud доступен $route · ${result.latencyMs} мс"
-            }
-            is ProxyTestResult.Failure -> false to result.message
+        ProxyTestStatusRow(
+            result = result,
+            serviceName = "SoundCloud",
+        )
+    }
+}
+
+@Composable
+private fun ProxyTestStatusRow(
+    result: ProxyTestResult,
+    serviceName: String,
+) {
+    val (isOk, text) = when (result) {
+        is ProxyTestResult.Success -> {
+            val route = if (result.viaProxy) "через прокси" else "напрямую"
+            val suffix = result.detail?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+            true to "$serviceName доступен $route · ${result.latencyMs} мс$suffix"
         }
-        val tint = if (isOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(
-                imageVector = if (isOk) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall,
-                color = tint,
-            )
-        }
+        is ProxyTestResult.Failure -> false to result.message
+    }
+    val tint = if (isOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Icon(
+            imageVector = if (isOk) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = tint,
+        )
     }
 }
 

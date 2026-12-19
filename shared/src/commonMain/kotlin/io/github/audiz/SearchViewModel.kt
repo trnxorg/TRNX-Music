@@ -418,10 +418,14 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     val isSoundCloudEnabled: Boolean get() = settingsManager.isSoundCloudEnabled
     val isTestingProxy: Boolean get() = settingsManager.isTestingProxy
     val proxyTestResult: io.github.audiz.network.ProxyTestResult? get() = settingsManager.proxyTestResult
+    val isTestingYouTubeRadio: Boolean get() = settingsManager.isTestingYouTubeRadio
+    val youTubeRadioTestResult: io.github.audiz.network.ProxyTestResult? get() = settingsManager.youTubeRadioTestResult
     private var proxyTestJob: Job? = null
+    private var youtubeRadioTestJob: Job? = null
 
     fun saveProxySettings(settings: io.github.audiz.network.ProxySettings) {
         proxyTestJob?.cancel()
+        youtubeRadioTestJob?.cancel()
         settingsManager.saveProxySettings(settings)
         youTubeAvailabilityMonitor.invalidate()
         homeFreshTracksCoordinator.clearYouTubePool()
@@ -465,6 +469,13 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 youTubeAvailabilityMonitor.invalidate()
                 waveManager.onNetworkOrProxyChanged()
             }
+        }
+    }
+
+    fun testYouTubeRadio(settings: io.github.audiz.network.ProxySettings) {
+        youtubeRadioTestJob?.cancel()
+        youtubeRadioTestJob = viewModelScope.launch {
+            settingsManager.testYouTubeRadio(settings)
         }
     }
 
