@@ -127,7 +127,11 @@ class AndroidSoundCloud(
                 }
                 optional && (status == 404 || (!personal && status in listOf(401, 403))) -> return "{}"
                 status == 401 && privateRequest -> {
-                    if (personal) error("Проверьте вход в SoundCloud")
+                    if (personal) {
+                        // Only /me can invalidate the session. Avoid one account request per related track.
+                        if (path == "mixed-selections" && login.active() == token) api("me")
+                        error("SoundCloud не разрешил доступ к подборке")
+                    }
                     if (path == "me") login.rejected(checkNotNull(token))
                     error(if (path == "me") "Сайт открыт, но SoundCloud не подтвердил вход. Проверьте аккаунт в браузере."
                         else "SoundCloud не разрешил скачать оригинал. Проверьте вход.")

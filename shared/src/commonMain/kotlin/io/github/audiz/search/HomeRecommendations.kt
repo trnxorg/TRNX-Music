@@ -27,6 +27,15 @@ internal data class MixPicker(
     val mix: HomeMix, val items: List<MixOption>, val preview: Boolean,
     val selected: String? = null,
     val showDefault: Boolean = true,
+    val error: String? = null,
+)
+
+internal fun cloudMixPicker(
+    mixes: List<CloudMix>, preview: Boolean, selected: String?,
+) = MixPicker(
+    HomeMix.CLOUD, mixes.map { it.option() }, preview, selected,
+    showDefault = mixes.any { it.kind == CloudMixKind.RELATED },
+    error = if (mixes.isEmpty()) "В SoundCloud пока нет персональных подборок" else null,
 )
 
 /** Discover offers several related-track lists, not one radio stream. Keep each list's ranking. */
@@ -100,15 +109,17 @@ internal class HomeRecommendations(
     }
 
     private suspend fun choices(mix: HomeMix, preview: Boolean) {
-        val options = when (mix) {
+        val selected = selections[mix]?.id
+        val menu = when (mix) {
             HomeMix.SUPER -> withContext(DispatcherIO) {
-                YtmDiscovery.personalMixes().filterNot { it.supermix }.map { MixOption(it.id, it.title) }
+                val options = YtmDiscovery.personalMixes().filterNot { it.supermix }.map { MixOption(it.id, it.title) }
+                MixPicker(mix, options, preview, selected)
             }
-            HomeMix.CLOUD -> SoundCloud.backend.mixes().map { it.option() }
-            else -> emptyList()
+            HomeMix.CLOUD -> cloudMixPicker(SoundCloud.backend.mixes(), preview, selected)
+            else -> return
         }
-        if (options.isEmpty() && mix != HomeMix.SUPER) onMessage("${mix.source.label} пока не вернул подборки")
-        else picker = MixPicker(mix, options, preview, selections[mix]?.id)
+        currentCoroutineContext().ensureActive()
+        picker = menu
     }
 
     fun choose(item: MixOption?) {
@@ -126,6 +137,13 @@ internal class HomeRecommendations(
             onMessage("Войдите в ${mix.source.label}")
             return
         }
+        fun cloudMenu(message: String? = null) = MixPicker(
+            mix, emptyList(), preview, selections[mix]?.id, showDefault = false, error = message,
+        )
+        fun failed(message: String) {
+            if (mix == HomeMix.CLOUD) picker = cloudMenu(message) else onMessage(message)
+        }
+        if (mix == HomeMix.CLOUD && choose) picker = cloudMenu()
         loading = mix
         request = scope.launch {
             try {
@@ -159,8 +177,8 @@ internal class HomeRecommendations(
                                 val all = client.mixes()
                                 val related = all.filter { it.kind == CloudMixKind.RELATED }
                                 if (related.isEmpty()) {
-                                    if (all.isEmpty()) onMessage("В SoundCloud пока нет персональных подборок")
-                                    else picker = MixPicker(mix, all.map { it.option() }, preview, showDefault = false)
+                                    ensureActive()
+                                    picker = cloudMixPicker(all, preview, null)
                                     return@withTimeout
                                 }
                                 client.personalPicks(related)
@@ -173,18 +191,23 @@ internal class HomeRecommendations(
                     ensureActive()
                     if (mix.source !in MusicServices.enabled) return@withTimeout
                     if (tracks.isEmpty()) {
-                        onMessage("В подборке «${selection?.title ?: mix.title}» пока нет доступных треков")
+                        failed("В подборке «${selection?.title ?: mix.title}» пока нет доступных треков")
                     } else {
                         rememberChoice(mix, selection)
                         onTracks(mix, tracks, if (preview) null else tracks.first())
                     }
                 }
             } catch (_: TimeoutCancellationException) {
-                onMessage("${mix.source.label} не ответил вовремя")
+                if (isActive) failed("${mix.source.label} не ответил вовремя")
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                onMessage("Не удалось загрузить «${option?.title ?: mix.title}». Проверьте подключение и вход в ${mix.source.label}.")
+                if (isActive) failed(when {
+                    mix == HomeMix.CLOUD && !mix.signedIn(false) ->
+                        "SoundCloud не подтвердил вход. Обновите его в настройках аккаунта."
+                    mix == HomeMix.CLOUD -> "Не удалось загрузить подборки SoundCloud. Попробуйте ещё раз или проверьте вход."
+                    else -> "Не удалось загрузить «${option?.title ?: mix.title}». Проверьте подключение и вход в ${mix.source.label}."
+                })
             } finally {
                 if (isActive) loading = null
             }

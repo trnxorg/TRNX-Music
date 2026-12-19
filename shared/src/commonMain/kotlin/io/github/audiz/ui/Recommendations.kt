@@ -66,6 +66,25 @@ internal fun RecommendationGrid(
                         }
                         LazyColumn(Modifier.fillMaxSize().handheldFocusGroup(active = true),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (picker.mix == HomeMix.CLOUD && (picker.error != null || rec.loading == HomeMix.CLOUD)) {
+                                item {
+                                    if (rec.loading == HomeMix.CLOUD) {
+                                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    }
+                                    picker.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (picker.error != null && picker.mix.signedIn(false)) {
+                                            TextButton(onClick = { rec.load(picker.mix, picker.preview, choose = true) }) {
+                                                Text("Повторить")
+                                            }
+                                        }
+                                        TextButton(onClick = {
+                                            close()
+                                            onAccount(SearchSource.SOUNDCLOUD)
+                                        }) { Text("Аккаунт SoundCloud") }
+                                    }
+                                }
+                            }
                             if (picker.showDefault) {
                                 item {
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
