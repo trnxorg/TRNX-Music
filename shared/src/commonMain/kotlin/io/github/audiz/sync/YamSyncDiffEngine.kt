@@ -102,7 +102,9 @@ object YamSyncDiffEngine {
             }
             val fnB = fileStemOf(target)
             if (fnB.isNotEmpty()) {
-                byFileStem[fnB]?.firstOrNull { excluded == null || !excluded[it] }?.let { return it }
+                byFileStem[fnB]?.firstOrNull {
+                    (excluded == null || !excluded[it]) && canMatchByStem(tracks[it], target)
+                }?.let { return it }
             }
 
             // 2. Нечёткий поиск через инвертированный индекс по токенам
@@ -126,6 +128,8 @@ object YamSyncDiffEngine {
             var titleTokensB: Set<String>? = null
             for (idx in candidates) {
                 if (idx >= bestIdx) continue
+                // Совпадения по имени уже проверены выше.
+                if (fnB.isNotEmpty() && fileStemsByIdx[idx] == fnB) continue
                 val a = tracks[idx]
                 val tokensA = tokensByIdx[idx]
                 if (matchesByTokens(
@@ -407,7 +411,7 @@ object YamSyncDiffEngine {
         val fnA = fileStemOf(a)
         val fnB = fileStemOf(b)
         if (fnA.isNotBlank() && fnA == fnB) {
-            return true
+            return canMatchByStem(a, b)
         }
 
         val tokensA = computeFullTokens(a, fnA)
@@ -422,6 +426,14 @@ object YamSyncDiffEngine {
             getTitleTokensA = { normalizeTokens(a.title) },
             getTitleTokensB = { normalizeTokens(b.title) }
         )
+    }
+
+    private fun canMatchByStem(a: YamSyncTrack, b: YamSyncTrack): Boolean {
+        if (a.fileName.equals(b.fileName, ignoreCase = true)) return true
+        fun YamSyncTrack.hasTags() = title.isNotBlank() && artist.isNotBlank() &&
+            !artist.equals("Unknown", true) && !artist.equals("Unknown Artist", true)
+        return !a.hasTags() || !b.hasTags() ||
+            (normalizeTitle(a.artist) == normalizeTitle(b.artist) && normalizeTitle(a.title) == normalizeTitle(b.title))
     }
 
     private fun fileStemOf(track: YamSyncTrack): String =
