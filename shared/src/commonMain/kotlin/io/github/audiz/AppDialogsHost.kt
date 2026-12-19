@@ -109,7 +109,7 @@ internal fun AppDialogsHost(
             isVolumeNormalizationEnabled = searchViewModel.isVolumeNormalizationEnabled,
             youtubeLoudnessOffsetDb = searchViewModel.youtubeLoudnessOffsetDb,
             isUiWatchdogActive = searchViewModel.isUiWatchdogActive,
-            hasPlusSubscription = searchViewModel.hasPlusSubscription,
+            plusStatus = searchViewModel.plusStatus,
             aiFilterMode = searchViewModel.aiFilterCoordinator.aiFilterMode,
             aiBlacklistVersion = searchViewModel.aiFilterCoordinator.aiBlacklist?.version,
             waveLoopProtectionEnabled = searchViewModel.waveLoopProtectionEnabled,

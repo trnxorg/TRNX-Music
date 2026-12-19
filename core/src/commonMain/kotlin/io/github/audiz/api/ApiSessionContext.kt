@@ -115,25 +115,20 @@ class ApiSessionContext(
         }
     }
 
-    suspend fun getAccountPlusInfo(): Boolean {
-        getAuthHeader() ?: return false
+    suspend fun getAccountPlusInfo(): PlusStatus {
+        getAuthHeader() ?: return PlusStatus.SIGN_IN_REQUIRED
         return try {
             val response: HttpResponse = client.get("https://api.music.yandex.net/account/status") {
                 applyAuthHeaders()
             }
-            if (response.status == HttpStatusCode.OK) {
-                val bodyStr = response.bodyAsText()
-                val jsonObj = json.parseToJsonElement(bodyStr).jsonObject
-                val resultObj = jsonObj["result"]?.jsonObject
-                val plusObj = resultObj?.get("plus")?.jsonObject
-                val hasPlus = plusObj?.get("hasPlus")?.jsonPrimitive?.booleanOrNull ?: false
-                hasPlus
-            } else {
-                false
+            when (response.status) {
+                HttpStatusCode.OK -> parsePlusStatus(json.parseToJsonElement(response.bodyAsText()).jsonObject)
+                HttpStatusCode.Unauthorized -> PlusStatus.SIGN_IN_REQUIRED
+                else -> PlusStatus.UNAVAILABLE
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            false
+            PlusStatus.UNAVAILABLE
         }
     }
 
