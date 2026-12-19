@@ -263,6 +263,7 @@ fun MobileMiniPlayerBar(
                                     source = state.waveSource,
                                     emphasized = true,
                                     compact = true,
+                                    isFallback = state.isWaveFallback,
                                 )
                                 Text(
                                     text = state.contextLabel,
@@ -743,6 +744,7 @@ private fun MobileFullPlayerPage(
                                 source = state.waveSource,
                                 emphasized = true,
                                 compact = true,
+                                isFallback = state.isWaveFallback,
                             )
                         }
                         FullPlayerContextLabel(

@@ -8,6 +8,17 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class TrnxWaveCatalogTest {
+    @Test
+    fun onlyPlayingLocalTrackInOnlineWaveSignalsFallback() {
+        val online = listOf(io.github.audiz.wave.OurWaveSeeds.PERSONAL)
+        val offline = listOf(io.github.audiz.wave.OurWaveSeeds.OFFLINE)
+        fun fallback(id: String) = io.github.audiz.wave.isOfflineWaveFallback(online, id)
+        assertEquals(false, fallback("ytm:0123456789a"))
+        assertEquals(true, fallback("local:/Music/Track.flac"))
+        assertEquals(false, fallback("dz:102"))
+        assertEquals(false, io.github.audiz.wave.isOfflineWaveFallback(offline, "local:/Music/Track.flac"))
+    }
+
     private val seed = FullTrackInfo(id = "dz:123", title = "Get Lucky", durationMs = 369_000,
         artists = listOf(FullArtistInfo(0, "Daft Punk")))
 

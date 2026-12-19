@@ -881,6 +881,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             getHistory = ::waveHistory,
             getArtistScores = { recentPlaybackHistory.artistImplicitScores(it) },
             radio = waveCatalog::radio,
+            radioUnavailable = waveCatalog::unavailableReason,
             getDownloadedTracks = {
                 if (SearchSource.LOCAL !in MusicServices.current) emptyList()
                 else withContext(DispatcherIO) { getCachedLocalTracks().filter { it.id.startsWith("local:") } }
@@ -1388,7 +1389,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             hasTrackCandidate = target != null,
             playlistCount = library?.playlistCount ?: 0,
             isWave = isWave,
-            waveSource = io.github.audiz.wave.resolveWaveEngineSource(currentWaveSeeds),
+            waveSource = waveManager.activeWaveSource,
+            isWaveFallback = isWave && waveManager.isWaveFallback,
             waveTitle = wave?.fullTitle,
             waveCompactTitle = wave?.compactTitle,
             waveTags = wave?.tags.orEmpty(),
@@ -1923,6 +1925,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         private set
 
     internal fun onServicesChanged() {
+        if (SearchSource.YOUTUBE_MUSIC !in MusicServices.current) io.github.audiz.fckcensor.ytmBackground.reset()
         HomeMix.entries.filterNot { it.source in MusicServices.enabled }.forEach(recommendations::clearSelection)
         if (searchTarget.source !in MusicServices.enabled) {
             // Switching preferences must never re-submit the query to a different provider.

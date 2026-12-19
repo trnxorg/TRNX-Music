@@ -13,6 +13,9 @@ import io.github.audiz.player.LocalTrackResolver
 import io.github.audiz.publicationKey
 import io.github.audiz.trackLikeSource
 import io.github.audiz.wave.WaveRadio
+import io.github.audiz.wave.WaveRadioCache
+import io.github.audiz.fckcensor.ytmBackground
+import io.github.audiz.core.currentTimeMillis
 import kotlinx.coroutines.withContext
 
 /** Only recommend sources that this build can play directly. Never open a WebView here. */
@@ -43,20 +46,35 @@ internal class TrnxWaveCatalog(
             .map { it.toLikedTrackEntry() }.toList()
     }
 
+    private val youtubeEnabled get() = SearchSource.YOUTUBE_MUSIC in MusicServices.current
+    private val cache = WaveRadioCache(::currentTimeMillis, { ytmBackground.generation }) {
+        youtubeEnabled && ytmBackground.available
+    }
+
+    fun unavailableReason(): String? = when {
+        !youtubeEnabled -> "YouTube Music отключён"
+        !ytmBackground.available -> "YouTube Music временно недоступен"
+        else -> null
+    }
+
     suspend fun radio(seed: FullTrackInfo): WaveRadio? {
-        if (SearchSource.YOUTUBE_MUSIC !in MusicServices.current || !available(seed) ||
-            !io.github.audiz.fckcensor.ytmBackground.available) return null
+        if (!youtubeEnabled || !available(seed)) return null
+        val generation = ytmBackground.generation
         val radio = withContext(DispatcherIO) {
-            val videoId = YtmCatalog.videoIdOf(seed.id) ?: run {
-                val artist = seed.artists.firstOrNull()?.name?.trim().orEmpty()
-                if (artist.isEmpty() || seed.title.isBlank()) return@withContext null
-                val title = LocalTrackResolver.formatTrackTitle(seed.title, seed.version)
-                matchRadioSeed(seed, YtmCatalog.searchTracks("$artist $title", limit = 10, officialOnly = true))
-                    ?: return@withContext null
-            }
-            WaveRadio(videoId, YtmDiscovery.radio(videoId).map { it.toFullTrackInfo() })
+            if (generation != ytmBackground.generation) return@withContext null
+            cache.get(
+                key = seed.id,
+                knownId = YtmCatalog.videoIdOf(seed.id),
+                resolve = {
+                    val artist = seed.artists.firstOrNull()?.name?.trim().orEmpty()
+                    if (artist.isEmpty() || seed.title.isBlank()) return@get null
+                    val title = LocalTrackResolver.formatTrackTitle(seed.title, seed.version)
+                    matchRadioSeed(seed, YtmCatalog.searchTracks("$artist $title", limit = 10, officialOnly = true))
+                },
+                load = { id -> YtmDiscovery.radio(id).map { it.toFullTrackInfo() } },
+            )
         } ?: return null
-        if (SearchSource.YOUTUBE_MUSIC !in MusicServices.current || radio.tracks.isEmpty()) return null
+        if (!youtubeEnabled || !available(seed) || generation != ytmBackground.generation) return null
         register(radio.tracks)
         return radio
     }

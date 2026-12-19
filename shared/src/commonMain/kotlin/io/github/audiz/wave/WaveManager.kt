@@ -403,6 +403,15 @@ class WaveManager(
         private set
     private var ourWaveAnchorTrack: FullTrackInfo? = null
 
+    // Prefetch may already be filling the next batch from a different source.
+    val isWaveFallback: Boolean
+        get() = isWaveMode && isOfflineWaveFallback(currentWaveSeeds, currentWaveTrack?.id)
+    val activeWaveSource: WaveEngineSource
+        get() = if (isWaveFallback) WaveEngineSource.OUR_OFFLINE else resolveWaveEngineSource(currentWaveSeeds)
+
+    private var fallbackReason: String? = null
+    private var fallbackAnnounced = false
+
     val isOurWaveActive: Boolean
         get() = OurWaveSeeds.isOurWaveSeeds(currentWaveSeeds)
 
@@ -749,6 +758,8 @@ class WaveManager(
                 if (autoPlay) playbackManager?.clearUpNextForSelection()
                 ourWaveSessionMood.reset()
                 ourWaveSessionMood.registerBatchOrigins(result.trackOriginSeeds)
+                fallbackAnnounced = false
+                fallbackReason = result.fallbackReason
                 currentWaveTitle = cleanTitle
                 currentWaveSeeds = seeds
                 ourWaveAnchorTrack = resolvedAnchor
@@ -805,6 +816,7 @@ class WaveManager(
                 )
                 if (!isWaveMode || currentWaveSeeds != seeds) return@launch
                 val batch = result.tracks
+                result.fallbackReason?.let { fallbackReason = it }
                 ourWaveSessionMood.registerBatchOrigins(result.trackOriginSeeds)
                 if (batch.isNotEmpty()) {
                     val existing = waveTracks.mapTo(HashSet()) { it.id }
@@ -847,6 +859,7 @@ class WaveManager(
                     batchSize = 16,
                 )
                 if (!isWaveMode || currentWaveSeeds != seeds) return@launch
+                result.fallbackReason?.let { fallbackReason = it }
                 ourWaveSessionMood.registerBatchOrigins(result.trackOriginSeeds)
                 if (result.tracks.isNotEmpty()) {
                     val keepCount = (waveCurrentIndex + 1).coerceIn(0, waveTracks.size)
@@ -947,6 +960,8 @@ class WaveManager(
                     sessionMood = ourWaveSessionMood.snapshot(),
                 )
                 val batch = result.tracks
+                if (currentWaveSeeds != seeds) return@launch
+                result.fallbackReason?.let { fallbackReason = it }
                 ourWaveSessionMood.registerBatchOrigins(result.trackOriginSeeds)
                 waveTracks.clear()
                 waveTracks.addAll(batch)
@@ -1045,7 +1060,14 @@ class WaveManager(
     }
 
     private fun onTrackPlaybackStarted(track: FullTrackInfo) {
-        if (isOurWaveActive) return
+        if (isOurWaveActive) {
+            if (isWaveFallback && !fallbackAnnounced) {
+                val reason = fallbackReason ?: "нет рекомендаций из сети"
+                onError?.invoke("Наша волна перешла на локальные треки. Причина — $reason.")
+            }
+            fallbackAnnounced = isWaveFallback
+            return
+        }
         val startTs = currentIsoUtcTimestamp()
         val playId = generatePlayUuid()
         trackStartTimestamps[track.id] = startTs

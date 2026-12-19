@@ -285,6 +285,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
         saveAppConfig(AppConfigKeys.YTM_ACCESS_TOKEN, "")
         saveAppConfig(AppConfigKeys.YTM_REFRESH_TOKEN, "")
         saveAppConfig(AppConfigKeys.YTM_TOKEN_EXPIRES_AT, "")
+        io.github.audiz.fckcensor.ytmBackground.reset()
         authorized = false
         onLogout()
         deviceUserCode = null
@@ -338,6 +339,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
                             ((currentTimeMillis() / 1000L + r.tokens.expiresInSec) * 1000L).toString(),
                         )
                         deviceUserCode = null
+                        io.github.audiz.fckcensor.ytmBackground.reset()
                         authorized = YtmCatalog.isAuthorized
                         break
                     }
@@ -356,6 +358,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
             target = WebLoginTarget.YOUTUBE_MUSIC,
             onResult = { capturedCookies ->
                 saveAppConfig(AppConfigKeys.YTM_COOKIE, capturedCookies)
+                io.github.audiz.fckcensor.ytmBackground.reset()
                 authorized = YtmCatalog.isAuthorized
                 showWebLogin = false
                 error = null
@@ -484,6 +487,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
                             } else {
                                 saveAppConfig(AppConfigKeys.YTM_COOKIE, normalized)
                                 cookie = ""
+                                io.github.audiz.fckcensor.ytmBackground.reset()
                                 authorized = YtmCatalog.isAuthorized
                             }
                         },

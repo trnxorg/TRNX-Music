@@ -5,6 +5,9 @@ import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
 import java.io.File
 import io.github.audiz.util.AppLogger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 actual fun shareTrackFile(
     filePath: String,
@@ -28,6 +31,30 @@ actual fun shareTrackFile(
         }
     } catch (e: Exception) {
         AppLogger.e("PlatformShare", "Ошибка копирования в буфер обмена: ${e.message}", e)
+    }
+}
+
+actual suspend fun shareTextAsFile(
+    fileName: String,
+    content: String,
+    chooserTitle: String
+): Boolean {
+    val safeName = sanitizeShareFileName(fileName)
+    return try {
+        val tempFile = withContext(Dispatchers.IO) {
+            File(System.getProperty("java.io.tmpdir"), safeName).apply {
+                writeText(content, Charsets.UTF_8)
+            }
+        }
+        val transferable = FileTransferable(listOf(tempFile), content)
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(transferable, null)
+        AppLogger.d("PlatformShare", "📤 Файл '${tempFile.absolutePath}' скопирован в буфер обмена для отправки")
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLogger.e("PlatformShare", "Ошибка подготовки файла $safeName: ${e.message}", e)
+        false
     }
 }
 

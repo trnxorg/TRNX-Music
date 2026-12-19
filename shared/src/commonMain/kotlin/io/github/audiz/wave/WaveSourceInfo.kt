@@ -32,3 +32,7 @@ fun resolveTrackSourceShortLabel(trackId: String?, isLocalTrack: Boolean): Strin
         null -> null
     }
 }
+
+internal fun isOfflineWaveFallback(seeds: List<String>, trackId: String?): Boolean =
+    io.github.audiz.models.isLocalTrackId(trackId) &&
+        resolveWaveEngineSource(seeds) == WaveEngineSource.OUR

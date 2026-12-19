@@ -32,6 +32,7 @@ data class PlayerUiState(
     val hasTrackCandidate: Boolean = false,
     val isWave: Boolean = false,
     val waveSource: WaveEngineSource = WaveEngineSource.YANDEX,
+    val isWaveFallback: Boolean = false,
     val waveTitle: String? = null,
     val waveCompactTitle: String? = null,
     val waveTags: List<String> = emptyList(),
@@ -68,6 +69,7 @@ data class PlayerUiState(
 
     val contextLabel: String
         get() = when {
+            isWave && isWaveFallback -> "Наша волна · Офлайн"
             isThematicWave -> waveCompactTitle?.takeIf { it.isNotBlank() } ?: waveTitle.orEmpty()
             isWave -> "Моя Волна"
             else -> "Сейчас играет"

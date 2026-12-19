@@ -444,9 +444,10 @@ internal object OurWaveRanker {
 data class OurWaveBatchResult(
     val tracks: List<FullTrackInfo>,
     val trackOriginSeeds: Map<String, String> = emptyMap(),
+    val fallbackReason: String? = null,
 )
 
-data class WaveRadio(val videoId: String, val tracks: List<FullTrackInfo>)
+data class WaveRadio(val videoId: String, val tracks: List<FullTrackInfo>, val cached: Boolean = false)
 
 /** The app supplies catalogues and storage. No Android player or network client is started here. */
 class OurWaveEngine(
@@ -464,6 +465,7 @@ class OurWaveEngine(
     private val getLocalPlaylists: () -> List<LocalPlaylist> = { emptyList() },
     private val getCoListens: () -> List<Pair<String, String>> = { emptyList() },
     private val getLastPlays: () -> Map<String, Long> = { emptyMap() },
+    private val radioUnavailable: () -> String? = { null },
     private val recordRadio: (String, List<String>) -> Unit = { _, _ -> },
 ) {
     suspend fun generateBatch(
@@ -510,7 +512,7 @@ class OurWaveEngine(
             excludedTasteKeys.addAll(OurWaveRanker.trackTasteKeys(past))
         }
 
-        suspend fun localBatch(): OurWaveBatchResult {
+        suspend fun localBatch(reason: String? = null): OurWaveBatchResult {
             val files = localTracks()
             val playlists = getLocalPlaylists()
             val history = getHistory()
@@ -534,7 +536,7 @@ class OurWaveEngine(
                     limit = batchSize,
                     recentArtistNames = recentPastTracks.mapNotNull { it.artists.firstOrNull()?.name },
                     sessionMood = sessionMood,
-                ))
+                ), fallbackReason = reason)
             }
         }
         if (mode == OurWaveMode.OFFLINE) return localBatch()
@@ -659,9 +661,6 @@ class OurWaveEngine(
             }
         }
 
-        // Если сеть недоступна — мягко откатываемся на офлайн-треки с диска.
-        if (combinedPool.isEmpty() && mode != OurWaveMode.TRACK) return localBatch()
-
         val anchorTracks = calibrationAnchors.map { it.second }
         val tailLimit = (batchSize - anchorTracks.size).coerceAtLeast(0)
         val rawFiltered = filterCandidates(combinedPool.values.toList(), excludedNormalized, excludedTasteKeys)
@@ -686,6 +685,14 @@ class OurWaveEngine(
             startsAfterFamiliar = delayFamiliarAtFront,
         )
         val finalTracks = anchorTracks + tailRanked
+        if (finalTracks.isEmpty() && mode != OurWaveMode.TRACK && batchSize > 0) {
+            val reason = radioUnavailable() ?: when {
+                seedTracks.isEmpty() -> "пока мало лайков и прослушиваний"
+                radioResult.candidates.isEmpty() -> "нет рекомендаций из сети"
+                else -> "нет подходящих треков после фильтрации"
+            }
+            return localBatch(reason)
+        }
         val rankedOrigins = buildMap {
             for (track in finalTracks) {
                 val normId = normalizeCanonicalTrackId(track.id)
@@ -718,7 +725,7 @@ class OurWaveEngine(
                     null
                 } ?: continue
                 if (!seen.add(result.videoId)) continue
-                seed.artists.firstOrNull()?.name?.let { artist ->
+                if (!result.cached) seed.artists.firstOrNull()?.name?.let { artist ->
                     recordRadio(artist, result.tracks.take(18).mapNotNull { it.artists.firstOrNull()?.name })
                 }
                 ids[seed.id] = result.videoId

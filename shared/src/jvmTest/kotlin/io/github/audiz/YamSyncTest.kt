@@ -12,6 +12,40 @@ import java.net.URL
 import kotlin.test.*
 
 class YamSyncTest {
+    @Test
+    fun replacingAnIndexedTrackDropsItsOldKeys() {
+        val old = YamSyncTrack("Bluebird.opus", "Singer", "Bluebird", checksum = "old")
+        val fresh = YamSyncTrack("Elsewhere.flac", "Band", "Elsewhere", checksum = "new")
+        val index = YamSyncDiffEngine.TrackLookupIndex(listOf(old))
+        assertFalse(index.hasMatch(fresh)) // Build the token index too.
+        index.replace(0, fresh)
+        assertFalse(index.hasMatch(old))
+        assertFalse(index.hasMatch(old.copy(checksum = "")))
+        assertEquals(fresh, index.findFirstMatch(fresh))
+    }
+
+    @Test
+    fun scanOnlyReusedForSameLibrary() {
+        val temp = kotlin.io.path.createTempDirectory("yam-manifest").toFile()
+        try {
+            var path = temp.resolve("a").apply { mkdir() }.absolutePath
+            val manager = YamSyncManager(
+                scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()),
+                getMusicStoragePath = { path },
+                onPlaylistsUpdated = {},
+            )
+            val first = manager.getOrBuildLocalManifest()
+            assertSame(first, manager.getOrBuildLocalManifest())
+            path = temp.resolve("b").apply { mkdir() }.absolutePath
+            val next = manager.getOrBuildLocalManifest()
+            assertNotSame(first, next)
+            manager.invalidateLocalManifestAndRefresh()
+            assertNotSame(next, manager.getOrBuildLocalManifest())
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
+
 
     @Test
     fun testYamSyncUriEncodingAndParsing() {

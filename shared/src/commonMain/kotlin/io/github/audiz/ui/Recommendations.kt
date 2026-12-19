@@ -137,7 +137,11 @@ private fun OurWaveRow(vm: SearchViewModel) {
             else Icon(Icons.Filled.Equalizer, null, Modifier.size(18.dp), tint = colors.primary)
             Text("Наша волна", Modifier.weight(1f), fontSize = 14.sp, lineHeight = 18.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text((selected ?: presets.first()).title, fontSize = 12.sp, color = colors.onSurfaceVariant)
+            if (vm.waveManager.isWaveFallback) {
+                WaveSourcePill(vm.waveManager.activeWaveSource, isFallback = true)
+            } else {
+                Text((selected ?: presets.first()).title, fontSize = 12.sp, color = colors.onSurfaceVariant)
+            }
             Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(20.dp))
         }
         if (expanded) {

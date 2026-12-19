@@ -138,9 +138,10 @@ internal fun WaveSourcePill(
     modifier: Modifier = Modifier,
     emphasized: Boolean = true,
     compact: Boolean = false,
+    isFallback: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
-    val tint = colors.primary
+    val tint = if (isFallback) colors.primary.shiftAccentHue() else colors.primary
     val fg = if (emphasized) tint else colors.onSurfaceVariant
     val bg = if (emphasized) tint.copy(alpha = 0.14f) else colors.surfaceContainerHigh.copy(alpha = 0.7f)
     val border = if (emphasized) tint.copy(alpha = 0.4f) else colors.outlineVariant.copy(alpha = 0.35f)

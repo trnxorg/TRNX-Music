@@ -11,7 +11,12 @@ import java.net.Socket
 import java.net.SocketException
 import java.net.URLDecoder
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import io.github.audiz.util.AppLogger
+
+private const val ALLOWED_FILES_TTL_MS = 30_000L
+
+private class AllowedFiles(val createdAtMs: Long, val fileNames: Set<String>, val checksums: Set<String>)
 
 private val syncJson = Json {
     ignoreUnknownKeys = true
@@ -33,6 +38,7 @@ actual class YamSyncServer actual constructor(
     private var serverSocket: ServerSocket? = null
     private var activePort: Int = 0
     private var running: Boolean = false
+    private val allowedFilesCache = AtomicReference<AllowedFiles?>(null)
 
     private val threadPool = Executors.newCachedThreadPool { runnable ->
         Thread(runnable).apply {
@@ -237,13 +243,10 @@ actual class YamSyncServer actual constructor(
                     }
 
                     // Защита от утечки произвольных файлов: отдавать разрешено только треки из манифеста раздачи
-                    val manifest = getManifest()
-                    val isAllowedFile = manifest.availableFiles.any { track ->
-                        val trackFn = track.fileName.substringAfterLast('/').substringAfterLast('\\')
-                        trackFn.equals(file.name, ignoreCase = true) ||
-                        trackFn.equals(safeFileName, ignoreCase = true) ||
-                        (checksum.isNotBlank() && track.checksum.equals(checksum, ignoreCase = true))
-                    }
+                    val allowed = allowedFiles()
+                    val isAllowedFile = file.name.lowercase() in allowed.fileNames ||
+                        safeFileName.lowercase() in allowed.fileNames ||
+                        (checksum.isNotBlank() && checksum.lowercase() in allowed.checksums)
 
                     if (!isAllowedFile) {
                         val err = """{"error":"Access denied"}""".encodeToByteArray()
@@ -418,6 +421,19 @@ actual class YamSyncServer actual constructor(
             output.write(body)
         }
         output.flush()
+    }
+
+    private fun allowedFiles(): AllowedFiles {
+        val now = System.currentTimeMillis()
+        allowedFilesCache.get()?.takeIf { now - it.createdAtMs < ALLOWED_FILES_TTL_MS }?.let { return it }
+        val files = getManifest().availableFiles
+        val fresh = AllowedFiles(
+            createdAtMs = now,
+            fileNames = files.mapTo(HashSet()) { it.fileName.substringAfterLast('/').substringAfterLast('\\').lowercase() },
+            checksums = files.mapNotNullTo(HashSet()) { it.checksum.takeIf { c -> c.isNotBlank() }?.lowercase() }
+        )
+        allowedFilesCache.set(fresh)
+        return fresh
     }
 
     private fun parseQuery(query: String): Map<String, String> {

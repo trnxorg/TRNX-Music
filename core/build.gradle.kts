@@ -15,9 +15,9 @@ val localProps = Properties().apply {
     }
 }
 
-// Версия приложения: тег релиза из CI (APP_VERSION, вида v1.2.3) либо appVersion из gradle.properties
+// Версия приложения: тег релиза из CI (APP_VERSION, вида v1.2.3 или v1.2.3-beta) либо appVersion из gradle.properties
 val appVersion: String = providers.environmentVariable("APP_VERSION").orNull
-    ?.removePrefix("v")?.takeIf { Regex("""\d+(\.\d+){1,2}""").matches(it) }
+    ?.removePrefix("v")?.substringBefore("-")?.takeIf { Regex("""\d+(\.\d+){1,2}""").matches(it) }
     ?: providers.gradleProperty("appVersion").get()
 
 val generateSecurityConfig = tasks.register("generateSecurityConfig") {

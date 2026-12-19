@@ -58,7 +58,7 @@ class OurWaveRoutingTest {
     @Test
     fun discoverDoesNotFallBackToFavoritesEvenWithAnotherSourceId() = runTest {
         val same = favorite.copy(id = "ytm:abcdefghijk")
-        val radio = engine { WaveRadio("origin", listOf(same)) }
+        val radio = engine(local = { listOf(favorite.copy(id = "local:/favorite.flac")) }) { WaveRadio("origin", listOf(same)) }
         assertTrue(radio.generateBatch(listOf(OurWaveSeeds.DISCOVER)).isEmpty())
     }
 
@@ -102,6 +102,21 @@ class OurWaveRoutingTest {
         assertEquals(listOf(newSong), engine.generateBatch(listOf(OurWaveSeeds.DISCOVER)))
         assertEquals(3, requests)
         assertEquals(12_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun onlyImplicitLocalFallbackCarriesAReason() = runTest {
+        val wave = engine(local = { listOf(disk) }) { null }
+        val fallback = wave.generateBatchWithMeta(listOf(OurWaveSeeds.PERSONAL))
+        assertEquals(listOf(disk), fallback.tracks)
+        assertTrue(!fallback.fallbackReason.isNullOrBlank())
+        assertEquals(null, wave.generateBatchWithMeta(listOf(OurWaveSeeds.OFFLINE)).fallbackReason)
+    }
+
+    @Test
+    fun filteredRadioFallsBackWithoutPlayingAHiddenTrack() = runTest {
+        val wave = engine(local = { listOf(disk) }) { WaveRadio("origin", listOf(song("hidden"))) }
+        assertEquals(listOf(disk), wave.generateBatch(listOf(OurWaveSeeds.DISCOVER)))
     }
 
     @Test

@@ -2,6 +2,7 @@
 
 package io.github.audiz.sync
 
+import io.github.audiz.DispatcherIO
 import io.github.audiz.core.constantTimeEquals
 import io.github.audiz.models.YamSyncDevice
 import io.github.audiz.models.YamSyncManifest
@@ -72,7 +73,7 @@ actual class YamSyncServer actual constructor(
     private var serverFd: Int = -1
     private var activePort: Int = 0
     private var running: Boolean = false
-    private val serverScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val serverScope = CoroutineScope(DispatcherIO + SupervisorJob())
     private val allowedFilesCache = kotlin.concurrent.AtomicReference<AllowedFiles?>(null)
 
     actual val port: Int get() = activePort
@@ -132,16 +133,17 @@ actual class YamSyncServer actual constructor(
         running = true
         AppLogger.i("YamSyncServer", "⚡ [YamSyncServer iOS] Запущен на порту $activePort (токен: $token)")
 
-        serverScope.launch(Dispatchers.Default) {
+        serverScope.launch(DispatcherIO) {
             while (running && serverFd >= 0) {
                 val clientFd = accept(serverFd, null, null)
                 if (clientFd >= 0) {
                     disableSigPipe(clientFd)
-                    launch(Dispatchers.Default) {
+                    launch(DispatcherIO) {
                         handleClient(clientFd)
                     }
                 } else {
                     if (!running) break
+                    delay(50)
                 }
             }
         }

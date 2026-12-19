@@ -5,6 +5,19 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PlatformShareTest {
+    @Test
+    fun exportKeepsDiagnosticsWithoutAccountHeadersLinksOrPairingSecrets() {
+        val text = io.github.audiz.util.redactLogEntry(
+            "HTTP 403 https://host/file?sig=private1\nCookie: sid=private2; abc=private3\n" +
+                "Authorization: Bearer private4\nyamsync://pair?token=private5\n" +
+                """{"access_token":"private6"}"""
+        )
+        assertFalse("private1" in text || "private2" in text || "private3" in text)
+        assertFalse("private4" in text || "private5" in text || "private6" in text)
+        assertTrue("HTTP 403" in text)
+        assertTrue(sanitizeShareFileName("../tmp/../logs.txt") == "logs.txt")
+    }
+
 
     @Test
     fun buildsCleanLinksForYandexTrackWithAndWithoutAlbumSuffix() {

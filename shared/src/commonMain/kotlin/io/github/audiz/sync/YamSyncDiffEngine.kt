@@ -9,14 +9,185 @@ import io.github.audiz.models.*
  */
 object YamSyncDiffEngine {
 
+    private val EXT_REGEX = Regex("""\.(mp3|m4a|flac|wav|aac|ogg|opus)$""")
+    private val PUNCT_REGEX = Regex("""[\-_—–/\\,.:;()\[\]{}'"`]""")
+    private val WS_REGEX = Regex("""\s+""")
+    private val STOP_WORDS = setOf(
+        "unknown", "artist", "track", "audio", "official", "video", "remastered", "remaster",
+        "original", "mix", "edit", "version", "feat", "ft", "featuring", "flac", "mp3", "m4a",
+        "320kbps", "kbps", "hq", "lq", "the", "a", "an", "of", "in", "on", "at", "by", "for", "with"
+    )
+
+    internal class TrackLookupIndex(initialTracks: List<YamSyncTrack> = emptyList()) {
+        private val tracks = ArrayList<YamSyncTrack>(initialTracks.size)
+        private val byChecksum = HashMap<String, MutableList<Int>>()
+        private val byMatchKey = HashMap<String, MutableList<Int>>()
+        private val byFileStem = HashMap<String, MutableList<Int>>()
+
+        private var tokenIndexBuilt = false
+        private val tokensByIdx = ArrayList<Set<String>>()
+        private val fileStemsByIdx = ArrayList<String>()
+        private val titleTokensByIdx = ArrayList<Set<String>?>()
+        private val byToken = HashMap<String, MutableList<Int>>()
+
+        init {
+            for (t in initialTracks) {
+                add(t)
+            }
+        }
+
+        fun add(track: YamSyncTrack): Int {
+            val idx = tracks.size
+            tracks.add(track)
+            val stem = fileStemOf(track)
+            fileStemsByIdx.add(stem)
+            indexExact(idx, track, stem)
+            if (tokenIndexBuilt) {
+                val tokens = computeFullTokens(track, stem)
+                tokensByIdx.add(tokens)
+                titleTokensByIdx.add(null)
+                for (tok in tokens) {
+                    byToken.getOrPut(tok) { mutableListOf() }.add(idx)
+                }
+            }
+            return idx
+        }
+
+        fun replace(idx: Int, track: YamSyncTrack) {
+            val previous = tracks[idx]
+            if (previous == track) return
+            fun MutableMap<String, MutableList<Int>>.forget(key: String) {
+                val list = this[key] ?: return
+                list.remove(idx)
+                if (list.isEmpty()) remove(key)
+            }
+            byChecksum.forget(previous.checksum.lowercase())
+            byMatchKey.forget(previous.matchKey.lowercase())
+            byFileStem.forget(fileStemsByIdx[idx])
+            if (tokenIndexBuilt) tokensByIdx[idx].forEach { byToken.forget(it) }
+            tracks[idx] = track
+            val stem = fileStemOf(track)
+            fileStemsByIdx[idx] = stem
+            indexExact(idx, track, stem)
+            if (tokenIndexBuilt) {
+                val tokens = computeFullTokens(track, stem)
+                tokensByIdx[idx] = tokens
+                titleTokensByIdx[idx] = null
+                for (tok in tokens) {
+                    byToken.getOrPut(tok) { mutableListOf() }.add(idx)
+                }
+            }
+        }
+
+        operator fun get(idx: Int): YamSyncTrack = tracks[idx]
+
+        fun hasMatch(target: YamSyncTrack): Boolean = findFirstMatchIndex(target) >= 0
+
+        fun findFirstMatch(target: YamSyncTrack): YamSyncTrack? {
+            val idx = findFirstMatchIndex(target)
+            return if (idx >= 0) tracks[idx] else null
+        }
+
+        fun findFirstMatchIndex(target: YamSyncTrack, excluded: BooleanArray? = null): Int {
+            if (tracks.isEmpty()) return -1
+
+            // 1. Точные совпадения за O(1) — без токенизации и Regex
+            val cs = if (target.checksum.isNotBlank()) target.checksum.lowercase() else ""
+            if (cs.isNotEmpty()) {
+                byChecksum[cs]?.firstOrNull { excluded == null || !excluded[it] }?.let { return it }
+            }
+            val mk = if (target.matchKey.isNotBlank()) target.matchKey.lowercase() else ""
+            if (mk.isNotEmpty()) {
+                byMatchKey[mk]?.firstOrNull { excluded == null || !excluded[it] }?.let { return it }
+            }
+            val fnB = fileStemOf(target)
+            if (fnB.isNotEmpty()) {
+                byFileStem[fnB]?.firstOrNull { excluded == null || !excluded[it] }?.let { return it }
+            }
+
+            // 2. Нечёткий поиск через инвертированный индекс по токенам
+            val tokensB = computeFullTokens(target, fnB)
+            if (tokensB.isEmpty()) return -1
+
+            ensureTokenIndex()
+
+            val candidates = LinkedHashSet<Int>()
+            for (tok in tokensB) {
+                val list = byToken[tok] ?: continue
+                for (idx in list) {
+                    if (excluded == null || !excluded[idx]) {
+                        candidates.add(idx)
+                    }
+                }
+            }
+            if (candidates.isEmpty()) return -1
+
+            var bestIdx = Int.MAX_VALUE
+            var titleTokensB: Set<String>? = null
+            for (idx in candidates) {
+                if (idx >= bestIdx) continue
+                val a = tracks[idx]
+                val tokensA = tokensByIdx[idx]
+                if (matchesByTokens(
+                        a = a,
+                        b = target,
+                        fnA = fileStemsByIdx[idx],
+                        fnB = fnB,
+                        tokensA = tokensA,
+                        tokensB = tokensB,
+                        getTitleTokensA = {
+                            titleTokensByIdx[idx] ?: normalizeTokens(a.title).also { titleTokensByIdx[idx] = it }
+                        },
+                        getTitleTokensB = {
+                            titleTokensB ?: normalizeTokens(target.title).also { titleTokensB = it }
+                        }
+                    )
+                ) {
+                    bestIdx = idx
+                }
+            }
+            return if (bestIdx == Int.MAX_VALUE) -1 else bestIdx
+        }
+
+        private fun indexExact(idx: Int, track: YamSyncTrack, stem: String) {
+            if (track.checksum.isNotBlank()) {
+                byChecksum.getOrPut(track.checksum.lowercase()) { mutableListOf() }.add(idx)
+            }
+            if (track.matchKey.isNotBlank()) {
+                byMatchKey.getOrPut(track.matchKey.lowercase()) { mutableListOf() }.add(idx)
+            }
+            if (stem.isNotEmpty()) {
+                byFileStem.getOrPut(stem) { mutableListOf() }.add(idx)
+            }
+        }
+
+        private fun ensureTokenIndex() {
+            if (tokenIndexBuilt) return
+            tokenIndexBuilt = true
+            tokensByIdx.ensureCapacity(tracks.size)
+            titleTokensByIdx.ensureCapacity(tracks.size)
+            for (i in tracks.indices) {
+                val tokens = computeFullTokens(tracks[i], fileStemsByIdx[i])
+                tokensByIdx.add(tokens)
+                titleTokensByIdx.add(null)
+                for (tok in tokens) {
+                    byToken.getOrPut(tok) { mutableListOf() }.add(i)
+                }
+            }
+        }
+    }
+
     fun calculateDiff(
         localManifest: YamSyncManifest,
         remoteManifest: YamSyncManifest
     ): List<YamSyncPlaylistDiff> {
         val result = mutableListOf<YamSyncPlaylistDiff>()
 
-        val localMap = localManifest.playlists.associateBy { normalizeTitle(it.title) }.toMutableMap()
-        val remoteMap = remoteManifest.playlists.associateBy { normalizeTitle(it.title) }.toMutableMap()
+        val localMap = localManifest.playlists.associateBy { normalizeTitle(it.title) }
+        val remoteMap = remoteManifest.playlists.associateBy { normalizeTitle(it.title) }
+        val remoteAvailableIndex by lazy(LazyThreadSafetyMode.NONE) {
+            TrackLookupIndex(remoteManifest.availableFiles)
+        }
 
         val allTitles = (localMap.keys + remoteMap.keys).toList()
 
@@ -43,7 +214,7 @@ object YamSyncDiffEngine {
                 localPl == null && remotePl != null -> {
                     // Если на удаленном устройстве в плейлисте 0 реальных файлов на диске, не навязываем его
                     val hasFilesOnRemote = remotePl.tracks.isEmpty() || remotePl.tracks.any { remTrack ->
-                        remoteManifest.availableFiles.any { areTracksMatching(it, remTrack) }
+                        remoteAvailableIndex.hasMatch(remTrack)
                     }
                     val defaultResolution = if (hasFilesOnRemote) YamSyncResolution.TAKE_REMOTE else YamSyncResolution.KEEP_LOCAL
                     result.add(
@@ -61,24 +232,25 @@ object YamSyncDiffEngine {
                     )
                 }
                 localPl != null && remotePl != null -> {
-                    val unmatchedRemote = remotePl.tracks.toMutableList()
-                    val matchedLocal = mutableListOf<YamSyncTrack>()
+                    val remoteTracks = remotePl.tracks
+                    val remoteIndex = TrackLookupIndex(remoteTracks)
+                    val remoteUsed = BooleanArray(remoteTracks.size)
+                    val localMatched = BooleanArray(localPl.tracks.size)
                     val commonTracks = mutableListOf<YamSyncTrack>()
 
-                    for (localTrack in localPl.tracks) {
-                        val matchIndex = unmatchedRemote.indexOfFirst { remoteTrack ->
-                            areTracksMatching(localTrack, remoteTrack)
-                        }
+                    for (i in localPl.tracks.indices) {
+                        val localTrack = localPl.tracks[i]
+                        val matchIndex = remoteIndex.findFirstMatchIndex(localTrack, excluded = remoteUsed)
                         if (matchIndex >= 0) {
-                            val remoteTrack = unmatchedRemote.removeAt(matchIndex)
-                            val best = pickBestTrackRepresentation(localTrack, remoteTrack)
+                            remoteUsed[matchIndex] = true
+                            localMatched[i] = true
+                            val best = pickBestTrackRepresentation(localTrack, remoteTracks[matchIndex])
                             commonTracks.add(best)
-                            matchedLocal.add(localTrack)
                         }
                     }
 
-                    val localOnlyTracks = localPl.tracks.filter { it !in matchedLocal }
-                    val remoteOnlyTracks = unmatchedRemote.toList()
+                    val localOnlyTracks = localPl.tracks.filterIndexed { i, _ -> !localMatched[i] }
+                    val remoteOnlyTracks = remoteTracks.filterIndexed { i, _ -> !remoteUsed[i] }
 
                     val isIdentical = localOnlyTracks.isEmpty() && remoteOnlyTracks.isEmpty()
                     val state = if (isIdentical) YamSyncDiffState.IDENTICAL else YamSyncDiffState.MODIFIED
@@ -130,20 +302,24 @@ object YamSyncDiffEngine {
                     when {
                         local != null && remote != null -> {
                             val combinedTracks = mutableListOf<YamSyncTrack>()
+                            val combinedIndex = TrackLookupIndex()
 
                             for (track in local.tracks) {
-                                if (combinedTracks.none { areTracksMatching(it, track) }) {
+                                if (!combinedIndex.hasMatch(track)) {
                                     combinedTracks.add(track)
+                                    combinedIndex.add(track)
                                 }
                             }
 
                             for (remoteTrack in remote.tracks) {
-                                val existingIndex = combinedTracks.indexOfFirst { areTracksMatching(it, remoteTrack) }
+                                val existingIndex = combinedIndex.findFirstMatchIndex(remoteTrack)
                                 if (existingIndex >= 0) {
                                     val best = pickBestTrackRepresentation(combinedTracks[existingIndex], remoteTrack)
                                     combinedTracks[existingIndex] = best
+                                    combinedIndex.replace(existingIndex, best)
                                 } else {
                                     combinedTracks.add(remoteTrack)
+                                    combinedIndex.add(remoteTrack)
                                 }
                             }
 
@@ -155,17 +331,11 @@ object YamSyncDiffEngine {
                             )
                         }
                         local != null -> {
-                            val distinct = mutableListOf<YamSyncTrack>()
-                            for (t in local.tracks) {
-                                if (distinct.none { areTracksMatching(it, t) }) distinct.add(t)
-                            }
+                            val distinct = deduplicateTracks(local.tracks)
                             mergedList.add(local.copy(tracks = distinct))
                         }
                         remote != null -> {
-                            val distinct = mutableListOf<YamSyncTrack>()
-                            for (t in remote.tracks) {
-                                if (distinct.none { areTracksMatching(it, t) }) distinct.add(t)
-                            }
+                            val distinct = deduplicateTracks(remote.tracks)
                             mergedList.add(remote.copy(tracks = distinct))
                         }
                     }
@@ -176,20 +346,41 @@ object YamSyncDiffEngine {
         return mergedList
     }
 
+    private fun deduplicateTracks(tracks: List<YamSyncTrack>): List<YamSyncTrack> {
+        val distinct = mutableListOf<YamSyncTrack>()
+        val index = TrackLookupIndex()
+        for (t in tracks) {
+            if (!index.hasMatch(t)) {
+                distinct.add(t)
+                index.add(t)
+            }
+        }
+        return distinct
+    }
+
     fun findMissingFiles(
         mergedPlaylists: List<YamSyncPlaylist>,
         localAvailableFiles: List<YamSyncTrack>,
         remoteAvailableFiles: List<YamSyncTrack>
+    ): List<YamSyncTrack> = findMissingFilesIndexed(
+        mergedPlaylists = mergedPlaylists,
+        localIndex = TrackLookupIndex(localAvailableFiles),
+        remoteIndex = TrackLookupIndex(remoteAvailableFiles)
+    )
+
+    internal fun findMissingFilesIndexed(
+        mergedPlaylists: List<YamSyncPlaylist>,
+        localIndex: TrackLookupIndex,
+        remoteIndex: TrackLookupIndex
     ): List<YamSyncTrack> {
         val missingTracks = mutableListOf<YamSyncTrack>()
         val seenKeys = mutableSetOf<String>()
 
         for (pl in mergedPlaylists) {
             for (track in pl.tracks) {
-                val isLocal = localAvailableFiles.any { areTracksMatching(it, track) }
-                if (!isLocal && seenKeys.add(track.matchKey)) {
+                if (!localIndex.hasMatch(track) && seenKeys.add(track.matchKey)) {
                     // Файл отсутствует у нас. Скачать можно только то, что физически есть на удаленном устройстве!
-                    val remoteTrack = remoteAvailableFiles.firstOrNull { areTracksMatching(it, track) }
+                    val remoteTrack = remoteIndex.findFirstMatch(track)
                     if (remoteTrack != null) {
                         missingTracks.add(remoteTrack)
                     }
@@ -213,48 +404,84 @@ object YamSyncDiffEngine {
             return true
         }
 
-        val fnA = a.fileName.substringBeforeLast('.').trim().lowercase()
-        val fnB = b.fileName.substringBeforeLast('.').trim().lowercase()
+        val fnA = fileStemOf(a)
+        val fnB = fileStemOf(b)
         if (fnA.isNotBlank() && fnA == fnB) {
             return true
         }
 
-        val fullA = "${a.artist} ${a.title} $fnA"
-        val fullB = "${b.artist} ${b.title} $fnB"
-        val tokensA = normalizeTokens(fullA)
-        val tokensB = normalizeTokens(fullB)
+        val tokensA = computeFullTokens(a, fnA)
+        val tokensB = computeFullTokens(b, fnB)
+        return matchesByTokens(
+            a = a,
+            b = b,
+            fnA = fnA,
+            fnB = fnB,
+            tokensA = tokensA,
+            tokensB = tokensB,
+            getTitleTokensA = { normalizeTokens(a.title) },
+            getTitleTokensB = { normalizeTokens(b.title) }
+        )
+    }
 
-        if (tokensA.isNotEmpty() && tokensB.isNotEmpty()) {
-            if (tokensA == tokensB) return true
+    private fun fileStemOf(track: YamSyncTrack): String =
+        track.fileName.substringBeforeLast('.').trim().lowercase()
 
-            val intersection = tokensA.intersect(tokensB)
-            val union = tokensA.union(tokensB)
-            val jaccard = intersection.size.toDouble() / union.size.toDouble()
+    private fun computeFullTokens(track: YamSyncTrack, stem: String): Set<String> =
+        normalizeTokens("${track.artist} ${track.title} $stem")
 
-            if (jaccard >= 0.60) {
-                if (a.durationMs > 0 && b.durationMs > 0) {
-                    return kotlin.math.abs(a.durationMs - b.durationMs) <= 5000
-                }
-                return true
+    private inline fun matchesByTokens(
+        a: YamSyncTrack,
+        b: YamSyncTrack,
+        fnA: String,
+        fnB: String,
+        tokensA: Set<String>,
+        tokensB: Set<String>,
+        getTitleTokensA: () -> Set<String>,
+        getTitleTokensB: () -> Set<String>
+    ): Boolean {
+        if (tokensA.isEmpty() || tokensB.isEmpty()) return false
+        if (tokensA == tokensB) return true
+
+        var intersectionSize = 0
+        val smaller = if (tokensA.size <= tokensB.size) tokensA else tokensB
+        val larger = if (smaller === tokensA) tokensB else tokensA
+        for (t in smaller) {
+            if (t in larger) intersectionSize++
+        }
+        if (intersectionSize == 0) return false
+
+        val unionSize = tokensA.size + tokensB.size - intersectionSize
+        val jaccard = intersectionSize.toDouble() / unionSize.toDouble()
+
+        if (jaccard >= 0.60) {
+            if (a.durationMs > 0 && b.durationMs > 0) {
+                return kotlin.math.abs(a.durationMs - b.durationMs) <= 5000
             }
+            return true
+        }
 
-            // Одно является подмножеством другого (например, заголовок без указания исполнителя в тегах)
-            val minTokens = minOf(tokensA.size, tokensB.size)
-            if (minTokens >= 2 && intersection.size >= minTokens) {
-                if (a.durationMs > 0 && b.durationMs > 0) {
-                    return kotlin.math.abs(a.durationMs - b.durationMs) <= 5000
+        // Одно является подмножеством другого (например, заголовок без указания исполнителя в тегах)
+        val minTokens = smaller.size
+        if (minTokens >= 2 && intersectionSize >= minTokens) {
+            if (a.durationMs > 0 && b.durationMs > 0) {
+                return kotlin.math.abs(a.durationMs - b.durationMs) <= 5000
+            }
+            val titleTokensA = getTitleTokensA()
+            val titleTokensB = getTitleTokensB()
+            if (titleTokensA.isNotEmpty() && titleTokensB.isNotEmpty()) {
+                var titleInter = 0
+                val tSmall = if (titleTokensA.size <= titleTokensB.size) titleTokensA else titleTokensB
+                val tLarge = if (tSmall === titleTokensA) titleTokensB else titleTokensA
+                for (t in tSmall) {
+                    if (t in tLarge) titleInter++
                 }
-                val titleTokensA = normalizeTokens(a.title)
-                val titleTokensB = normalizeTokens(b.title)
-                if (titleTokensA.isNotEmpty() && titleTokensB.isNotEmpty()) {
-                    val titleInter = titleTokensA.intersect(titleTokensB)
-                    if (titleInter.size >= minOf(titleTokensA.size, titleTokensB.size)) {
-                        return true
-                    }
-                }
-                if (fnA.contains(fnB) || fnB.contains(fnA)) {
+                if (titleInter >= tSmall.size) {
                     return true
                 }
+            }
+            if (fnA.contains(fnB) || fnB.contains(fnA)) {
+                return true
             }
         }
 
@@ -267,19 +494,17 @@ object YamSyncDiffEngine {
      */
     fun normalizeTokens(text: String): Set<String> {
         val clean = text.lowercase()
-            .replace(Regex("""\.(mp3|m4a|flac|wav|aac|ogg)$"""), "")
-            .replace(Regex("""[\-_—–/\\,.:;()\[\]{}'"`]"""), " ")
+            .replace(EXT_REGEX, "")
+            .replace(PUNCT_REGEX, " ")
 
-        val stopWords = setOf(
-            "unknown", "artist", "track", "audio", "official", "video", "remastered", "remaster",
-            "original", "mix", "edit", "version", "feat", "ft", "featuring", "flac", "mp3", "m4a",
-            "320kbps", "kbps", "hq", "lq", "the", "a", "an", "of", "in", "on", "at", "by", "for", "with"
-        )
-
-        return clean.split(Regex("""\s+"""))
-            .map { it.trim() }
-            .filter { it.length >= 2 && it !in stopWords }
-            .toSet()
+        val result = HashSet<String>()
+        for (raw in clean.split(WS_REGEX)) {
+            val token = raw.trim()
+            if (token.length >= 2 && token !in STOP_WORDS) {
+                result.add(token)
+            }
+        }
+        return result
     }
 
     fun pickBestTrackRepresentation(local: YamSyncTrack, remote: YamSyncTrack): YamSyncTrack {
@@ -309,5 +534,5 @@ object YamSyncDiffEngine {
     }
 
     internal fun normalizeTitle(title: String): String =
-        title.trim().lowercase().replace(Regex("\\s+"), " ")
+        title.trim().lowercase().replace(WS_REGEX, " ")
 }

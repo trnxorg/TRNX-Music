@@ -43,7 +43,7 @@ object AppLogger {
 
     fun getLogsText(): String {
         return synchronized(lock) {
-            logsList.joinToString("\n")
+            logsList.joinToString("\n", transform = ::redactLogEntry)
         }
     }
 
@@ -54,3 +54,13 @@ object AppLogger {
         }
     }
 }
+
+private val privateHeader = Regex("""(?i)\b(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*[:=]\s*.*""")
+private val privateField = Regex("""(?i)\b(?:access_token|refresh_token|token|password|sessionid|client_secret|api_key)["']?\s*[:=]\s*["']?[^,;\s"']+""")
+private val privateUrl = Regex("""(?i)\b(?:https?|yamsync|magnet)[:][^\s<>]+""")
+
+/** Don't export signed URLs, pairing links or authentication headers to the share sheet. */
+internal fun redactLogEntry(entry: String): String = entry
+    .replace(privateHeader, "[header]")
+    .replace(privateUrl, "[link]")
+    .replace(privateField, "[private]")
