@@ -259,9 +259,10 @@ fun MobileMiniPlayerBar(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                WaveEqualizerIcon(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(12.dp)
+                                WaveSourcePill(
+                                    source = state.waveSource,
+                                    emphasized = true,
+                                    compact = true,
                                 )
                                 Text(
                                     text = state.contextLabel,
@@ -722,15 +723,26 @@ private fun MobileFullPlayerPage(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
+                    val waveHeaderModifier = if (state.isWave && actions.onOpenWaveThemes != null) {
+                        Modifier.weight(1f, fill = false)
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(controlModifier)
+                            .clickable(onClick = { actions.onOpenWaveThemes.invoke() })
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    } else {
+                        Modifier.weight(1f, fill = false)
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = waveHeaderModifier
                     ) {
                         if (state.isWave) {
-                            WaveEqualizerIcon(
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
+                            WaveSourcePill(
+                                source = state.waveSource,
+                                emphasized = true,
+                                compact = true,
                             )
                         }
                         FullPlayerContextLabel(

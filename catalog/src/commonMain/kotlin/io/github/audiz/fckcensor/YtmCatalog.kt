@@ -235,6 +235,8 @@ object YtmCatalog {
 
     // Каталог и player — разные цепочки: VISIONOS/IOS_PRODUCER нужны только для потока.
     private val CATALOG_CLIENTS = listOf(ANDROID_MUSIC, WEB_REMIX, TVHTML5, ANDROID)
+    // На гостевом поиске песен ANDROID_MUSIC иногда возвращает HTTP 200 без карточек.
+    private val GUEST_SONG_CLIENTS = listOf(WEB_REMIX, ANDROID_MUSIC, TVHTML5, ANDROID)
     // ANDROID_VR 1.65.10 исключён: по актуальному yt-dlp с 17.08.2026 все его
     // форматы возвращают CDN 403. Он не должен маскировать рабочие клиенты.
     private val PLAYER_CLIENTS = listOf(
@@ -406,18 +408,13 @@ object YtmCatalog {
     private const val PARAMS_ARTISTS = "EgWKAQIgAWoKEAkQChAEEAMQBA=="
     private const val PARAMS_ALBUMS = "EgWKAQIYAWoKEAkQChAEEAMQBA=="
 
-    /**
-     * Поисковый запрос к Innertube с перебором клиентских контекстов
-     * (ANDROID_MUSIC → WEB_REMIX → ANDROID): на части сетей/аккаунтов один
-     * клиент молчит или отдаёт пусто, другой отвечает. Возвращает корень
-     * ответа с ХОТЯ БЫ одной карточкой, иначе null.
-     */
     private data class InnertubeResponse(val root: JsonObject, val ctx: ClientCtx)
 
     private suspend fun searchResponse(query: String, params: String?): InnertubeResponse? {
         val q = JsonPrimitive(query).toString()
         val paramsPart = params?.let { ""","params":"$it"""" } ?: ""
-        for (ctx in CATALOG_CLIENTS) {
+        val clients = if (params == PARAMS_SONGS && !isAuthorized) GUEST_SONG_CLIENTS else CATALOG_CLIENTS
+        for (ctx in clients) {
             val body = """{"context":{"client":${clientBody(ctx)}},"query":$q$paramsPart}"""
             val resp = withTimeoutOrNull(4_500) {
                 post("$INNERTUBE_HOST/search?key=$INNERTUBE_KEY&prettyPrint=false", body, ctx)
@@ -461,6 +458,7 @@ object YtmCatalog {
         var pages = 0
         while (pages < 5 && out.size < limit) {
             collectRenderers(root).mapNotNull(::trackOf).forEach { out.putIfAbsent(it.videoId, it) }
+            if (out.size >= limit) break
             val next = findContinuationToken(root)
             if (next.isNullOrBlank() || next == continuation) break
             continuation = next

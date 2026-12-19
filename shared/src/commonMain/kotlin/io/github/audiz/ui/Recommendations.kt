@@ -3,7 +3,12 @@ package io.github.audiz.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Equalizer
+import io.github.audiz.wave.OurWaveSeeds
+import io.github.audiz.search.MusicServices
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -92,10 +97,66 @@ internal fun RecommendationGrid(
         }
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OurWaveRow(viewModel)
         cards.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { mix ->
                     key(mix) { MixCard(viewModel, mix, onAccount, onOpenThemes, Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OurWaveRow(vm: SearchViewModel) {
+    val presets = OurWaveSeeds.PRESETS.filter {
+        val source = if (OurWaveSeeds.OFFLINE in it.seeds) SearchSource.LOCAL else SearchSource.YOUTUBE_MUSIC
+        source in MusicServices.current
+    }
+    if (presets.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val close = { expanded = false }
+    val selected = presets.firstOrNull { it.seeds == vm.currentWaveSeeds }
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                .clip(shape).background(if (focused) colors.primaryContainer else colors.surfaceContainer)
+                .then(if (focused) Modifier.border(2.dp, colors.primary, shape) else Modifier)
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(role = Role.Button, onClickLabel = "Выбрать режим") { expanded = true }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (vm.waveManager.isStartingOurWave || (vm.isWaveLoading && vm.waveManager.isOurWaveActive))
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Filled.Equalizer, null, Modifier.size(18.dp), tint = colors.primary)
+            Text("Наша волна", Modifier.weight(1f), fontSize = 14.sp, lineHeight = 18.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text((selected ?: presets.first()).title, fontSize = 12.sp, color = colors.onSurfaceVariant)
+            Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(20.dp))
+        }
+        if (expanded) {
+            DropdownMenu(expanded = true, onDismissRequest = close, modifier = Modifier.handheldTrackMenu(close)) {
+                presets.forEach { preset ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(preset.title, fontWeight = FontWeight.SemiBold)
+                                preset.subTitle?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Filled.PlayArrow, null, tint = colors.primary) },
+                        enabled = !vm.isWaveLoading,
+                        onClick = {
+                            close()
+                            vm.selectWaveTheme(preset)
+                        },
+                    )
                 }
             }
         }
@@ -113,8 +174,8 @@ private fun MixCard(
     HandheldTrackActions(focused, menu)
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
-    val busy = if (wave) vm.isWaveLoading else vm.recommendations.loading == mix
-    val theme = if (wave && vm.currentWaveSeeds.isNotEmpty()) vm.currentWaveDisplay?.compactTitle else null
+    val busy = if (wave) vm.isWaveLoading && !vm.waveManager.isOurWaveActive && !vm.waveManager.isStartingOurWave else vm.recommendations.loading == mix
+    val theme = if (wave && !vm.waveManager.isOurWaveActive && vm.currentWaveSeeds.isNotEmpty()) vm.currentWaveDisplay?.compactTitle else null
     val title = vm.recommendations.title(mix)
     fun select(choice: HomeMix, preview: Boolean = false, choose: Boolean = false) {
         menu.value = false

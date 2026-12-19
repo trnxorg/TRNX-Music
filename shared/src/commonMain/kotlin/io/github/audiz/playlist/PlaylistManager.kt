@@ -19,6 +19,7 @@ import io.github.audiz.download.downloadFailure
 import io.github.audiz.player.downloadKey
 import io.github.audiz.exportPlaylistToM3u8
 import io.github.audiz.getTracksFromLocalPaths
+import io.github.audiz.likes.HiddenRecommendationsStore
 import io.github.audiz.loadEditorialShowcaseCache
 import io.github.audiz.loadLocalPlaylists
 import io.github.audiz.loadPersonalPlaylistsCache
@@ -140,6 +141,39 @@ class PlaylistManager(
     val likedTrackIds = mutableStateSetOf<String>()
 
     val dislikedTrackIds = mutableStateSetOf<String>()
+
+    internal val hiddenRecommendationsStore = HiddenRecommendationsStore(
+        scope = scope,
+        getMusicStoragePath = getMusicStoragePath,
+    )
+
+    init {
+        scope.launch { hiddenRecommendationsStore.loadFromDisk() }
+    }
+
+    suspend fun awaitHiddenStoreLoaded() = hiddenRecommendationsStore.awaitLoaded()
+
+    fun isTrackHiddenLocally(track: FullTrackInfo): Boolean =
+        hiddenRecommendationsStore.isTrackHidden(track)
+
+    fun isArtistHiddenFromRecommendations(artistName: String?): Boolean =
+        hiddenRecommendationsStore.isArtistHidden(artistName)
+
+    fun isTrackOrArtistHidden(track: FullTrackInfo): Boolean =
+        hiddenRecommendationsStore.isHiddenFromRecommendations(track) ||
+            track.yandexPlaylistId()?.let(::isTrackDisliked) == true
+
+    fun toggleHiddenTrack(track: FullTrackInfo, yandexTrackId: String? = null): Boolean {
+        val nowHidden = hiddenRecommendationsStore.toggleHiddenTrack(track)
+        val ymId = yandexTrackId
+        if (ymId != null && getAccessToken().isNotBlank() && isTrackDisliked(ymId) != nowHidden) {
+            toggleDislike(ymId, track.albums.firstOrNull()?.id)
+        }
+        return nowHidden
+    }
+
+    fun toggleHiddenArtist(artistName: String): Boolean =
+        hiddenRecommendationsStore.toggleHiddenArtist(artistName)
 
     fun loadPersonalPlaylists() {
         launchSafe {

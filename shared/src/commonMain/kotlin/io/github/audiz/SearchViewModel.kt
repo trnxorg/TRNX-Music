@@ -5,6 +5,8 @@ import io.github.audiz.soundcloud.SoundCloud
 import io.github.audiz.soundcloud.CloudSave
 import io.github.audiz.soundcloud.CloudLikes
 import io.github.audiz.fckcensor.YtmCatalog
+import io.github.audiz.search.TrnxWaveCatalog
+import io.github.audiz.wave.OurWaveSeeds
 import io.github.audiz.fckcensor.DeezerGateway
 import io.github.audiz.search.HomeMix
 import io.github.audiz.fckcensor.YtmDiscovery
@@ -595,7 +597,9 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         val wave = currentWaveTrack.forPlayer(id)
         if (source == TrackLikeSource.YANDEX) {
             playlistManager.toggleLike(id, playerAlbumId ?: wave?.albums?.firstOrNull()?.id)
-            playbackManager.systemMediaControls.updateLikedState(playlistManager.isTrackLiked(id))
+            val liked = playlistManager.isTrackLiked(id)
+            playbackManager.systemMediaControls.updateLikedState(liked)
+            if (liked && wave != null) waveManager.onOurWaveTrackLiked(wave)
             return
         }
         toggleLikeTrack(externalLikeMetadata(
@@ -614,7 +618,9 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         likes.toggleLikeTrack(track)
         val playing = playerTrackId ?: currentWaveTrack?.id
         if (trackLikeSource(playing) == trackLikeSource(id) && PlaybackQueueManager.isSameTrack(track, playing)) {
-            playbackManager.systemMediaControls.updateLikedState(isTrackFavorite(id, playlistManager::isTrackLiked))
+            val liked = likes.isLiked(track)
+            playbackManager.systemMediaControls.updateLikedState(liked)
+            if (liked) waveManager.onOurWaveTrackLiked(track)
         }
     }
 
@@ -673,6 +679,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             isLiked = { likes.isLiked(it) },
             onRemoveTrackFromYandexPlaylist = { playlist, track -> removeTrackFromYandexPlaylist(playlist, track) },
             onPlayNextTrack = { source -> playNextTrack(source = source) },
+            onRecommendationHidden = { track, artist -> waveManager.onRecommendationHidden(track, artist) },
         )
     }
 
@@ -695,6 +702,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             refreshPlusSubscription()
         },
         onStoragePathUpdated = { _ ->
+            viewModelScope.launch { playlistManager.hiddenRecommendationsStore.loadFromDisk() }
             playlistManager.loadPersonalPlaylists()
             playlistManager.loadEditorialShowcase()
             playlistManager.loadUserPlaylists()
@@ -811,12 +819,39 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         }
     }
 
+    private val ourWaveEngine: io.github.audiz.wave.OurWaveEngine by lazy {
+        val catalog = TrnxWaveCatalog({ currentAccessToken.isNotBlank() }, ::registerCatalogTracks)
+        io.github.audiz.wave.OurWaveEngine(
+            getLikes = {
+                recentPlaybackHistory.awaitLoaded()
+                catalog.likes(catalogLikedFullTracks, likedTrackIds.toSet(), settingsManager.musicStoragePath,
+                    if (showingFavoriteTracks) loadedTracks.toList() else emptyList())
+            },
+            getHistory = { recentPlaybackHistory.toUniqueTracksNewestFirst().filter(catalog::available) },
+            getArtistScores = { recentPlaybackHistory.artistImplicitScores(it) },
+            radio = catalog::radio,
+            getDownloadedTracks = {
+                if (SearchSource.LOCAL !in MusicServices.current) emptyList()
+                else withContext(DispatcherIO) { getCachedLocalTracks().filter { it.id.startsWith("local:") } }
+            },
+            nowMs = ::currentTimeMillis,
+            isTrackDisliked = { track -> playlistManager.isTrackOrArtistHidden(track) },
+            shouldSkipTrack = { track -> aiFilterCoordinator.shouldSkipInWave(track) { likes.isLiked(track) } },
+            isRecentRepeat = { track ->
+                val limit = waveLoopHistoryLimit
+                waveLoopProtectionEnabled && recentPlaybackHistory.wasTrackPlayedRecently(track, limit)
+            },
+            awaitHiddenStoreLoaded = { playlistManager.awaitHiddenStoreLoaded() },
+        )
+    }
+
     val waveManager = WaveManager(
         scope = viewModelScope,
         repository = repository,
         getAccessToken = { settingsManager.currentAccessToken },
         shouldSkipRecommendedTrack = { track ->
-            aiFilterCoordinator.shouldSkipInWave(track) { playlistManager.isTrackLiked(track.id) }
+            playlistManager.isTrackOrArtistHidden(track) ||
+                aiFilterCoordinator.shouldSkipInWave(track) { likes.isLiked(track) }
         },
         isRecentRepeat = { track ->
             val limit = waveLoopHistoryLimit
@@ -828,7 +863,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         },
         onTrackLiked = { trackId -> playlistManager.likedTrackIds.add(trackId.publicationKey()) },
         onError = { playbackErrorEvents.trySend(it) },
-        getMusicStoragePath = { settingsManager.musicStoragePath }
+        getMusicStoragePath = { settingsManager.musicStoragePath },
+        ourWaveEngineProvider = { ourWaveEngine },
     )
 
     val localMediaManager = LocalMediaManager()
@@ -1276,6 +1312,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             hasTrackCandidate = target != null,
             playlistCount = library?.playlistCount ?: 0,
             isWave = isWave,
+            waveSource = io.github.audiz.wave.resolveWaveEngineSource(currentWaveSeeds),
             waveTitle = wave?.fullTitle,
             waveCompactTitle = wave?.compactTitle,
             waveTags = wave?.tags.orEmpty(),
@@ -1417,7 +1454,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             // Если перед закрытием играл плейлист/диск, но у пользователя сохранен стиль Волны,
             // фоном инициализируем этот стиль (без автоплея), чтобы на Главном экране чип и карточка Волны
             // показывали выбранный стиль, а не сбрасывались на «Главное»
-            if (currentAccessToken.isNotBlank() && savedWaveStyle != null && savedWaveStyle.seeds.isNotEmpty()) {
+            if (currentAccessToken.isNotBlank() && savedWaveStyle != null && savedWaveStyle.seeds.isNotEmpty() &&
+                !OurWaveSeeds.isOurWaveSeeds(savedWaveStyle.seeds)) {
                 startThematicWave(savedWaveStyle.title, savedWaveStyle.seeds, autoPlay = false)
             }
 
@@ -1489,11 +1527,23 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         waveManager.skipWaveTrack()
     }
 
-    fun startThematicWave(title: String?, seeds: List<String>, autoPlay: Boolean = true) {
-        aiFilterCoordinator.syncLikedArtists()
-        if (autoPlay) playbackManager.clearUpNextForSelection()
-        playbackSessionManager.recordWave(title, seeds)
-        waveManager.startThematicWave(title, seeds, autoPlay = autoPlay)
+    fun startThematicWave(
+        title: String?,
+        seeds: List<String>,
+        autoPlay: Boolean = true,
+        anchorTrack: FullTrackInfo? = null,
+    ) {
+        if (!OurWaveSeeds.isOurWaveSeeds(seeds)) {
+            aiFilterCoordinator.syncLikedArtists()
+            if (autoPlay) playbackManager.clearUpNextForSelection()
+            playbackSessionManager.recordWave(title, seeds)
+        }
+        val resolvedAnchor = anchorTrack
+            ?: OurWaveSeeds.extractAnchorTrackId(seeds)?.let { anchorId ->
+                playbackManager.findTrackInfo(anchorId)
+                    ?: getCurrentPlayingTrackInfo()?.takeIf { it.id == anchorId || it.realId == anchorId }
+            }
+        waveManager.startThematicWave(title, seeds, autoPlay = autoPlay, anchorTrack = resolvedAnchor)
     }
 
     fun selectWaveTheme(theme: ThematicWavePreset? = null) {
@@ -1502,6 +1552,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             if (playerIsPaused || !playerIsPlaying) togglePlayPauseWave()
             return
         }
+        recommendations.cancel()
         if (theme == null) resetToDefaultWave() else startThematicWave(theme.title, theme.seeds)
     }
 
@@ -1522,14 +1573,20 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
 
     private fun buildCurrentTrackWaveCandidate(): WaveThemeOption? {
         val track = getCurrentPlayingTrackInfo() ?: return null
-        if (track.isLocal) return null
-        val cleanId = track.id.substringBefore(':').trim()
-        if (cleanId.isBlank() || cleanId.toLongOrNull() == null) return null
         val artist = track.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() }
+        val cleanId = track.id.substringBefore(':').trim()
+        val isYandexNumeric = !track.isLocal && cleanId.isNotBlank() && cleanId.toLongOrNull() != null
+        val seed = if (isYandexNumeric && currentAccessToken.isNotBlank() && SearchSource.YANDEX in MusicServices.current) {
+            "track:$cleanId"
+        } else {
+            if (SearchSource.YOUTUBE_MUSIC !in MusicServices.current ||
+                trackLikeSource(track.id) in listOf(null, TrackLikeSource.SPOTIFY)) return null
+            OurWaveSeeds.trackSeed(track.id)
+        }
         return WaveThemeOption(
-            id = "track:$cleanId",
+            id = seed,
             title = "Похожее на «${track.title}»",
-            seeds = listOf("track:$cleanId"),
+            seeds = listOf(seed),
             categoryId = "track",
             subtitle = artist,
             isPersonal = true
@@ -1584,6 +1641,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     }
 
     fun resetToDefaultWave() {
+        if (currentAccessToken.isBlank() || SearchSource.YANDEX !in MusicServices.current) return
         playbackManager.clearUpNextForSelection()
         playbackSessionManager.recordWave(null, emptyList())
         waveManager.resetToDefaultWave()
@@ -1865,7 +1923,9 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
 
     internal fun playHomeWave() {
         recommendations.cancel()
-        if (isWaveMode && currentWaveTrack != null) togglePlayPauseWave()
+        if (isWaveLoading) return
+        if (waveManager.isOurWaveActive) resetToDefaultWave()
+        else if (isWaveMode && currentWaveTrack != null) togglePlayPauseWave()
         else if (currentWaveSeeds.isNotEmpty()) startThematicWave(currentWaveTitle, currentWaveSeeds)
         else resetToDefaultWave()
     }

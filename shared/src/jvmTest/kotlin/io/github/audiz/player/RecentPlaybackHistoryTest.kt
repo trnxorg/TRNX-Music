@@ -142,4 +142,42 @@ class RecentPlaybackHistoryTest {
             scope.cancel()
         }
     }
+    @Test
+    fun deduplicatesRapidReRecordsAndPrefersTrackMetadataDuration() = runBlocking {
+        var stored: String? = null
+        var now = 1_765_000_000_000L
+        val scope = CoroutineScope(coroutineContext + Job())
+        val history = RecentPlaybackHistory(
+            scope = scope,
+            read = { stored },
+            write = { stored = it },
+            nowMs = { now },
+        )
+        try {
+            history.awaitLoaded()
+            val ytTrack = FullTrackInfo(
+                id = "yt:seek123",
+                title = "Seek Test",
+                durationMs = 210_000L,
+                artists = listOf(FullArtistInfo(0L, "Seek Artist")),
+            )
+
+            // Первая запись со старым durationMs от предыдущего трека — должен выбраться durationMs из метаданных трека
+            history.record(ytTrack.id, ytTrack, durationMs = 412_000L)
+            now += 5_000L
+            // Повторный onPlaybackStarted при seek через 5 секунд не должен плодить дубль
+            history.record(ytTrack.id, ytTrack, durationMs = 210_000L)
+
+            val unique = history.toUniqueTracksNewestFirst()
+            assertEquals(1, unique.size)
+            assertEquals(210_000L, unique.first().durationMs)
+
+            // Если трек так и не доигран и прошло > 30 сек без прогресса — засчитывается как ранний скип
+            val scores = history.artistImplicitScores(currentNowMs = now + 60_000L)
+            assertTrue((scores["seek artist"] ?: 0f) < 0f)
+        } finally {
+            history.close()
+            scope.cancel()
+        }
+    }
 }

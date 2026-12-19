@@ -54,7 +54,8 @@ internal fun PlayerTrackRemovalDialog(
     val target = result?.getOrNull()
     val hasPlaylists = target != null && target.playlistCount > 0
     val hasFile = target?.filePath != null
-    val canChangeRecommendations = target?.recommendationTrackId != null
+    val canChangeRecommendations = target?.canChangeRecommendations == true
+    val artistName = target?.primaryArtistName?.takeIf { it.isNotBlank() }
     var selection by remember(target) { mutableStateOf(target?.defaultSelection() ?: TrackRemovalSelection()) }
 
     AlertDialog(
@@ -82,11 +83,23 @@ internal fun PlayerTrackRemovalDialog(
                             selection = selection.copy(deleteFile = it)
                         }
                         RemovalOption(
-                            label = if (target.isHiddenFromRecommendations) "Вернуть в рекомендации" else "Скрыть из рекомендаций",
+                            label = if (target.isHiddenFromRecommendations) "Вернуть трек в рекомендации" else "Скрыть трек из рекомендаций",
                             checked = selection.changeRecommendations,
                             enabled = canChangeRecommendations,
                             onCheckedChange = { selection = selection.copy(changeRecommendations = it) }
                         )
+                        if (artistName != null) {
+                            RemovalOption(
+                                label = if (target.isArtistHiddenFromRecommendations) {
+                                    "Вернуть исполнителя «$artistName»"
+                                } else {
+                                    "Скрыть исполнителя «$artistName»"
+                                },
+                                checked = selection.changeArtistRecommendations,
+                                enabled = true,
+                                onCheckedChange = { selection = selection.copy(changeArtistRecommendations = it) }
+                            )
+                        }
                         if (target.isLiked) {
                             RemovalOption(
                                 label = "Убрать лайк",

@@ -39,6 +39,7 @@ plugins {
 }
 
 include(":audio")
+include(":wave")
 include(":catalog")
 include(":soundcloud")
 include(":desktopApp")

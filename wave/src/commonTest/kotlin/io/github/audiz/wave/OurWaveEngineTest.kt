@@ -1,0 +1,295 @@
+package io.github.audiz.wave
+
+import io.github.audiz.likes.LikedTrackEntry
+import io.github.audiz.models.FullArtistInfo
+import io.github.audiz.models.FullTrackInfo
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+class OurWaveEngineTest {
+
+    @Test
+    fun seedsAndModesParseCleanly() {
+        assertTrue(OurWaveSeeds.isOurWaveSeeds(listOf(OurWaveSeeds.PERSONAL)))
+        assertEquals(OurWaveMode.DISCOVER, OurWaveSeeds.modeForSeeds(listOf(OurWaveSeeds.DISCOVER)))
+        assertEquals(OurWaveMode.OFFLINE, OurWaveSeeds.modeForSeeds(listOf(OurWaveSeeds.OFFLINE)))
+        val anchorSeed = OurWaveSeeds.trackSeed("local:/music/song.m4a")
+        assertEquals(OurWaveMode.TRACK, OurWaveSeeds.modeForSeeds(listOf(anchorSeed)))
+        assertEquals("local:/music/song.m4a", OurWaveSeeds.extractAnchorTrackId(listOf(anchorSeed)))
+    }
+
+    @Test
+    fun tasteProfileAndRankerAvoidArtistClusteringAndRespectDiscoverMode() {
+        val now = 1_765_000_000_000L
+        val likes = listOf(
+            LikedTrackEntry(
+                key = "favorite band::loved track",
+                artist = "Favorite Band",
+                title = "Loved Track",
+                genre = "synthwave",
+                sourceIds = mapOf("ym" to "101"),
+                likedAt = now - 86_400_000L,
+            ),
+            LikedTrackEntry(
+                key = "indie duo::sunlight",
+                artist = "Indie Duo",
+                title = "Sunlight",
+                genre = "indie",
+                sourceIds = mapOf("yt" to "vid_indie"),
+                likedAt = now - 5 * 86_400_000L,
+            ),
+        )
+        val profile = OurWaveRanker.buildTasteProfile(
+            likes = likes,
+            implicitArtistScores = mapOf("favorite band" to 1.0f, "skipped band" to -2.0f),
+            nowMs = now,
+        )
+        assertTrue((profile.artistWeights["favorite band"] ?: 0f) > (profile.artistWeights["skipped band"] ?: 0f))
+
+        val candidates = listOf(
+            FullTrackInfo(id = "101", title = "Loved Track", artists = listOf(FullArtistInfo(1L, "Favorite Band"))),
+            FullTrackInfo(id = "yt:fb1", title = "Fresh Synth 1", artists = listOf(FullArtistInfo(0L, "Favorite Band"))),
+            FullTrackInfo(id = "yt:fb2", title = "Fresh Synth 2", artists = listOf(FullArtistInfo(0L, "Favorite Band"))),
+            FullTrackInfo(id = "yt:fb3", title = "Fresh Synth 3", artists = listOf(FullArtistInfo(0L, "Favorite Band"))),
+            FullTrackInfo(id = "yt:id1", title = "Moonlight", artists = listOf(FullArtistInfo(0L, "Indie Duo"))),
+            FullTrackInfo(id = "yt:new1", title = "Stranger", artists = listOf(FullArtistInfo(0L, "Newcomer"))),
+        )
+
+        val discoverRanked = OurWaveRanker.rankAndDiversify(
+            candidates = candidates,
+            profile = profile,
+            mode = OurWaveMode.DISCOVER,
+            limit = 6,
+            random = Random(42),
+        )
+        // В режиме «Открытия» уже лайкнутый трек ("101") опускается в конец списка.
+        assertEquals("101", discoverRanked.last().id)
+        // Артист Favorite Band не должен идти 3 раза подряд при наличии других кандидатов.
+        val firstTwoArtists = discoverRanked.take(2).map { it.artists.first().name }
+        assertNotEquals(listOf("Favorite Band", "Favorite Band"), firstTwoArtists)
+    }
+
+    @Test
+    fun selectsDiverseArtistsAsSeedTracks() {
+        val now = 1_765_000_000_000L
+        val likes = listOf(
+            LikedTrackEntry(key = "a::1", artist = "Alpha", title = "Song 1", likedAt = now),
+            LikedTrackEntry(key = "a::2", artist = "Alpha", title = "Song 2", likedAt = now - 1000L),
+            LikedTrackEntry(key = "b::1", artist = "Beta", title = "Song 3", likedAt = now - 2000L),
+            LikedTrackEntry(key = "c::1", artist = "Gamma", title = "Song 4", likedAt = now - 3000L),
+        )
+        val seeds = OurWaveRanker.selectDiverseSeeds(likes, emptyList(), maxSeeds = 3, nowMs = now, random = Random(1))
+        assertEquals(3, seeds.size)
+        assertEquals(3, seeds.map { it.artists.first().name }.distinct().size)
+
+        // Проверка на большом списке (>32 элементов для активации TimSort) без нарушения контракта компаратора.
+        val largeLikes = (1..250).map { i ->
+            LikedTrackEntry(
+                key = "artist $i::song $i",
+                artist = "Artist $i",
+                title = "Song $i",
+                likedAt = now - i * 60_000L,
+            )
+        }
+        val largeSeeds = OurWaveRanker.selectDiverseSeeds(largeLikes, emptyList(), maxSeeds = 3, nowMs = now, random = Random(7))
+        assertEquals(3, largeSeeds.size)
+        assertEquals(3, largeSeeds.map { it.artists.first().name }.distinct().size)
+    }
+
+    private fun sampleTrack(id: String, artist: String, title: String) = FullTrackInfo(
+        id = id,
+        title = title,
+        artists = listOf(FullArtistInfo(0L, artist)),
+    )
+
+    @Test
+    fun discoverEnforcesOneTrackPerArtistEvenForHeavilyLikedFavorites() {
+        val now = 1_765_000_000_000L
+        val likes = (1..20).map { i ->
+            LikedTrackEntry(key = "fav::old $i", artist = "Fav Band", title = "Old $i", likedAt = now - i * 1000L)
+        }
+        val profile = OurWaveRanker.buildTasteProfile(likes, mapOf("skipped band" to -2.5f), now)
+        val candidates = buildList {
+            repeat(6) { i -> add(sampleTrack("yt:fav$i", "Fav Band", "Fav Track $i")) }
+            repeat(12) { i -> add(sampleTrack("yt:new$i", "Fresh Artist $i", "Fresh Track $i")) }
+            add(sampleTrack("yt:skip1", "Skipped Band", "Skip Track"))
+        }
+
+        val ranked = OurWaveRanker.rankAndDiversify(
+            candidates = candidates,
+            profile = profile,
+            mode = OurWaveMode.DISCOVER,
+            limit = 12,
+            random = Random(42),
+        )
+
+        assertEquals(12, ranked.size)
+        val artistCounts = ranked.groupingBy { it.artists.first().name }.eachCount()
+        assertTrue(artistCounts.values.all { it <= 1 }, "В Открытиях не должно быть больше 1 трека одного артиста: $artistCounts")
+        assertTrue(ranked.take(8).none { it.artists.first().name == "Skipped Band" })
+    }
+
+    @Test
+    fun personalCapsArtistToTwoTracksWithSpacing() {
+        val now = 1_765_000_000_000L
+        val likes = (1..15).map { i ->
+            LikedTrackEntry(key = "fav::old $i", artist = "Fav Band", title = "Old $i", likedAt = now)
+        }
+        val profile = OurWaveRanker.buildTasteProfile(likes, emptyMap(), now)
+        val candidates = buildList {
+            repeat(6) { i -> add(sampleTrack("yt:fav$i", "Fav Band", "Fav Track $i")) }
+            repeat(10) { i -> add(sampleTrack("yt:other$i", "Other $i", "Song $i")) }
+        }
+
+        val ranked = OurWaveRanker.rankAndDiversify(
+            candidates = candidates,
+            profile = profile,
+            mode = OurWaveMode.PERSONAL,
+            limit = 12,
+            random = Random(9),
+        )
+
+        val favIndices = ranked.mapIndexedNotNull { idx, t -> idx.takeIf { t.artists.first().name == "Fav Band" } }
+        assertTrue(favIndices.size <= 2, "Не больше 2 треков одного артиста в батче: $favIndices")
+        if (favIndices.size == 2) {
+            assertTrue(favIndices[1] - favIndices[0] >= 6, "Между повторами артиста должно быть >= 6 треков: $favIndices")
+        }
+    }
+
+    @Test
+    fun listenClassificationUsesDurationAwareMinuteThreshold() {
+        // Обычный трек 3:30 (210 сек): скип на 55-й секунде -> не попал в настроение
+        assertEquals(
+            TrackListenVerdict.SKIP_NOT_IN_MOOD,
+            classifyTrackListen(listenedMs = 55_000L, durationMs = 210_000L, completed = false),
+        )
+        // Прослушано 1:35 (45%) -> нейтрально
+        assertEquals(
+            TrackListenVerdict.NEUTRAL,
+            classifyTrackListen(listenedMs = 95_000L, durationMs = 210_000L, completed = false),
+        )
+        // Прослушано 2:25 (69%) -> позитивный вайб
+        assertEquals(
+            TrackListenVerdict.POSITIVE_VIBE,
+            classifyTrackListen(listenedMs = 145_000L, durationMs = 210_000L, completed = false),
+        )
+        // Короткий трек 1:30 (90 сек): скип на 50-й секунде (55%) -> нейтрально, а не ранний скип
+        assertEquals(
+            TrackListenVerdict.NEUTRAL,
+            classifyTrackListen(listenedMs = 50_000L, durationMs = 90_000L, completed = false),
+        )
+    }
+
+    @Test
+    fun sessionMoodHasInertiaOnStrongVibeAndDecaysOldInfluencesSmoothly() {
+        val mood = OurWaveSessionMood()
+        val oldSynth = sampleTrack("yt:a1", "Synth Artist", "Night Drive")
+        val skip1 = sampleTrack("yt:b1", "Rock Artist 1", "Riff 1")
+        val skip2 = sampleTrack("yt:b2", "Rock Artist 2", "Riff 2")
+        val skip3 = sampleTrack("yt:b3", "Rock Artist 3", "Riff 3")
+        val skip4 = sampleTrack("yt:b4", "Rock Artist 4", "Riff 4")
+
+        mood.registerBatchOrigins(
+            mapOf(
+                oldSynth.id to "yt:seed1",
+                skip1.id to "yt:seed2",
+                skip2.id to "yt:seed2",
+                skip3.id to "yt:seed3",
+                skip4.id to "yt:seed4",
+            )
+        )
+        assertEquals(WaveMoodPhase.EXPLORING, mood.phase)
+
+        // Два дослушивания укрепляют уверенность вайба (>= 0.75)
+        val lockAction = mood.onTrackOutcome(oldSynth, listenedMs = 180_000L, durationMs = 200_000L, completed = true)
+        assertEquals(WaveMoodPhase.LOCKED, mood.phase)
+        assertTrue(lockAction.shouldRebuildTail)
+        mood.onTrackOutcome(sampleTrack("yt:a2", "Synth Artist 2", "Neon"), listenedMs = 190_000L, durationMs = 200_000L, completed = true)
+        assertTrue(mood.moodConfidence >= 0.75f)
+
+        // 1-й и 2-й случайные скипы НЕ ломают устоявшийся вайб (только убирают кластер после 2 скипов одного сида)
+        val s1 = mood.onTrackOutcome(skip1, listenedMs = 40_000L, durationMs = 210_000L, completed = false)
+        assertEquals(false, s1.shouldRebuildTail)
+        val s2 = mood.onTrackOutcome(skip2, listenedMs = 30_000L, durationMs = 210_000L, completed = false)
+        assertEquals(false, s2.shouldRebuildTail)
+        assertEquals("yt:seed2", s2.dropOriginSeedId)
+
+        // Серия скипов (3-й при снизившейся уверенности) наконец плавно сбрасывает вайб в EXPLORING
+        val s3 = mood.onTrackOutcome(skip3, listenedMs = 25_000L, durationMs = 210_000L, completed = false)
+        assertEquals(WaveMoodPhase.EXPLORING, mood.phase)
+        assertTrue(s3.shouldRebuildTail)
+        assertTrue(mood.snapshot().positiveAnchors.isEmpty())
+
+        // Проверка затухания старых якорей: через 10 новых треков самый первый якорь сам выветривается
+        val driftMood = OurWaveSessionMood()
+        val firstTrack = sampleTrack("yt:first", "Old Era", "Initial")
+        driftMood.onTrackOutcome(firstTrack, listenedMs = 200_000L, durationMs = 200_000L, completed = true)
+        repeat(10) { idx ->
+            driftMood.onTrackOutcome(
+                sampleTrack("yt:drift$idx", "New Artist $idx", "Track $idx"),
+                listenedMs = 200_000L,
+                durationMs = 200_000L,
+                completed = true,
+            )
+        }
+        val driftedAnchors = driftMood.snapshot().positiveAnchors.map { it.id }
+        assertTrue(firstTrack.id !in driftedAnchors, "Старый якорь должен был затухнуть: $driftedAnchors")
+        assertEquals("yt:drift9", driftedAnchors.first())
+    }
+
+    @Test
+    fun calibrationAnchorsPrependFamiliarTracksInExploringAndStopInLocked() {
+        val seeds = listOf(
+            sampleTrack("liked:a::1", "Artist A", "Track 1"),
+            sampleTrack("yt:b2", "Artist B", "Track 2"),
+            sampleTrack("yt:c3", "Artist C", "Track 3"),
+            sampleTrack("yt:d4", "Artist D", "Track 4"),
+        )
+        val resolved = mapOf("liked:a::1" to "vidA1", "yt:b2" to "b2", "yt:c3" to "c3")
+
+        val discoverExploring = OurWaveRanker.buildCalibrationAnchors(
+            seedTracks = seeds,
+            resolvedVideoIdsBySeedId = resolved,
+            mode = OurWaveMode.DISCOVER,
+            sessionMood = OurWaveSessionSnapshot(phase = WaveMoodPhase.EXPLORING),
+            excludedNormalizedIds = emptySet(),
+            excludedTasteKeys = emptySet(),
+        )
+        assertTrue(discoverExploring.isEmpty(), "В Открытиях не должно подставляться залайканных якорей")
+
+        val personalExploring = OurWaveRanker.buildCalibrationAnchors(
+            seedTracks = seeds,
+            resolvedVideoIdsBySeedId = resolved,
+            mode = OurWaveMode.PERSONAL,
+            sessionMood = OurWaveSessionSnapshot(phase = WaveMoodPhase.EXPLORING),
+            excludedNormalizedIds = emptySet(),
+            excludedTasteKeys = emptySet(),
+        )
+        assertEquals(1, personalExploring.size)
+        assertEquals("yt:vidA1", personalExploring[0].second.id)
+
+        val discoverLocked = OurWaveRanker.buildCalibrationAnchors(
+            seedTracks = seeds,
+            resolvedVideoIdsBySeedId = resolved,
+            mode = OurWaveMode.DISCOVER,
+            sessionMood = OurWaveSessionSnapshot(phase = WaveMoodPhase.LOCKED),
+            excludedNormalizedIds = emptySet(),
+            excludedTasteKeys = emptySet(),
+        )
+        assertTrue(discoverLocked.isEmpty())
+    }
+
+    @Test
+    fun neutralListenOverMinuteRecordsSoftAttentionAnchorWithoutLockingOrRebuilding() {
+        val mood = OurWaveSessionMood()
+        val t1 = sampleTrack("yt:soft1", "Atmospheric Band", "Long Intro")
+        val action = mood.onTrackOutcome(t1, listenedMs = 95_000L, durationMs = 210_000L, completed = false)
+
+        assertEquals(WaveMoodPhase.EXPLORING, mood.phase)
+        assertEquals(false, action.shouldRebuildTail)
+        assertEquals(listOf("yt:soft1"), mood.snapshot().softAttentionAnchors.map { it.id })
+    }
+}

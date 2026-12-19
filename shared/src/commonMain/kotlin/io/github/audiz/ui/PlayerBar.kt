@@ -133,13 +133,15 @@ fun DesktopPlayerBar(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (state.isWave) {
-                                WaveEqualizerIcon(
-                                    color = primary,
-                                    modifier = Modifier.size(13.dp)
+                                WaveSourcePill(
+                                    source = state.waveSource,
+                                    emphasized = true,
+                                    compact = true,
                                 )
                             }
                             Text(
                                 text = state.contextLabel,
+                                modifier = Modifier.weight(1f, fill = false),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (state.isWave) primary else tint,
                                 maxLines = 1,
@@ -173,7 +175,7 @@ fun DesktopPlayerBar(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Normal
                                 ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

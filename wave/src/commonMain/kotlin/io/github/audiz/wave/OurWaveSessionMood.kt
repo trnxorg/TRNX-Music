@@ -1,0 +1,346 @@
+package io.github.audiz.wave
+
+import io.github.audiz.external.normalizeCanonicalTrackId
+import io.github.audiz.likes.normalizeTrackTastePart
+import io.github.audiz.models.FullTrackInfo
+import kotlin.math.abs
+
+enum class WaveMoodPhase {
+    EXPLORING,
+    LOCKED,
+}
+
+enum class TrackListenVerdict {
+    SKIP_NOT_IN_MOOD,
+    NEUTRAL,
+    POSITIVE_VIBE,
+}
+
+data class SessionMoodAction(
+    val shouldRebuildTail: Boolean = false,
+    val dropOriginSeedId: String? = null,
+    val reason: String? = null,
+)
+
+data class OurWaveSessionSnapshot(
+    val phase: WaveMoodPhase = WaveMoodPhase.EXPLORING,
+    val moodConfidence: Float = 0f,
+    val positiveAnchors: List<FullTrackInfo> = emptyList(),
+    val softAttentionAnchors: List<FullTrackInfo> = emptyList(),
+    val rejectedSeedIds: Set<String> = emptySet(),
+    val cooledGenres: Set<String> = emptySet(),
+    val lockedGenres: Set<String> = emptySet(),
+    val lockedYears: List<Int> = emptyList(),
+) {
+    companion object {
+        val EMPTY = OurWaveSessionSnapshot()
+    }
+}
+
+fun classifyTrackListen(
+    listenedMs: Long,
+    durationMs: Long,
+    completed: Boolean,
+    liked: Boolean = false,
+): TrackListenVerdict {
+    if (liked || completed) return TrackListenVerdict.POSITIVE_VIBE
+    val safeListened = listenedMs.coerceAtLeast(0L)
+    if (durationMs > 0L) {
+        val ratio = safeListened.toDouble() / durationMs.toDouble()
+        if (ratio >= 0.65) return TrackListenVerdict.POSITIVE_VIBE
+        val skipCutoffMs = minOf(65_000L, (durationMs * 0.40).toLong().coerceAtLeast(15_000L))
+        if (safeListened < skipCutoffMs) return TrackListenVerdict.SKIP_NOT_IN_MOOD
+        return TrackListenVerdict.NEUTRAL
+    }
+    return when {
+        safeListened >= 90_000L -> TrackListenVerdict.POSITIVE_VIBE
+        safeListened < 60_000L -> TrackListenVerdict.SKIP_NOT_IN_MOOD
+        else -> TrackListenVerdict.NEUTRAL
+    }
+}
+
+class OurWaveSessionMood {
+    private data class WeightedAnchor(
+        val track: FullTrackInfo,
+        var weight: Float,
+    )
+
+    private data class WeightedYear(
+        val year: Int,
+        var weight: Float,
+    )
+
+    var moodConfidence: Float = 0f
+        private set
+    var consecutiveMoodSkips: Int = 0
+        private set
+
+    val phase: WaveMoodPhase
+        get() = if (moodConfidence >= LOCK_CONFIDENCE_THRESHOLD && weightedAnchors.isNotEmpty()) {
+            WaveMoodPhase.LOCKED
+        } else {
+            WaveMoodPhase.EXPLORING
+        }
+
+    private val weightedAnchors = LinkedHashMap<String, WeightedAnchor>()
+    private val genreWeights = HashMap<String, Float>()
+    private val weightedYears = ArrayList<WeightedYear>()
+    private val trackOriginSeeds = HashMap<String, String>()
+    private val seedSkipCounts = HashMap<String, Int>()
+    private val rejectedSeedIds = LinkedHashSet<String>()
+
+    fun reset() {
+        moodConfidence = 0f
+        consecutiveMoodSkips = 0
+        weightedAnchors.clear()
+        genreWeights.clear()
+        weightedYears.clear()
+        trackOriginSeeds.clear()
+        seedSkipCounts.clear()
+        rejectedSeedIds.clear()
+    }
+
+    fun registerBatchOrigins(origins: Map<String, String>) {
+        if (origins.isEmpty()) return
+        for ((trackId, seedId) in origins) {
+            val normTrack = normalizeCanonicalTrackId(trackId)
+            if (normTrack.isNotEmpty() && seedId.isNotBlank()) {
+                trackOriginSeeds[normTrack] = seedId
+            }
+        }
+        if (trackOriginSeeds.size > MAX_TRACKED_ORIGINS) {
+            val toDrop = trackOriginSeeds.size - MAX_TRACKED_ORIGINS
+            val iterator = trackOriginSeeds.keys.iterator()
+            repeat(toDrop) {
+                if (iterator.hasNext()) {
+                    iterator.next()
+                    iterator.remove()
+                }
+            }
+        }
+    }
+
+    fun originSeedFor(trackId: String): String? =
+        trackOriginSeeds[normalizeCanonicalTrackId(trackId)]
+
+    fun onTrackLiked(track: FullTrackInfo): SessionMoodAction =
+        applyPositiveVibe(track, liked = true, reason = "лайк «${track.title}»")
+
+    fun onTrackOutcome(
+        track: FullTrackInfo,
+        listenedMs: Long,
+        durationMs: Long,
+        completed: Boolean,
+    ): SessionMoodAction {
+        val verdict = classifyTrackListen(
+            listenedMs = listenedMs,
+            durationMs = durationMs,
+            completed = completed,
+        )
+        return when (verdict) {
+            TrackListenVerdict.POSITIVE_VIBE -> {
+                applyPositiveVibe(track, liked = false, reason = "дослушивание «${track.title}»")
+            }
+            TrackListenVerdict.NEUTRAL -> {
+                decayAll(NEUTRAL_DECAY)
+                consecutiveMoodSkips = 0
+                moodConfidence = (moodConfidence + 0.12f).coerceAtMost(1.0f)
+                recordWeightedTrack(track, targetWeight = 0.52f, genreDelta = 0.45f, yearWeight = 0.50f)
+                SessionMoodAction()
+            }
+            TrackListenVerdict.SKIP_NOT_IN_MOOD -> {
+                // Порог смены настроения зависит от инерции текущего вайба до вычитания штрафа.
+                val requiredSkipsForShift = when {
+                    moodConfidence >= STRONG_VIBE_CONFIDENCE -> 4
+                    moodConfidence >= LOCK_CONFIDENCE_THRESHOLD -> 3
+                    else -> 2
+                }
+                decayAll(SKIP_DECAY)
+                consecutiveMoodSkips++
+                moodConfidence = (moodConfidence - 0.25f).coerceAtLeast(0f)
+
+                val normId = normalizeCanonicalTrackId(track.id)
+                val originSeed = trackOriginSeeds[normId]
+                var seedSkips = 0
+                if (originSeed != null) {
+                    seedSkips = (seedSkipCounts[originSeed] ?: 0) + 1
+                    seedSkipCounts[originSeed] = seedSkips
+                    if (seedSkips >= 2) {
+                        addRejectedSeed(originSeed)
+                    }
+                }
+                val genre = track.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart).orEmpty()
+                if (genre.isNotEmpty()) {
+                    genreWeights[genre] = ((genreWeights[genre] ?: 0f) - 0.65f).coerceAtLeast(-2.0f)
+                }
+
+                if (consecutiveMoodSkips >= requiredSkipsForShift) {
+                    val skippedCount = consecutiveMoodSkips
+                    for ((anchorId, _) in weightedAnchors) {
+                        addRejectedSeed(anchorId)
+                        trackOriginSeeds[anchorId]?.let(::addRejectedSeed)
+                    }
+                    if (originSeed != null) addRejectedSeed(originSeed)
+                    weightedAnchors.clear()
+                    weightedYears.clear()
+                    genreWeights.entries.removeAll { it.value > 0f }
+                    moodConfidence = 0f
+                    consecutiveMoodSkips = 0
+                    SessionMoodAction(
+                        shouldRebuildTail = true,
+                        dropOriginSeedId = originSeed,
+                        reason = "смена настроения после $skippedCount скипов",
+                    )
+                } else if (originSeed != null && seedSkips >= 2) {
+                    SessionMoodAction(
+                        shouldRebuildTail = false,
+                        dropOriginSeedId = originSeed,
+                        reason = "убран кластер после 2 скипов",
+                    )
+                } else {
+                    SessionMoodAction()
+                }
+            }
+        }
+    }
+
+    fun snapshot(): OurWaveSessionSnapshot {
+        val sortedAnchors = weightedAnchors.values.sortedByDescending { it.weight }
+        val strong = sortedAnchors.filter { it.weight >= STRONG_ANCHOR_THRESHOLD }.take(MAX_POSITIVE_ANCHORS).map { it.track }
+        val soft = sortedAnchors.filter { it.weight < STRONG_ANCHOR_THRESHOLD }.take(MAX_SOFT_ANCHORS).map { it.track }
+        val lockedGenres = genreWeights.entries
+            .filter { it.value >= ACTIVE_GENRE_THRESHOLD }
+            .sortedByDescending { it.value }
+            .mapTo(LinkedHashSet()) { it.key }
+        val cooledGenres = genreWeights.entries
+            .filter { it.value <= -ACTIVE_GENRE_THRESHOLD }
+            .sortedBy { it.value }
+            .mapTo(LinkedHashSet()) { it.key }
+        val years = weightedYears
+            .filter { it.weight >= ACTIVE_GENRE_THRESHOLD }
+            .sortedByDescending { it.weight }
+            .map { it.year }
+            .distinct()
+            .take(MAX_POSITIVE_ANCHORS)
+
+        return OurWaveSessionSnapshot(
+            phase = phase,
+            moodConfidence = moodConfidence,
+            positiveAnchors = strong,
+            softAttentionAnchors = soft,
+            rejectedSeedIds = rejectedSeedIds.toSet(),
+            cooledGenres = cooledGenres,
+            lockedGenres = lockedGenres,
+            lockedYears = years,
+        )
+    }
+
+    private fun applyPositiveVibe(track: FullTrackInfo, liked: Boolean, reason: String): SessionMoodAction {
+        val wasLocked = phase == WaveMoodPhase.LOCKED
+        decayAll(STEP_DECAY)
+        consecutiveMoodSkips = 0
+        moodConfidence = (moodConfidence + if (liked) 0.55f else 0.45f).coerceAtMost(1.0f)
+        recordWeightedTrack(
+            track = track,
+            targetWeight = if (liked) 1.2f else 1.0f,
+            genreDelta = if (liked) 1.2f else 1.0f,
+            yearWeight = 1.0f,
+        )
+        val newlyLocked = !wasLocked && phase == WaveMoodPhase.LOCKED
+        return SessionMoodAction(
+            shouldRebuildTail = newlyLocked,
+            reason = if (newlyLocked) "вайб пойман ($reason)" else null,
+        )
+    }
+
+    private fun recordWeightedTrack(
+        track: FullTrackInfo,
+        targetWeight: Float,
+        genreDelta: Float,
+        yearWeight: Float,
+    ) {
+        val normId = normalizeCanonicalTrackId(track.id)
+        if (normId.isNotEmpty()) {
+            val existing = weightedAnchors[normId]
+            if (existing != null) {
+                existing.weight = maxOf(existing.weight, targetWeight)
+            } else {
+                weightedAnchors[normId] = WeightedAnchor(track, targetWeight)
+            }
+            rejectedSeedIds.remove(normId)
+            trimAnchors()
+        }
+        val genre = track.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart).orEmpty()
+        if (genre.isNotEmpty()) {
+            val base = (genreWeights[genre] ?: 0f).coerceAtLeast(0f)
+            genreWeights[genre] = (base + genreDelta).coerceAtMost(2.5f)
+        }
+        val year = track.albums.firstOrNull()?.year?.takeIf { it > 1900 }
+        if (year != null) {
+            val existingYear = weightedYears.firstOrNull { it.year == year }
+            if (existingYear != null) {
+                existingYear.weight = maxOf(existingYear.weight, yearWeight)
+            } else {
+                weightedYears.add(WeightedYear(year, yearWeight))
+            }
+        }
+    }
+
+    private fun decayAll(factor: Float) {
+        val anchorIt = weightedAnchors.entries.iterator()
+        while (anchorIt.hasNext()) {
+            val entry = anchorIt.next()
+            entry.value.weight *= factor
+            if (entry.value.weight < MIN_WEIGHT_CUTOFF) {
+                anchorIt.remove()
+            }
+        }
+        val genreIt = genreWeights.entries.iterator()
+        while (genreIt.hasNext()) {
+            val entry = genreIt.next()
+            entry.setValue(entry.value * factor)
+            if (abs(entry.value) < MIN_WEIGHT_CUTOFF) {
+                genreIt.remove()
+            }
+        }
+        val yearIt = weightedYears.iterator()
+        while (yearIt.hasNext()) {
+            val item = yearIt.next()
+            item.weight *= factor
+            if (item.weight < MIN_WEIGHT_CUTOFF) {
+                yearIt.remove()
+            }
+        }
+    }
+
+    private fun trimAnchors() {
+        while (weightedAnchors.size > MAX_STORED_ANCHORS) {
+            val weakestKey = weightedAnchors.entries.minByOrNull { it.value.weight }?.key ?: break
+            weightedAnchors.remove(weakestKey)
+        }
+    }
+
+    private fun addRejectedSeed(seedId: String) {
+        rejectedSeedIds.add(seedId)
+        while (rejectedSeedIds.size > MAX_REJECTED_SEEDS) {
+            val first = rejectedSeedIds.firstOrNull() ?: break
+            rejectedSeedIds.remove(first)
+        }
+    }
+
+    private companion object {
+        const val LOCK_CONFIDENCE_THRESHOLD = 0.35f
+        const val STRONG_VIBE_CONFIDENCE = 0.75f
+        const val STEP_DECAY = 0.78f
+        const val NEUTRAL_DECAY = 0.82f
+        const val SKIP_DECAY = 0.65f
+        const val MIN_WEIGHT_CUTOFF = 0.12f
+        const val STRONG_ANCHOR_THRESHOLD = 0.60f
+        const val ACTIVE_GENRE_THRESHOLD = 0.25f
+        const val MAX_POSITIVE_ANCHORS = 3
+        const val MAX_SOFT_ANCHORS = 2
+        const val MAX_STORED_ANCHORS = 8
+        const val MAX_REJECTED_SEEDS = 24
+        const val MAX_TRACKED_ORIGINS = 300
+    }
+}

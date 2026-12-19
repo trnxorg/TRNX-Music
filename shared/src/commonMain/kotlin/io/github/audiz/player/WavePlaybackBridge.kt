@@ -18,6 +18,8 @@ interface WavePlaybackBridge {
 
     fun onWaveTrackFinished(crossfadeMs: Long = 0L)
 
+    fun onWaveTrackFailed(crossfadeMs: Long) = playNextWaveTrack(crossfadeMs, TrackPlaySource.PLAY)
+
     /** Учёт завершения текущего трека Волны без перехода (следующим играет трек из очереди «Далее») */
     fun reportWaveTrackFinished(trackId: String?) {}
 

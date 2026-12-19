@@ -167,7 +167,7 @@ internal fun HomeHub(
     val cards = HomeMix.cards(enabled)
     val sections = layout.visibleSections.filter {
         when (it) {
-            HomeSection.WAVE -> cards.isNotEmpty()
+            HomeSection.WAVE -> cards.isNotEmpty() || SearchSource.LOCAL in enabled
             HomeSection.NEW_RELEASES -> hasNewReleases && SearchSource.YANDEX in enabled
             HomeSection.SOUNDCLOUD -> SearchSource.SOUNDCLOUD in enabled
             HomeSection.FRESH_TRACKS -> freshTracks != null

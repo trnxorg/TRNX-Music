@@ -67,16 +67,25 @@ class PlaybackManager(
     private var lastStreamWarningTrackId: String? = null
     private var lastStreamWarningAt: TimeMark? = null
     private var confirmedPlayTrackId: String? = null
-    private var confirmedMaxPosMs: Long = 0L
+    private var confirmedListenedMs: Long = 0L
+    private var lastListenTickMs: Long = 0L
     private var confirmedPlayDurationMs: Long = 0L
+
+    fun currentTrackListenedMs(): Long {
+        if (confirmedPlayTrackId == null || confirmedPlayTrackId != trackId) return 0L
+        val pending = if (isPlaying && !isPaused && lastListenTickMs > 0L) {
+            (currentTimeMillis() - lastListenTickMs).coerceIn(0L, 2_000L)
+        } else 0L
+        return confirmedListenedMs + pending
+    }
 
     private fun flushPlaybackOutcome(completed: Boolean) {
         val finishedId = confirmedPlayTrackId ?: return
+        val listened = if (trackId == finishedId) currentTrackListenedMs() else confirmedListenedMs
+        val total = if (confirmedPlayDurationMs > 0L || trackId != finishedId) confirmedPlayDurationMs else durationMs
         confirmedPlayTrackId = null
-        // The player may already expose the position and length of the next recording.
-        val listened = if (trackId == finishedId) maxOf(confirmedMaxPosMs, positionMs) else confirmedMaxPosMs
-        val total = if (trackId == finishedId) maxOf(confirmedPlayDurationMs, durationMs) else confirmedPlayDurationMs
-        confirmedMaxPosMs = 0L
+        confirmedListenedMs = 0L
+        lastListenTickMs = 0L
         confirmedPlayDurationMs = 0L
         onPlaybackOutcome?.invoke(finishedId, listened, total, completed)
     }
@@ -185,7 +194,8 @@ class PlaybackManager(
         }
         val bridge = waveBridge
         if (bridge?.isWaveMode == true && !navigator.hasUpNextTransition) {
-            bridge.onWaveTrackFinished(crossfadeMs)
+            if (finished) bridge.onWaveTrackFinished(crossfadeMs)
+            else bridge.onWaveTrackFailed(crossfadeMs)
             return
         }
         if (finished && bridge?.isWaveMode == true && !isPlayingUpNextTrack) {
@@ -397,13 +407,23 @@ class PlaybackManager(
                     playbackStartConfirmedTrackId = startedId
                     hasTriggeredAutoAdvance = false
 
-                    if (confirmedPlayTrackId != null && confirmedPlayTrackId != startedId) {
-                        flushPlaybackOutcome(completed = false)
+                    val isNewTrackStart = confirmedPlayTrackId != startedId
+                    if (isNewTrackStart) {
+                        if (confirmedPlayTrackId != null) {
+                            flushPlaybackOutcome(completed = false)
+                        }
+                        val now = currentTimeMillis()
+                        confirmedPlayTrackId = startedId
+                        confirmedListenedMs = 0L
+                        lastListenTickMs = now
+                        confirmedPlayDurationMs = durationMs
+                        onPlaybackConfirmed?.invoke(startedId)
+                    } else {
+                        lastListenTickMs = currentTimeMillis()
+                        if (durationMs > confirmedPlayDurationMs) {
+                            confirmedPlayDurationMs = durationMs
+                        }
                     }
-                    confirmedPlayTrackId = startedId
-                    confirmedMaxPosMs = positionMs
-                    confirmedPlayDurationMs = durationMs
-                    onPlaybackConfirmed?.invoke(startedId)
                 }
                 transitionLead.onPlaybackStarted()
                 isNextLoading = false
@@ -849,6 +869,9 @@ class PlaybackManager(
         queueSelection: Boolean = false,
         resumePositionMs: Long = 0L,
     ) {
+        if (confirmedPlayTrackId != null && confirmedPlayTrackId != targetTrackId) {
+            flushPlaybackOutcome(completed = false)
+        }
         // FckCensor: регистрируем контекст для YTM-фолбэка
         try { YtmFallback.registerTrack(targetTrackId, findTrackInfo(targetTrackId)) } catch (_: Exception) {}
         // С этого момента и до onPlaybackStarted плеер может ещё играть
@@ -1289,7 +1312,11 @@ class PlaybackManager(
 
                     val totalDur = if (durationMs > 0) durationMs else audioDur
                     if (trackId != null && trackId == confirmedPlayTrackId) {
-                        if (positionMs > confirmedMaxPosMs) confirmedMaxPosMs = positionMs
+                        val nowTick = currentTimeMillis()
+                        if (isPlaying && !isPaused && lastListenTickMs > 0L) {
+                            confirmedListenedMs += (nowTick - lastListenTickMs).coerceIn(0L, 2_000L)
+                        }
+                        lastListenTickMs = nowTick
                         if (totalDur > confirmedPlayDurationMs) confirmedPlayDurationMs = totalDur
                     }
                     val playedSinceStartMs = currentTimeMillis() - trackStartSystemTime
@@ -1524,7 +1551,7 @@ class PlaybackManager(
                     println("⚠️ Трек упал или не смог запуститься.")
                     if (prevId.startsWith("local:")) {
                         onError("Ошибка: не удалось воспроизвести локальный файл.")
-                        playNextTrack(prevId, source = TrackPlaySource.PLAY, crossfadeMs = 0L)
+                        advanceAfterTrackEnd(prevId, 0L, finished = false)
                     } else if (isCurrentTrackHQ) {
                         println("♻️ Fallback: Пытаемся скачать и воспроизвести LQ версию...")
                         isCurrentTrackHQ = false

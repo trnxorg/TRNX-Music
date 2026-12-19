@@ -57,7 +57,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.audiz.models.NewReleaseAlbum
+import io.github.audiz.wave.WaveEngineSource
 
 @Composable
 internal fun homeIconTint(color: Color): Color {
@@ -127,6 +129,43 @@ internal fun WaveEqualizerIcon(
             )
         }
         drawEqualizerBars(color = color)
+    }
+}
+
+@Composable
+internal fun WaveSourcePill(
+    source: WaveEngineSource,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = true,
+    compact: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    val tint = colors.primary
+    val fg = if (emphasized) tint else colors.onSurfaceVariant
+    val bg = if (emphasized) tint.copy(alpha = 0.14f) else colors.surfaceContainerHigh.copy(alpha = 0.7f)
+    val border = if (emphasized) tint.copy(alpha = 0.4f) else colors.outlineVariant.copy(alpha = 0.35f)
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(if (compact) 5.dp else 6.dp),
+        color = bg,
+        border = BorderStroke(0.75.dp, border),
+    ) {
+        Text(
+            text = if (compact) source.compactBadgeLabel else source.badgeLabel,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 4.dp else 6.dp,
+                vertical = if (compact) 0.5.dp else 1.dp,
+            ),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = if (compact) 9.sp else 10.sp,
+                lineHeight = if (compact) 11.sp else 13.sp,
+            ),
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

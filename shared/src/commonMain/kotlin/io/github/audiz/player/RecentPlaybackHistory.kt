@@ -129,8 +129,9 @@ internal class RecentPlaybackHistory(
         val resolvedYear = track?.albums?.firstOrNull()?.year?.takeIf { it > 0 }
         val resolvedGenre = track?.albums?.firstOrNull()?.genre?.trim()?.takeIf { it.isNotEmpty() }
         val resolvedCover = coverUri?.trim()?.takeIf { it.isNotEmpty() } ?: track?.coverUri?.trim()?.takeIf { it.isNotEmpty() }
-        val resolvedDuration = if (durationMs > 0L) durationMs else track?.durationMs?.coerceAtLeast(0L) ?: 0L
+        val resolvedDuration = track?.durationMs?.takeIf { it > 0L } ?: durationMs.coerceAtLeast(0L)
         val tasteKey = primaryTasteKey(resolvedArtist, resolvedArtists, resolvedTitle, resolvedVersion) ?: cleanId
+        val now = nowMs()
 
         val entry = PlaybackHistoryEntry(
             key = tasteKey,
@@ -143,10 +144,18 @@ internal class RecentPlaybackHistory(
             genre = resolvedGenre,
             coverUri = resolvedCover,
             durationMs = resolvedDuration,
-            playedAt = nowMs(),
+            playedAt = now,
         )
         synchronized(lock) {
-            appendEntryLocked(entry)
+            val last = plays.lastOrNull()
+            if (last != null && last.trackId == cleanId && now - last.playedAt in 0L..DUPLICATE_WINDOW_MS) {
+                plays[plays.lastIndex] = last.copy(
+                    coverUri = last.coverUri ?: resolvedCover,
+                    durationMs = if (last.durationMs > 0L) last.durationMs else resolvedDuration,
+                )
+            } else {
+                appendEntryLocked(entry)
+            }
         }
         pendingWrites.trySend(Unit)
     }
@@ -255,9 +264,16 @@ internal class RecentPlaybackHistory(
         val scores = HashMap<String, Float>()
         for (entry in snapshot) {
             if (entry.artist.isBlank()) continue
+            val skipCutoffMs = minOf(60_000L, (entry.durationMs * 0.35).toLong().coerceAtLeast(15_000L))
+            val isEarlySkip = !entry.completed &&
+                entry.durationMs > 45_000L &&
+                (
+                    entry.listenedMs in 1L..skipCutoffMs ||
+                        (entry.listenedMs == 0L && entry.playedAt > 0L && currentNowMs - entry.playedAt >= DUPLICATE_WINDOW_MS)
+                    )
             val delta = when {
                 entry.completed || (entry.durationMs > 0L && entry.listenedMs >= entry.durationMs * 0.75) -> 0.5f
-                entry.durationMs > 45_000L && entry.listenedMs in 1L..20_000L && !entry.completed -> -0.6f
+                isEarlySkip -> -0.6f
                 else -> 0.1f
             }
             val ageDays = ((currentNowMs - entry.playedAt).coerceAtLeast(0L) / 86_400_000f)
@@ -334,6 +350,7 @@ internal class RecentPlaybackHistory(
     companion object {
         const val MIN_TRACKS = 100
         const val MAX_TRACKS = 1_000
+        private const val DUPLICATE_WINDOW_MS = 30_000L
 
         private val compactJson = Json {
             ignoreUnknownKeys = true

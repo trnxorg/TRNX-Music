@@ -36,6 +36,7 @@ internal class PlayerTrackRemovalCoordinator(
     private val isLiked: (FullTrackInfo) -> Boolean,
     private val onToggleLike: (FullTrackInfo) -> Unit,
     private val onPlayNextTrack: (TrackPlaySource) -> Unit,
+    private val onRecommendationHidden: (FullTrackInfo, String?) -> Unit = { _, _ -> },
 ) {
     suspend fun prepare(track: FullTrackInfo): PlayerTrackRemoval {
         val playingFilePath = getCurrentPlayingFilePath().takeIf {
@@ -64,6 +65,9 @@ internal class PlayerTrackRemovalCoordinator(
             }
         }
         val yandexPlaylists = recommendationTrackId?.let(playlistManager::yandexPlaylistsContaining).orEmpty()
+        val primaryArtistName = track.artists.firstOrNull()?.name?.trim()?.takeIf { it.isNotEmpty() }
+        val canChangeRecommendations = recommendationTrackId != null || track.id.isNotBlank() || track.title.isNotBlank()
+        val isTrackHidden = playlistManager.isTrackDisliked(recommendationTrackId) || playlistManager.isTrackHiddenLocally(track)
         return PlayerTrackRemoval(
             track = track,
             filePath = filePath,
@@ -73,8 +77,11 @@ internal class PlayerTrackRemovalCoordinator(
                 (yandexPlaylists + displayedUserPlaylist).distinctBy { it.uid to it.kind }
             } else yandexPlaylists,
             recommendationTrackId = recommendationTrackId,
-            isHiddenFromRecommendations = playlistManager.isTrackDisliked(recommendationTrackId),
+            isHiddenFromRecommendations = isTrackHidden,
             isLiked = isLiked(track),
+            canChangeRecommendations = canChangeRecommendations,
+            primaryArtistName = primaryArtistName,
+            isArtistHiddenFromRecommendations = playlistManager.isArtistHiddenFromRecommendations(primaryArtistName),
         )
     }
 
@@ -117,15 +124,36 @@ internal class PlayerTrackRemovalCoordinator(
             }
         }
 
+        var hidCurrentRecommendation = false
+        var hiddenArtistName: String? = null
         val recommendationId = target.recommendationTrackId
-        if (selection.changeRecommendations && recommendationId != null &&
-            playlistManager.isTrackDisliked(recommendationId) == target.isHiddenFromRecommendations
-        ) {
-            playlistManager.toggleDislike(recommendationId, track.albums.firstOrNull()?.id) {
-                if (fileToDelete == null && isStillCurrent) onPlayNextTrack(TrackPlaySource.PLAY)
+        if (selection.changeRecommendations && target.canChangeRecommendations) {
+            val currentlyHidden = playlistManager.isTrackDisliked(recommendationId) || playlistManager.isTrackHiddenLocally(track)
+            if (currentlyHidden == target.isHiddenFromRecommendations) {
+                val nowHidden = playlistManager.toggleHiddenTrack(track, yandexTrackId = recommendationId)
+                if (nowHidden) {
+                    hidCurrentRecommendation = true
+                }
             }
         }
-        if (isStillCurrent && (selection.removeLike || selection.changeRecommendations)) {
+        val artistName = target.primaryArtistName
+        if (selection.changeArtistRecommendations && !artistName.isNullOrBlank()) {
+            val currentlyHidden = playlistManager.isArtistHiddenFromRecommendations(artistName)
+            if (currentlyHidden == target.isArtistHiddenFromRecommendations) {
+                val nowHidden = playlistManager.toggleHiddenArtist(artistName)
+                if (nowHidden) {
+                    hidCurrentRecommendation = true
+                    hiddenArtistName = artistName
+                }
+            }
+        }
+        if (hidCurrentRecommendation) {
+            onRecommendationHidden(track, hiddenArtistName)
+            if (fileToDelete == null && isStillCurrent) {
+                onPlayNextTrack(TrackPlaySource.PLAY)
+            }
+        }
+        if (isStillCurrent && (selection.removeLike || selection.changeRecommendations || selection.changeArtistRecommendations)) {
             playbackManager.systemMediaControls.updateLikedState(isLiked(track))
         }
 

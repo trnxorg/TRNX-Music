@@ -334,7 +334,9 @@ internal fun AppDialogsHost(
             }
             WaveThemesDialog(
                 state = WaveThemesUiState(
-                    recentThematicWaves = searchViewModel.recentThematicWaves,
+                    recentThematicWaves = searchViewModel.recentThematicWaves.filterNot {
+                        io.github.audiz.wave.OurWaveSeeds.isOurWaveSeeds(it.seeds)
+                    },
                     personalWaveStations = searchViewModel.personalWaveStations,
                     suggestedWaveArtists = searchViewModel.suggestedWaveArtists,
                     currentWaveTrackCandidate = currentTrackCandidate,
@@ -348,7 +350,7 @@ internal fun AppDialogsHost(
                 ),
                 actions = WaveThemesActions(
                     onLoadCatalog = { forceRefresh -> searchViewModel.loadWaveCatalog(forceRefresh = forceRefresh) },
-                    onStartThematicWave = searchViewModel::startThematicWave,
+                    onStartThematicWave = { title, seeds -> searchViewModel.startThematicWave(title, seeds) },
                     onSelectWaveTheme = searchViewModel::selectWaveTheme,
                 ),
                 onDismiss = { onDialogChange(null) },
