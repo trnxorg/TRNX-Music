@@ -38,24 +38,16 @@
 </table>
 
 <details>
-<summary>Ещё 12 скриншотов — подборки, поиск, настройки и торренты</summary>
+<summary>Ещё 10 скриншотов — подборки, поиск, настройки и торренты</summary>
 
 <table>
   <tr>
+    <td width="50%" align="center"><strong>Наша волна</strong></td>
     <td width="50%" align="center"><strong>Подборки YouTube Music</strong></td>
-    <td width="50%" align="center"><strong>Подборки SoundCloud</strong></td>
-  </tr>
-  <tr>
-    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-yt-mixes.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-yt-mixes.png" alt="Мой супермикс и персональные миксы YouTube Music"></a></td>
-    <td><a href="https://github.com/user-attachments/assets/5cdcb6a8-b3bd-4f1b-b5ef-2d135c39c986"><img src="https://github.com/user-attachments/assets/5cdcb6a8-b3bd-4f1b-b5ef-2d135c39c986" alt="В вашем вкусе, рекомендации по треку и персональные миксы SoundCloud"></a></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Наша волна</strong></td>
-    <td align="center"><strong>Другие версии трека из Spotify</strong></td>
   </tr>
   <tr>
     <td><a href="https://github.com/user-attachments/assets/b7bed221-aa59-45f5-89a7-d3d13c2b6010"><img src="https://github.com/user-attachments/assets/b7bed221-aa59-45f5-89a7-d3d13c2b6010" alt="Для меня, Открытия и Офлайн"></a></td>
-    <td><a href="https://github.com/user-attachments/assets/19696138-fe54-4aa1-b704-be773c15c339"><img src="https://github.com/user-attachments/assets/19696138-fe54-4aa1-b704-be773c15c339" alt="Записи One More Time в Яндекс Музыке и Deezer"></a></td>
+    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-yt-mixes.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-yt-mixes.png" alt="Мой супермикс и персональные миксы YouTube Music"></a></td>
   </tr>
   <tr>
     <td align="center"><strong>Deezer</strong></td>
