@@ -405,6 +405,7 @@ class PlaybackManager(
     )
         private set
     private val streamLoudnessDbCache = LinkedHashMap<String, Double>()
+    private val streamDurationMsCache = LinkedHashMap<String, Long>()
 
     val isShuffleEnabled: Boolean get() = queueManager.isShuffleEnabled
 
@@ -578,41 +579,7 @@ class PlaybackManager(
                     recordStreamInitFailure(failedTrackId, errorMessage)
                 },
                 onStreamMetaResolved = { resolvedTrackId, meta ->
-                    if (io.github.audiz.external.isYouTubeTrackId(resolvedTrackId)) {
-                        onYouTubeAvailable?.invoke()
-                    }
-                    val loudnessDb = meta.loudnessDb
-                    val metaDurationMs = meta.durationMs?.takeIf { it > 0L }
-                    if ((loudnessDb != null && loudnessDb.isFinite()) || metaDurationMs != null) {
-                        scope.launch {
-                            if (loudnessDb != null && loudnessDb.isFinite()) {
-                                rememberLoudnessDb(resolvedTrackId, loudnessDb)
-                                if (trackId == resolvedTrackId) {
-                                    applyTrackNormalizationGain(resolvedTrackId, loudnessDb)
-                                }
-                            }
-                            if (metaDurationMs != null && trackId == resolvedTrackId) {
-                                authoritativeDurationMs = metaDurationMs
-                                if (durationMs != metaDurationMs) {
-                                    durationMs = metaDurationMs
-                                    if (confirmedPlayTrackId == resolvedTrackId) {
-                                        confirmedPlayDurationMs = metaDurationMs
-                                    }
-                                    findTrackInfo(resolvedTrackId)?.copy(durationMs = metaDurationMs)
-                                        ?.let { onTrackMetadataChanged?.invoke(it) }
-                                    systemMediaControls.updateMetadata(
-                                        title = trackTitle,
-                                        artist = artistName,
-                                        album = "",
-                                        durationMs = durationMs,
-                                        trackId = trackId,
-                                        coverUri = coverUri,
-                                        isLiked = isTrackLiked?.invoke(trackId) == true
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    handleStreamMetaResolved(resolvedTrackId, meta)
                 }
             )
         } catch (e: Throwable) {
@@ -710,6 +677,64 @@ class PlaybackManager(
             if (oldest != null) streamLoudnessDbCache.remove(oldest)
         }
         streamLoudnessDbCache[targetTrackId] = loudnessDb
+    }
+
+    private fun rememberDurationMs(targetTrackId: String, durationMs: Long?) {
+        if (durationMs == null || durationMs <= 0L) return
+        if (streamDurationMsCache.size >= 128 && targetTrackId !in streamDurationMsCache) {
+            val oldest = streamDurationMsCache.keys.firstOrNull()
+            if (oldest != null) streamDurationMsCache.remove(oldest)
+        }
+        streamDurationMsCache[targetTrackId] = durationMs
+    }
+
+    internal fun resolveKnownDurationMs(vararg trackIds: String): Long {
+        for (id in trackIds) {
+            streamDurationMsCache[id]?.takeIf { it > 0L }?.let { return it }
+            findTrackInfo(id)?.durationMs?.takeIf { it > 0L }?.let { return it }
+        }
+        return 0L
+    }
+
+    internal fun handleStreamMetaResolved(resolvedTrackId: String, meta: io.github.audiz.models.TrackStreamMeta) {
+        if (io.github.audiz.external.isYouTubeTrackId(resolvedTrackId)) {
+            onYouTubeAvailable?.invoke()
+        }
+        val loudnessDb = meta.loudnessDb
+        val metaDurationMs = meta.durationMs?.takeIf { it > 0L }
+        if ((loudnessDb != null && loudnessDb.isFinite()) || metaDurationMs != null) {
+            scope.launch {
+                if (loudnessDb != null && loudnessDb.isFinite()) {
+                    rememberLoudnessDb(resolvedTrackId, loudnessDb)
+                    if (trackId == resolvedTrackId) {
+                        applyTrackNormalizationGain(resolvedTrackId, loudnessDb)
+                    }
+                }
+                if (metaDurationMs != null) {
+                    rememberDurationMs(resolvedTrackId, metaDurationMs)
+                    if (trackId == resolvedTrackId) {
+                        authoritativeDurationMs = metaDurationMs
+                        if (durationMs != metaDurationMs) {
+                            durationMs = metaDurationMs
+                            if (confirmedPlayTrackId == resolvedTrackId) {
+                                confirmedPlayDurationMs = metaDurationMs
+                            }
+                            findTrackInfo(resolvedTrackId)?.copy(durationMs = metaDurationMs)
+                                ?.let { onTrackMetadataChanged?.invoke(it) }
+                            systemMediaControls.updateMetadata(
+                                title = trackTitle,
+                                artist = artistName,
+                                album = "",
+                                durationMs = durationMs,
+                                trackId = trackId,
+                                coverUri = coverUri,
+                                isLiked = isTrackLiked?.invoke(trackId) == true
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun applyTrackNormalizationGain(targetTrackId: String, loudnessDbOverride: Double? = null) {
@@ -997,7 +1022,7 @@ class PlaybackManager(
         val cleanTitle = targetTrackTitle.trim()
         val targetInfo = findTrackInfo(targetTrackId)
         val resolvedAlbumId = targetAlbumId ?: targetInfo?.albums?.firstOrNull()?.id
-        val knownDuration = targetInfo?.durationMs?.takeIf { it > 0 } ?: 0L
+        val knownDuration = resolveKnownDurationMs(targetTrackId)
         coverUri = targetCoverUri ?: targetInfo?.coverUri
         if (isManualSelection) {
             val currentId = trackId
@@ -1049,9 +1074,10 @@ class PlaybackManager(
                     currentPlayingFilePath = existingFilePath
                     currentPlayingSizeBytes = withContext(DispatcherIO) { getFileSize(existingFilePath).takeIf { it > 0 } }
                     isCurrentTrackHQ = (selectedQuality == "2") && existingFilePath.contains("HQ", ignoreCase = true)
-                    val knownDuration = findTrackInfo(targetTrackId)?.durationMs?.takeIf { it > 0 } ?: 0L
+                    val knownDuration = resolveKnownDurationMs(targetTrackId)
                     positionMs = 0L
                     durationMs = knownDuration
+                    if (knownDuration > 0L) authoritativeDurationMs = knownDuration
                     startPlayerWithNormalization(targetTrackId, effectiveCrossfade) {
                         audioPlayer.playFromFile(existingFilePath, effectiveCrossfade)
                     }
@@ -1149,9 +1175,10 @@ class PlaybackManager(
                     albumId = effectiveAlbumId
                     trackTitle = cleanTitle
                     artistName = cleanArtist
-                    val knownDuration = (findTrackInfo(effectiveTrackId) ?: findTrackInfo(targetTrackId))?.durationMs?.takeIf { it > 0 } ?: 0L
+                    val knownDuration = resolveKnownDurationMs(effectiveTrackId, targetTrackId)
                     positionMs = 0L
                     durationMs = knownDuration
+                    authoritativeDurationMs = knownDuration
                     bitrate = DownloadedAudioWriter.defaultBitrate(selectedQuality)
                     isCurrentTrackHQ = (selectedQuality == "2")
                     currentPlayingFilePath = null
@@ -1309,7 +1336,7 @@ class PlaybackManager(
                     title = cleanTitle,
                     selectedQuality = "1"
                 )
-                val knownDuration = findTrackInfo(targetTrackId)?.durationMs?.takeIf { it > 0 } ?: 0L
+                val knownDuration = resolveKnownDurationMs(targetTrackId)
 
                 if (existingFilePath != null) {
                     println("▶️ Играем LQ с диска: $existingFilePath")
@@ -2000,7 +2027,7 @@ class PlaybackManager(
 
     private fun applyDownloadedAudioInfo(audio: DownloadedTrackAudio, forTrackId: String, quality: String) {
         positionMs = 0L
-        durationMs = findTrackInfo(forTrackId)?.durationMs?.takeIf { it > 0 } ?: 0L
+        durationMs = resolveKnownDurationMs(forTrackId)
         currentPlayingSizeBytes = audio.result.size.toLong()
         bitrate = DownloadedAudioWriter.resolveBitrate(audio, durationMs) ?: DownloadedAudioWriter.defaultBitrate(quality)
         isCurrentTrackHQ = (quality == "2")

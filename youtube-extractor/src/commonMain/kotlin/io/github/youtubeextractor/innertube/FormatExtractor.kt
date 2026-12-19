@@ -138,6 +138,9 @@ internal class FormatExtractor(
 
         val fallbackLoudnessDb = extractRelativeLoudnessDb(playerResponse)
         val fallbackDurationMs = extractVideoDetails(playerResponse).durationMs
+            .takeIf { it > 0L }
+            ?: candidates.firstNotNullOfOrNull { it.durationMs.takeIf { d -> d > 0L } }
+            ?: 0L
 
         return candidates.mapNotNull { candidate ->
             var finalUrl = candidate.baseUrl
