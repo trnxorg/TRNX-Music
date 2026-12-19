@@ -34,7 +34,7 @@ class SearchCoordinatorTest {
             assertEquals("/search", request.url.encodedPath)
             assertEquals("all", request.url.parameters["type"])
             assertEquals("Daft Punk", request.url.parameters["text"])
-            respond("""{"result":{"tracks":{"results":[{"id":"100","title":"Around the World"}]}}}""")
+            respond("""{"result":{"tracks":{"results":[{"id":"100","title":"Around the World","durationMs":429000}]}}}""")
         })
         try {
             lateinit var job: Job

@@ -203,12 +203,14 @@ class PlaybackManagerUpNextTest {
         assertTrue(manager.isPrevLoading)
 
         manager.resetLoadingFlags()
-        // The fake dispatcher never runs the audio job. A pending play must block stale restores.
-        manager.setInitialTrack(a)
-        assertEquals(b.id, manager.trackId)
-        coroutineContext.cancelChildren()
-        manager.setInitialTrack(a)
+        // The swipe already selected A. A late restore of B must not undo the swipe.
         assertEquals(a.id, manager.trackId)
+        manager.setInitialTrack(b)
+        assertEquals(a.id, manager.trackId)
+        coroutineContext.cancelChildren()
+        manager.setInitialTrack(a.copy(title = "Restored A"))
+        assertEquals(a.id, manager.trackId)
+        assertEquals("Restored A", manager.trackTitle)
         val forward = assertNotNull(manager.planSwipe(previous = false))
         assertEquals(b, forward.track)
         assertTrue(manager.commitSwipe(forward))
