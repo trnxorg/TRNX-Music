@@ -1,5 +1,6 @@
 package io.github.audiz.ui.sync
 
+import io.github.audiz.ui.NavigableTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -251,7 +252,7 @@ private fun JoinBlock(onConnect: (String) -> Unit) {
         Spacer(modifier = Modifier.height(8.dp))
     }
 
-    OutlinedTextField(
+    NavigableTextField(
         value = inputUri,
         onValueChange = { inputUri = it },
         placeholder = { Text("yamsync://pair…", maxLines = 1) },

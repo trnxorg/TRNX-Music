@@ -310,7 +310,7 @@ fun AddToPlaylistDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedTextField(
+                            NavigableTextField(
                                 value = newLocalTitle,
                                 onValueChange = { newLocalTitle = it },
                                 placeholder = { Text("Название плейлиста") },
@@ -480,7 +480,7 @@ fun AddToPlaylistDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedTextField(
+                            NavigableTextField(
                                 value = newYandexTitle,
                                 onValueChange = { newYandexTitle = it },
                                 placeholder = { Text("Название плейлиста") },

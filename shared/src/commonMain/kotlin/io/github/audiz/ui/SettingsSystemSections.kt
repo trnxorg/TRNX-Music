@@ -81,7 +81,7 @@ internal fun DownloadFolderSettings(state: SettingsState, actions: SettingsActio
         }
     }
 
-    OutlinedTextField(
+    NavigableTextField(
         value = pathInput,
         onValueChange = {
             pathInput = it
@@ -160,7 +160,7 @@ internal fun YandexAccountSettings(state: SettingsState, actions: SettingsAction
 
     Spacer(modifier = Modifier.height(8.dp))
 
-    OutlinedTextField(
+    NavigableTextField(
         value = tokenInput,
         onValueChange = {
             tokenInput = it

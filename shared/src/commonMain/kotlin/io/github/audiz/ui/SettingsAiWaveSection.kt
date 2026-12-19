@@ -668,7 +668,7 @@ private fun AiProviderEditorDialog(
                     }
                 }
 
-                OutlinedTextField(
+                NavigableTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
                     label = { Text(if (preset.requiresApiKey) "API-ключ" else "API-ключ (необязательно)") },
@@ -688,7 +688,7 @@ private fun AiProviderEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                OutlinedTextField(
+                NavigableTextField(
                     value = model,
                     onValueChange = { model = it },
                     label = { Text("Модель") },
@@ -721,14 +721,14 @@ private fun AiProviderEditorDialog(
                 }
 
                 if (preset == AiProviderPreset.CUSTOM_OPENAI) {
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = baseUrl,
                         onValueChange = { baseUrl = it },
                         label = { Text("Endpoint URL (/v1/chat/completions)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = label,
                         onValueChange = { label = it },
                         label = { Text("Название") },

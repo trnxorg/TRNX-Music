@@ -1,5 +1,6 @@
 package io.github.audiz.ui.playlists
 
+import io.github.audiz.ui.NavigableTextField
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -138,7 +139,7 @@ internal fun AddSourceDialog(
                     }
                 }
 
-                OutlinedTextField(
+                NavigableTextField(
                     value = sourcePathInput,
                     onValueChange = {
                         sourcePathInput = it
@@ -164,7 +165,7 @@ internal fun AddSourceDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
+                NavigableTextField(
                     value = sourceCustomName,
                     onValueChange = { sourceCustomName = it },
                     label = { Text("Название источника (необязательно)") },
@@ -225,7 +226,7 @@ internal fun CreatePlaylistDialog(
         title = { Text("Новый локальный плейлист") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                NavigableTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Название") },
@@ -233,7 +234,7 @@ internal fun CreatePlaylistDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                NavigableTextField(
                     value = desc,
                     onValueChange = { desc = it },
                     label = { Text("Описание (необязательно)") },
@@ -275,7 +276,7 @@ internal fun RenameLocalPlaylistDialog(
         onDismissRequest = onDismiss,
         title = { Text("Переименовать плейлист") },
         text = {
-            OutlinedTextField(
+            NavigableTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("Новое название") },
@@ -429,7 +430,7 @@ internal fun RenameYandexPlaylistDialog(
         title = { Text("Переименовать плейлист Яндекс") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                NavigableTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Новое название") },

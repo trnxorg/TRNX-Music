@@ -183,7 +183,7 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
 
             if (stacked) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = host,
                         onValueChange = onHostChange,
                         label = { Text("Хост (или URL прокси)") },
@@ -192,7 +192,7 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
                         isError = !isHostValid,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = portText,
                         onValueChange = { value -> portText = value.filter { it.isDigit() }.take(5) },
                         label = { Text("Порт") },
@@ -207,7 +207,7 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = host,
                         onValueChange = onHostChange,
                         label = { Text("Хост (или URL прокси)") },
@@ -216,7 +216,7 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
                         isError = !isHostValid,
                         modifier = Modifier.weight(0.72f),
                     )
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = portText,
                         onValueChange = { value -> portText = value.filter { it.isDigit() }.take(5) },
                         label = { Text("Порт") },
@@ -248,14 +248,14 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
 
             if (stacked) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = username,
                         onValueChange = { username = it },
                         label = { Text("Логин (необязательно)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Пароль (необязательно)") },
@@ -270,14 +270,14 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = username,
                         onValueChange = { username = it },
                         label = { Text("Логин (необязательно)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Пароль (необязательно)") },

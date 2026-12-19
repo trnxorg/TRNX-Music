@@ -20,7 +20,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -215,7 +214,7 @@ internal fun DeezerAccountBlock() {
                 if (!manual) arl = ""
             }) { Text(if (manual) "Скрыть ручной вход" else "Ручной вход") }
             if (manual) {
-                OutlinedTextField(
+                NavigableTextField(
                     value = arl,
                     onValueChange = { arl = it; error = null },
                     label = { Text("ARL-токен") },
@@ -458,7 +457,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
                     if (!manual) cookie = ""
                 }) { Text(if (manual) "Скрыть ручной вход" else "Ручной вход") }
                 if (manual) {
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = cookie,
                         onValueChange = { cookie = it; error = null },
                         label = { Text("Cookie music.youtube.com (или SAPISID=…)") },

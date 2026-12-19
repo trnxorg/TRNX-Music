@@ -53,7 +53,7 @@ internal fun nextSuggestion(selected: Int, count: Int, down: Boolean): Int? {
 
 @Composable
 internal fun Modifier.searchNavigation(
-    fallback: FocusRequester,
+    fallback: FocusRequester? = null,
     navigateHorizontally: Boolean,
     onVertical: (Boolean) -> Boolean = { false },
     onConfirm: () -> Boolean = { false },
@@ -78,14 +78,19 @@ internal fun Modifier.searchNavigation(
             Key.Escape -> {
                 if (!onEscape()) {
                     keyboard?.hide()
-                    fallback.requestFocus()
+                    fallback?.requestFocus() ?: focus.clearFocus()
                 }
                 return@onPreviewKeyEvent true
             }
             else -> return@onPreviewKeyEvent false
         }
         keyboard?.hide()
-        if (!focus.moveFocus(direction)) fallback.requestFocus()
+        if (!focus.moveFocus(direction)) {
+            if (fallback != null) fallback.requestFocus()
+            else if (direction == FocusDirection.Up || direction == FocusDirection.Down) {
+                focus.moveFocus(if (direction == FocusDirection.Up) FocusDirection.Previous else FocusDirection.Next)
+            }
+        }
         true
     }
 }
