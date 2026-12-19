@@ -323,9 +323,9 @@ private enum class SettingsPage(
         Services -> "Выбор источников для поиска и других версий треков"
         Yandex -> if (state.currentAccessToken.isBlank()) "Вход для доступа к коллекции" else "Аккаунт подключён"
         Youtube -> when {
-            SearchSource.YOUTUBE_VIDEO !in MusicServices.enabled -> "Аккаунт и вход"
-            SearchSource.YOUTUBE_MUSIC !in MusicServices.enabled -> "Обновление yt-dlp"
-            else -> "Аккаунт YouTube Music и обновление yt-dlp"
+            io.github.audiz.fckcensor.YoutubeEngines.installed == null -> "Аккаунт и вход"
+            SearchSource.YOUTUBE_MUSIC !in MusicServices.enabled -> "Воспроизведение и обновление yt-dlp"
+            else -> "Воспроизведение, аккаунт и обновление yt-dlp"
         }
         Deezer -> if (io.github.audiz.fckcensor.DeezerGateway.isLoggedIn) "Аккаунт подключён" else "Вход в Deezer"
         SoundCloud -> if (io.github.audiz.soundcloud.SoundCloud.client?.hasSession() == true)

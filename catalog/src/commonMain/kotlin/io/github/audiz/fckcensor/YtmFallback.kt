@@ -66,6 +66,9 @@ object YtmFallback {
 
     private fun canonicalOverrideKey(trackId: String): String = trackAliases(trackId).last()
 
+    fun isYoutubeAudio(trackId: String): Boolean =
+        youtubeAudioId(trackId, getOverride(trackId)) != null
+
     fun getOverride(trackId: String): String? {
         for (key in trackAliases(trackId)) overrides[key]?.let { return it }
         return null
@@ -174,6 +177,18 @@ object YtmFallback {
     private val matchCache = PortableConcurrentMap<String, Pair<TrackStreamMeta?, Long>>()
     private val resolveLocks = PortableConcurrentMap<String, Mutex>()
 
+    private fun directKey(videoId: String) = "ytm:$videoId#ytm"
+
+    private fun cachedYoutube(key: String): TrackStreamMeta? {
+        val (meta, expires) = matchCache[key] ?: return null
+        if (meta == null || expires <= currentTimeMillis()) return null
+        if (!youtubeStreamHealth.rejected(meta.directUrl)) return meta
+        // Don't resurrect a rejected URL after the short cooldown or an app restart.
+        matchCache.remove(key)
+        persistCache()
+        return null
+    }
+
     // Ссылки на потоки живут ограниченное время — кэш меты держим с запасом
     private const val MATCH_TTL_MS = 4L * 60 * 60 * 1000
 
@@ -234,6 +249,11 @@ object YtmFallback {
                     bitrate = o["br"]?.jsonPrimitive?.intOrNull,
                     totalSizeBytes = persistedSize,
                     encrypted = false,
+                    sourceId = when {
+                        id.endsWith("#ytm") -> YTM_DIRECT_SOURCE_ID
+                        "#ov:" in id -> id.substringAfter("#ov:")
+                        else -> null
+                    },
                     userAgent = o["ua"]?.jsonPrimitive?.contentOrNull,
                     loudnessDb = o["loudnessDb"]?.jsonPrimitive?.doubleOrNull?.takeIf { it.isFinite() },
                 )
@@ -303,7 +323,7 @@ object YtmFallback {
                     }
                 }
                 else -> {
-                    val lock = resolveLocks.getOrPut(trackId + "#ov") { Mutex() }
+                    val lock = resolveLocks.getOrPut(canonicalOverrideKey(trackId) + "#ov") { Mutex() }
                     return lock.withLock {
                         resolveForcedSelection(trackId, ov, fetchSize)
                     }
@@ -316,13 +336,8 @@ object YtmFallback {
             return null
         }
 
-        // Треки YouTube Music (ytm:) играют через поток того же videoId:
-        // сначала прямой Innertube, затем внешние резервы. Поисковый автоподбор
-        // другого трека не запускается. Нет потока — честный null.
-        if (YtmCatalog.isYtmTrackId(trackId)) {
-            val ytmLock = resolveLocks.getOrPut("$trackId#ytm") { Mutex() }
-            return ytmLock.withLock { resolveYtmDirect(trackId, fetchSize) }
-        }
+        // Поиск другой записи здесь недопустим. Сохраняем исходный ID видео.
+        if (YtmCatalog.isYtmTrackId(trackId)) return resolveYtmDirect(trackId, fetchSize)
 
         // Треки Deezer — тоже только напрямую с Deezer, без внешнего подбора:
         // с аккаунтом (ARL) — полный трек, без аккаунта — 30-секундное превью.
@@ -363,6 +378,13 @@ object YtmFallback {
     /** Сбросить кэш резолва трека (смена оверрайда, недоступность потока). */
     fun invalidate(trackId: String, keepVideo: String? = null) {
         matchCache.remove(trackId)
+        YtmCatalog.videoIdOf(trackId)?.let { video ->
+            // Invalidate both the canonical entry and older yt: / :0 keys still on disk.
+            for (prefix in listOf("yt:", "ytm:")) {
+                matchCache.remove("$prefix$video#ytm")
+                matchCache.remove("$prefix$video:0#ytm")
+            }
+        }
         val ovPrefix = "${canonicalOverrideKey(trackId)}#ov:"
         val dzPrefix = "$trackId#dz"
         matchCache.keysSnapshot()
@@ -436,44 +458,29 @@ object YtmFallback {
         // Отдельный ключ кэша: иначе устаревший авто-резолв перебил бы
         // только что выбранный пользователем источник (кэш авто 4 ч).
         val cacheKey = "${canonicalOverrideKey(trackId)}#ov:$videoId"
-        val now = currentTimeMillis()
-        matchCache[cacheKey]?.let { (cached, expiresAt) ->
-            if (expiresAt > now && cached != null) return cached
-        }
-        val stream = UncensorSources.streamAny(videoId) ?: run {
-            CoreLogger.d("YtmFallback", "Принудительный источник недоступен: $videoId")
-            return null
-        }
+        return resolveYoutube(cacheKey, videoId, videoId, fetchSize)
+    }
+
+    private suspend fun resolveYoutube(
+        cacheKey: String,
+        videoId: String,
+        source: String,
+        fetchSize: suspend (String) -> Long?,
+        lookup: suspend (String) -> YtmMatcher.AudioStream? = UncensorSources::streamAny,
+    ): TrackStreamMeta? {
+        cachedYoutube(cacheKey)?.let { return it }
+        val playback = YoutubeEngines.playback
+        val stream = lookup(videoId) ?: return null
         val size = stream.contentLength?.takeIf { it > 0L } ?: fetchSize(stream.url) ?: 0L
         if (size <= 0L) {
-            CoreLogger.d("YtmFallback", "Принудительный источник не отдал аудио-байты: $videoId")
+            YtmCatalog.lastError = "YouTube Music: ссылка открылась, но размер аудио неизвестен"
             return null
         }
-        val codec = audioContainerExtension(stream.mimeType)
-        val meta = TrackStreamMeta(
-            directUrl = stream.url,
-            aesKey = ByteArray(0),
-            codec = codec,
-            bitrate = (stream.bitrate / 1000).takeIf { it > 0 },
-            totalSizeBytes = size,
-            encrypted = false,
-            sourceId = videoId,
-            userAgent = stream.userAgent,
-            loudnessDb = stream.loudnessDb,
-        )
-        matchCache[cacheKey] = meta to (now + MATCH_TTL_MS)
-        CoreLogger.i("YtmFallback", "Принудительная замена для $trackId → $videoId")
+        val meta = directStreamMeta(stream, size).copy(sourceId = source)
+        if (playback == YoutubeEngines.playback) matchCache[cacheKey] = meta to (currentTimeMillis() + MATCH_TTL_MS)
         return meta
     }
 
-    /**
-     * «Оригинал Deezer»: при живой сессии ([DeezerGateway]) — ПОЛНЫЙ трек
-     * с CDN Deezer (зашифрован BF_CBC_STRIPE, дешифруется на лету); без
-     * сессии бесплатный API отдаёт только 30-секундное превью — оно играет,
-     * только если [allowPreview] (явный выбор пользователя в пикере).
-     * Ключ кэша включает режим, чтобы вход/выход из аккаунта не оставлял
-     * устаревший вариант.
-     */
     /** Расширение соответствует фактическому контейнеру, а не только кодеку Opus/AAC. */
     internal fun audioContainerExtension(mimeType: String): String {
         val mime = mimeType.lowercase()
@@ -502,37 +509,27 @@ object YtmFallback {
         )
     }
 
-    /**
-     * Прямой поток YouTube Music для трека ytm:<videoId>. Отдельный ключ кэша
-     * (#ytm): ссылки googlevideo живут ~6 ч, перерезолв по инвалидеции
-     * возьмёт свежую. Резервы получают поток того же videoId, без поискового
-     * подбора другого трека.
-     */
-    private suspend fun resolveYtmDirect(
+    /** Playback and prefetch share one lookup even when search and the saved queue use different prefixes. */
+    internal suspend fun resolveYtmDirect(
         trackId: String,
         fetchSize: suspend (String) -> Long?,
+        lookup: suspend (String) -> YtmMatcher.AudioStream? = UncensorSources::streamAny,
     ): TrackStreamMeta? {
-        val cacheKey = "$trackId#ytm"
-        val now = currentTimeMillis()
-        matchCache[cacheKey]?.let { (cached, expiresAt) ->
-            if (expiresAt > now && cached != null) return cached
-        }
         val videoId = YtmCatalog.videoIdOf(trackId) ?: return null
-        val stream = UncensorSources.streamAny(videoId) ?: run {
-            CoreLogger.d("YtmFallback", "Не удалось получить аудио YouTube для $videoId")
-            return null
+        val key = directKey(videoId)
+        return resolveLocks.getOrPut(key) { Mutex() }.withLock {
+            resolveYoutube(key, videoId, YTM_DIRECT_SOURCE_ID, fetchSize, lookup)
         }
-        val size = stream.contentLength?.takeIf { it > 0L } ?: fetchSize(stream.url) ?: 0L
-        if (size <= 0L) {
-            YtmCatalog.lastError = "YouTube Music: ссылка открылась, но размер аудио неизвестен"
-            return null
-        }
-        val meta = directStreamMeta(stream, size)
-        matchCache[cacheKey] = meta to (now + MATCH_TTL_MS)
-        CoreLogger.i("YtmFallback", "Прямой поток YouTube Music для $trackId (${stream.mimeType}, ${stream.bitrate}bps)")
-        return meta
     }
 
+    /**
+     * «Оригинал Deezer»: при живой сессии ([DeezerGateway]) — ПОЛНЫЙ трек
+     * с CDN Deezer (зашифрован BF_CBC_STRIPE, дешифруется на лету); без
+     * сессии бесплатный API отдаёт только 30-секундное превью — оно играет,
+     * только если [allowPreview] (явный выбор пользователя в пикере).
+     * Ключ кэша включает режим, чтобы вход/выход из аккаунта не оставлял
+     * устаревший вариант.
+     */
     internal suspend fun resolveDzOriginal(
         trackId: String,
         fetchSize: suspend (String) -> Long?,
@@ -594,13 +591,25 @@ object YtmFallback {
 
     private const val MATCHER_VERSION = 2
 
+    fun reportRejectedYoutubeUrl(trackId: String, meta: TrackStreamMeta) {
+        val video = youtubeAudioId(trackId, getOverride(trackId)) ?: return
+        youtubeStreamHealth.reject(video, meta.directUrl, meta.userAgent)
+    }
+
+    internal fun clearYoutubeStreams() {
+        matchCache.keysSnapshot().filter { it.endsWith("#ytm") || "#ov:" in it }.forEach { matchCache.remove(it) }
+        persistCache()
+    }
+
     /** The selected delivery path changed. Preserve track identity, match context and user choices. */
     fun clearResolvedAudio() {
+        youtubeStreamHealth.clear()
         matchCache.clear()
         persistCache()
     }
 
     fun clearCaches() {
+        youtubeStreamHealth.clear()
         matchCache.clear()
         contexts.clear()
         persistCache()

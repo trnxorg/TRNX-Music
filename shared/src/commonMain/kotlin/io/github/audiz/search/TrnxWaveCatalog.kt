@@ -69,7 +69,7 @@ internal fun matchRadioSeed(seed: FullTrackInfo, rows: List<YtmCatalog.YtmTrack>
         title = LocalTrackResolver.formatTrackTitle(seed.title, seed.version),
         artists = artists,
         durationMs = seed.durationMs,
-        candidates = rows.map { YtmMatcher.Candidate(it.videoId, it.title, it.artistName, it.durationSec) },
+        candidates = YtmMatcher.catalogCandidates(rows),
         strictOnly = true,
         markedLimitOverrideMs = 4_000L,
     ).firstOrNull { YtmMatcher.artistMatches(artists, it.uploader) }?.videoId

@@ -118,7 +118,7 @@ object YtmCatalog {
         val bitrate: Int,
         val contentLength: Long?,
         val userAgent: String? = null,
-    val loudnessDb: Double? = null,
+        val loudnessDb: Double? = null,
     )
 
     // ---- авторизация ----
@@ -241,8 +241,8 @@ object YtmCatalog {
     // ANDROID_VR 1.65.10 исключён: по актуальному yt-dlp с 17.08.2026 все его
     // форматы возвращают CDN 403. Он не должен маскировать рабочие клиенты.
     private val PLAYER_CLIENTS = listOf(
-        TV_SAMSUNG, WEB_EMBEDDED, VISIONOS,
-        IOS_PRODUCER, ANDROID, ANDROID_MUSIC,
+        IOS_PRODUCER, TV_SAMSUNG, VISIONOS,
+        WEB_EMBEDDED, ANDROID, ANDROID_MUSIC,
         TVHTML5, WEB_REMIX,
     )
     internal val playerClientNames: List<String> get() = PLAYER_CLIENTS.map { it.name }
@@ -415,6 +415,17 @@ object YtmCatalog {
     private const val PARAMS_ALBUMS = "EgWKAQIYAWoKEAkQChAEEAMQBA=="
 
     private data class InnertubeResponse(val root: JsonObject, val ctx: ClientCtx)
+
+    /** A public video query must never include the user's YouTube Music session. */
+    internal suspend fun guestVideoSearch(query: String): JsonObject? {
+        val ctx = ClientCtx("WEB", 1, "2.20250312.04.00", BROWSER_UA, supportsAuth = false)
+        val body = buildJsonObject {
+            put("context", buildJsonObject { put("client", clientBody(ctx)) })
+            put("query", query)
+        }
+        val text = post("$PLAYER_HOST/search?key=$INNERTUBE_KEY&prettyPrint=false", body.toString(), ctx)
+        return text?.let { json.parseToJsonElement(it).jsonObject }
+    }
 
     private suspend fun searchResponse(query: String, params: String?): InnertubeResponse? {
         val q = JsonPrimitive(query).toString()
@@ -1000,11 +1011,17 @@ object YtmCatalog {
         }
         lastError = null
         lastDecoderError = null
-        val metadata = withTimeoutOrNull(if (compareAll) 2_200L else 1_000L) { playerMetadata() }
         val reasons = mutableListOf<String>()
         val streams = mutableListOf<YtmStream>()
         // Playback takes the first verified response. Downloads also check later music clients.
-        for (batch in PLAYER_CLIENTS.chunked(3)) {
+        val (deferred, preferred) = PLAYER_CLIENTS.partition { youtubeStreamHealth.delayed(videoId, it.ua) }
+        val clients = preferred + deferred
+        // Common direct streams need no metadata service. Keep it off the initial playback path.
+        var metadata: PlayerMetadata? = null
+        for ((index, batch) in clients.chunked(3).withIndex()) {
+            if (index == (if (compareAll) 0 else 1)) {
+                metadata = withTimeoutOrNull(if (compareAll) 2_200L else 1_000L) { playerMetadata() }
+            }
             coroutineScope {
                 val pending = batch.map { ctx ->
                     async {
@@ -1176,7 +1193,7 @@ object YtmCatalog {
         }
         val probeErrors = ArrayList<String>()
         for (candidate in candidates.take(4)) {
-            val (verified, probeError) = verifyStream(candidate, ctx)
+            val (verified, probeError) = verifyStream(candidate)
             if (verified != null) {
                 return PlayerAttempt(ctx.name, verified, "")
             }
@@ -1189,30 +1206,43 @@ object YtmCatalog {
         )
     }
 
+    internal suspend fun verifyExternalAudio(candidate: YtmMatcher.AudioStream): YtmMatcher.AudioStream? {
+        val stream = YtmStream(candidate.url, candidate.mimeType, candidate.bitrate,
+            candidate.contentLength, candidate.userAgent, candidate.loudnessDb)
+        val ready = verifyStream(stream).first ?: return null
+        return candidate.copy(contentLength = ready.contentLength)
+    }
+
     // A few CDN profiles return a valid beginning, then deny reads beyond 1 MiB.
     // Probe concurrently when the player already supplied the size. Never buffer the whole body.
-    private suspend fun verifyStream(stream: YtmStream, ctx: ClientCtx) = coroutineScope {
+    private suspend fun verifyStream(stream: YtmStream): Pair<YtmStream?, String?> = coroutineScope {
+        if (youtubeStreamHealth.rejected(stream.url)) return@coroutineScope null to "Недоступная ссылка"
         val offset = lateProbeOffset(stream.contentLength)
-        val later = offset?.let { async { probeStream(stream, ctx, it) } }
-        val first = probeStream(stream, ctx)
+        val later = offset?.let { async { probeStream(stream, it) } }
+        val first = probeStream(stream)
         val verified = first.first
         if (verified == null) {
             later?.cancel()
             return@coroutineScope first
         }
         val start = lateProbeOffset(verified.contentLength) ?: return@coroutineScope first
-        val check = later?.await() ?: probeStream(verified, ctx, start)
+        val check = if (later != null && verified.contentLength == stream.contentLength) {
+            later.await()
+        } else {
+            later?.cancel()
+            probeStream(verified, start)
+        }
         if (check.first == null) null to check.second else first
     }
 
     /** Range 0–1023 + чтение первых байтов; ответ 200 тоже допустим, но
      *  соединение закрывается после маленького чтения, без загрузки файла. */
-    private suspend fun probeStream(stream: YtmStream, ctx: ClientCtx, offset: Long = 0): Pair<YtmStream?, String?> = try {
+    private suspend fun probeStream(stream: YtmStream, offset: Long = 0): Pair<YtmStream?, String?> = try {
         client.prepareGet(stream.url) {
-            header("User-Agent", ctx.ua)
+            stream.userAgent?.let { header("User-Agent", it) }
             header("Accept", "*/*")
             header("Accept-Encoding", "identity")
-            header("Range", "bytes=$offset-${offset + 1023}")
+            header("Range", "bytes=$offset-${probeEnd(offset, stream.contentLength)}")
             if ("googlevideo.com" in stream.url) header("Referer", "https://www.youtube.com/")
             timeout {
                 requestTimeoutMillis = 8_000
@@ -1229,6 +1259,9 @@ object YtmCatalog {
             val buffer = ByteArray(64)
             val read = resp.bodyAsChannel().readAvailable(buffer, 0, buffer.size)
             val totalLength = rangeTotal ?: fullLength ?: stream.contentLength
+            if (totalLength == null || totalLength <= 0L) {
+                return@execute null to "Неизвестен размер аудиодорожки"
+            }
             if (offset > 0) {
                 val range = resp.headers["Content-Range"]
                 if (!validLateProbe(resp.status.value, range, offset, stream.contentLength, read)) {

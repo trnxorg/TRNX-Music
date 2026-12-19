@@ -115,8 +115,7 @@ internal enum class SettingsBlock {
             HomeFreshSource -> HomeFreshSourceSettings(state, actions)
             FckCensor -> FckCensorSettings(state, actions)
             Youtube -> {
-                if (io.github.audiz.search.SearchSource.YOUTUBE_VIDEO in io.github.audiz.search.MusicServices.enabled)
-                    YoutubeEngineSettings()
+                YoutubeEngineSettings()
                 if (io.github.audiz.search.SearchSource.YOUTUBE_MUSIC in io.github.audiz.search.MusicServices.enabled)
                     YtmAccountBlock(actions.onYoutubeLogout)
             }
@@ -332,7 +331,7 @@ private fun DownloadQualitySettings(state: SettingsState, actions: SettingsActio
 }
 
 @Composable
-private fun QualityOptionRow(
+internal fun QualityOptionRow(
     selected: Boolean,
     title: String,
     description: String,
@@ -342,15 +341,15 @@ private fun QualityOptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(vertical = 4.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.Top,
     ) {
         RadioButton(
             selected = selected,
-            onClick = onClick,
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            onClick = null,
+            modifier = Modifier.padding(12.dp),
         )
         Column(
             modifier = Modifier.weight(1f).padding(start = 4.dp, top = 10.dp, end = 4.dp),

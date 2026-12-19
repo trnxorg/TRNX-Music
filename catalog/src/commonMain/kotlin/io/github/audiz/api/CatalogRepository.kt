@@ -12,6 +12,7 @@ internal fun isCdnHttp403(error: Throwable): Boolean {
     var current: Throwable? = error
     val visited = mutableSetOf<Throwable>()
     while (current != null && visited.add(current)) {
+        if (current is MediaRangeException) return current.status == 403
         if (Regex("CDN вернул HTTP 403(?:\\b|:)").containsMatchIn(current.message.orEmpty())) return true
         current = current.cause
     }
@@ -230,8 +231,14 @@ fun MusicRepository.youtubeDownload(trackId: String): YoutubeDownload? {
 suspend fun MusicRepository.refreshTrackStreamMeta(
     trackId: String,
     quality: String = "1",
+    failed: TrackStreamMeta? = null,
 ): TrackStreamMeta {
-    io.github.audiz.fckcensor.YtmFallback.invalidate(trackId)
+    if (failed != null && YtmFallback.isYoutubeAudio(trackId)) {
+        // Only this URL failed. Keep any fresh URL obtained by a concurrent request.
+        YtmFallback.reportRejectedYoutubeUrl(trackId, failed)
+    } else {
+        YtmFallback.invalidate(trackId)
+    }
     return getTrackStreamMeta(trackId, quality)
 }
 

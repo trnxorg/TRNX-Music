@@ -11,6 +11,7 @@ object AppConfigKeys {
     const val DZ_ARL = "dz_arl"
     const val YTM_LIKES = "ytm_likes"
 
+    const val YOUTUBE_PLAYBACK = "youtube_playback"
     const val YTM_COOKIE = "ytm_cookie"
     const val RUTRACKER_COOKIE = "rutracker_cookie"
     const val RUTRACKER_USER_AGENT = "rutracker_user_agent"

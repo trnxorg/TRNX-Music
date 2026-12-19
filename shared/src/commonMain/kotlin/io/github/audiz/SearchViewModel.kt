@@ -20,7 +20,6 @@ import io.github.audiz.addons.AiFilterMode
 import io.github.audiz.fckcensor.DeezerClient
 import io.github.audiz.fckcensor.FckCensorControl
 import io.github.audiz.fckcensor.FckCensorSettings
-import io.github.audiz.fckcensor.UncensorSources
 import io.github.audiz.fckcensor.YtmFallback
 import io.github.audiz.ui.AppBackgroundColor
 import io.github.audiz.ui.BackgroundPattern
@@ -763,7 +762,16 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         fckSourcesStatus = "Проверяю источники…"
         viewModelScope.launch {
             try {
-                fckSourcesStatus = withContext(DispatcherIO) { UncensorSources.probeSources() }
+                val tracks = withContext(DispatcherIO) {
+                    kotlinx.coroutines.withTimeoutOrNull(8_000) {
+                        io.github.audiz.fckcensor.YtmCatalog.searchTracks("NASA Apollo 11", limit = 3)
+                    }
+                }
+                fckSourcesStatus = when {
+                    tracks == null -> "YouTube Music не ответил"
+                    tracks.isEmpty() -> "Поиск YouTube Music не вернул результатов"
+                    else -> "Поиск YouTube Music работает"
+                }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 fckSourcesStatus = "Ошибка проверки: ${e.message}"

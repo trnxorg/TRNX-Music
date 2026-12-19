@@ -456,9 +456,8 @@ class PlaybackManager(
         }
 
         audioPlayer.setOnErrorListener { errorMsg ->
-            scope.launch {
-                handlePlaybackError(errorMsg)
-            }
+            val request = attempts.generation
+            scope.launch { handlePlaybackError(errorMsg, request) }
         }
 
         audioPlayer.setOnInterruptionListener { shouldPause, canResume ->
@@ -564,7 +563,7 @@ class PlaybackManager(
     }
 
     /** Попытки повторного резолва подменённого трека (чтобы не зациклиться). */
-    private val replacementRetryAttempts = HashMap<String, Int>()
+    private val attempts = PlaybackAttempts()
     private val maxManualSourceRetries = 3
     private val maxAutoReresolveRetries = 2
 
@@ -603,17 +602,13 @@ class PlaybackManager(
         val manual = isForeignCatalog || runCatching {
             YtmFallback.hasManualUncensorOverride(id)
         }.getOrDefault(false)
-        val attempts = replacementRetryAttempts[id] ?: 0
-        val maxAttempts = if (manual) maxManualSourceRetries else maxAutoReresolveRetries
+        val youtubeStream = androidPlayer && YtmFallback.isYoutubeAudio(id)
+        val maxAttempts = if (youtubeStream) 1 else if (manual) maxManualSourceRetries else maxAutoReresolveRetries
 
-        if (attempts < maxAttempts) {
-            replacementRetryAttempts[id] = attempts + 1
+        if (attempts.retry(maxAttempts)) {
             val resumePositionMs = (resumePositionOverrideMs ?: positionMs).coerceAtLeast(0L)
-            YtmFallback.invalidate(id)
-            io.github.audiz.util.AppLogger.d(
-                "PlaybackManager",
-                "Перезапрос источника без цензуры для '$title' (попытка ${attempts + 1}/$maxAttempts)"
-            )
+            // A renewed stream in another format is valid after a reopen. Preserve it for this retry.
+            if (!youtubeStream) YtmFallback.invalidate(id)
             playTrack(
                 targetTrackId = id,
                 targetTrackTitle = title,
@@ -622,6 +617,7 @@ class PlaybackManager(
                 source = TrackPlaySource.PLAY,
                 queueSelection = true,
                 resumePositionMs = resumePositionMs,
+                retryingSource = true,
             )
             return true
         }
@@ -630,13 +626,11 @@ class PlaybackManager(
             // Ручной источник или заведомо цензурный трек: НЕ играем оригинал
             // (это цензура) и НЕ перескакиваем на следующий трек — только
             // сообщение об ошибке.
-            replacementRetryAttempts.remove(id)
             onError("Выбранная версия недоступна. Попробуйте позже или выберите другую.")
             return true
         }
 
         // A missing community recording may fall back to Yandex. A manual selection never changes.
-        replacementRetryAttempts.remove(id)
         YtmFallback.bypassOnce(id)
         io.github.audiz.fckcensor.FckCensorSpoofer.bypassOnce(id)
         YtmFallback.invalidate(id)
@@ -760,6 +754,7 @@ class PlaybackManager(
     }
 
     fun stopPlayback() {
+        attempts.begin()
         wasInterruptedBySystem = false
         hasTriggeredAutoAdvance = false
         playbackStartConfirmedTrackId = null
@@ -894,6 +889,7 @@ class PlaybackManager(
         if (isPlaying || isPaused || isPlayLoading || isNextLoading || isPrevLoading ||
             playTrackJob?.isActive == true
         ) return
+        attempts.begin()
         val track = if (restoringUpNext) upNextQueue.state.current?.track ?: initial else initial
         if (!restoringUpNext) upNextQueue.restoreOriginalTrack(initial)
         trackId = track.id
@@ -970,7 +966,9 @@ class PlaybackManager(
         crossfadeMs: Long = 0L,
         queueSelection: Boolean = false,
         resumePositionMs: Long = 0L,
+        retryingSource: Boolean = false,
     ) {
+        attempts.begin(retryingSource)
         if (confirmedPlayTrackId != null && (confirmedPlayTrackId != targetTrackId || isManualSelection)) {
             flushPlaybackOutcome(completed = false)
         }
@@ -981,7 +979,6 @@ class PlaybackManager(
         playbackStartConfirmedTrackId = null
         if (isManualSelection) {
             clearUpNextForSelection()
-            replacementRetryAttempts.remove(targetTrackId)
         }
         restoringUpNext = false
         if (!isManualSelection && !queueSelection) {
@@ -1234,6 +1231,7 @@ class PlaybackManager(
         targetArtistName: String,
         source: TrackPlaySource = TrackPlaySource.PLAY
     ) {
+        attempts.begin(retry = true)
         wasInterruptedBySystem = false
         playbackStartConfirmedTrackId = null
         playTrackJob?.cancel()
@@ -1374,8 +1372,6 @@ class PlaybackManager(
         checksWithoutPlaying >= 240 && !fallbackDownloading // 60 секунд; прямой fallback не прерываем
 
     private fun startProgressPolling() {
-        // Трек успешно запустился — сбрасываем счётчик повторов резолва
-        trackId?.let { replacementRetryAttempts.remove(it) }
         progressJob?.cancel()
         trackStartSystemTime = currentTimeMillis()
         progressJob = scope.launch {
@@ -1533,14 +1529,26 @@ class PlaybackManager(
     private var isFallbackDownloading = false
     private var hasAttemptedLqFallback = false
 
-    private suspend fun handlePlaybackError(errorMsg: String) {
+    private suspend fun handlePlaybackError(errorMsg: String, request: Long = attempts.generation) {
+        if (!attempts.claimError(request)) return
+        try {
+            recoverPlayback(errorMsg, request)
+        } finally {
+            attempts.finishError(request)
+        }
+    }
+
+    private suspend fun recoverPlayback(errorMsg: String, request: Long) {
         println("PlaybackManager: ⚠️ Ошибка воспроизведения: $errorMsg (trackId=$trackId, currentPlayingFilePath=$currentPlayingFilePath)")
         val currentId = trackId
         val currentTitle = trackTitle
         val currentArtist = artistName
         val failurePositionMs = positionMs.coerceAtLeast(0L)
 
-        if (currentId != null && SoundCloud.selected(currentId) == null &&
+        val youtubeStream = androidPlayer && currentId != null && currentPlayingFilePath == null &&
+            YtmFallback.isYoutubeAudio(currentId) && LocalStreamProxy.isRunning()
+        // Reopen YouTube at the current position. A full mix can be hours long.
+        if (!youtubeStream && currentId != null && SoundCloud.selected(currentId) == null &&
             !currentId.startsWith("local:") && currentPlayingFilePath == null && !isFallbackDownloading) {
             println("PlaybackManager: 🔄 Потоковое воспроизведение не удалось. Переключаемся на прямое скачивание для трека $currentTitle ($currentId)...")
             isFallbackDownloading = true
@@ -1559,8 +1567,9 @@ class PlaybackManager(
                 val cleanTitle = currentTitle.trim()
                 val cleanArtist = currentArtist.trim()
                 val download = preparePlaybackDownload(currentId, cleanTitle, cleanArtist, selectedQuality)
-                if (trackId != currentId) return
+                if (request != attempts.generation || trackId != currentId) return
                 playDownloaded(download, cleanTitle, cleanArtist, failurePositionMs, 0L)
+                if (request != attempts.generation || trackId != currentId) return
 
                 isPlaying = true
                 isPaused = false
@@ -1587,11 +1596,12 @@ class PlaybackManager(
             } catch (e: Exception) {
                 println("PlaybackManager: ❌ Прямое скачивание после ошибки стриминга завершилось ошибкой: ${e.message}")
             } finally {
-                isFallbackDownloading = false
+                if (request == attempts.generation) isFallbackDownloading = false
             }
         }
 
-        if (isCurrentTrackHQ && currentId != null && !currentId.startsWith("local:") && !hasAttemptedLqFallback) {
+        if (request != attempts.generation || trackId != currentId) return
+        if (!youtubeStream && isCurrentTrackHQ && currentId != null && !currentId.startsWith("local:") && !hasAttemptedLqFallback) {
             hasAttemptedLqFallback = true
             isCurrentTrackHQ = false
             println("PlaybackManager: ♻️ Ошибка воспроизведения HQ -> страховочный fallback на LQ для $currentTitle ($currentId)")
@@ -1605,6 +1615,7 @@ class PlaybackManager(
         isPlaying = false
         isPaused = false
         releasePlaybackWakeLock()
+        if (youtubeStream && currentId != null && retryOriginalInsteadOfSkip(currentId, currentTitle, failurePositionMs)) return
         val fullError = if (looksLikeNetworkText(errorMsg)) NETWORK_ERROR_MESSAGE else "Ошибка воспроизведения: $errorMsg"
         io.github.audiz.util.AppLogger.e("PlaybackManager", fullError)
         onError(fullError)
@@ -1657,6 +1668,8 @@ class PlaybackManager(
                     }
                     advanceAfterTrackEnd(prevId, naturalCrossfadeMs)
                 } else {
+                    if (androidPlayer && YtmFallback.isYoutubeAudio(prevId) &&
+                        retryOriginalInsteadOfSkip(prevId, prevTitle, failurePositionMs)) return@launch
                     if (upNextQueue.state.current?.inserted == true) {
                         onError("Не удалось воспроизвести трек очереди: $prevTitle")
                         if (retryOriginalInsteadOfSkip(prevId, prevTitle, failurePositionMs)) return@launch
@@ -1946,6 +1959,7 @@ class PlaybackManager(
         if (io.github.audiz.FckOverridesPersistence.onSelection === selectionListener) {
             io.github.audiz.FckOverridesPersistence.onSelection = null
         }
+        attempts.begin()
         repository.onPlaybackStreamMeta = null
         preloader.reset()
         plannedNextTrack = null

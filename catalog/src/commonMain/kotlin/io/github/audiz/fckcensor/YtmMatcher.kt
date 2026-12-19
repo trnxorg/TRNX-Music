@@ -12,6 +12,17 @@ object YtmMatcher {
         val durationSec: Long,
     )
 
+    fun catalogCandidates(tracks: List<YtmCatalog.YtmTrack>): List<Candidate> =
+        tracks.mapNotNull { track ->
+            if (track.videoId.isBlank() || track.title.isBlank()) return@mapNotNull null
+            Candidate(
+                videoId = track.videoId,
+                title = track.title,
+                uploader = track.artistName,
+                durationSec = track.durationSec,
+            )
+        }
+
     data class AudioStream(
         val url: String,
         val mimeType: String,

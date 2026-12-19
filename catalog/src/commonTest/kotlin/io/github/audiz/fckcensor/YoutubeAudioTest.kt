@@ -3,9 +3,168 @@ package io.github.audiz.fckcensor
 import io.github.audiz.fckcensor.YtmMatcher.AudioStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.yield
+import io.github.audiz.api.MediaRangeException
+import io.github.audiz.api.isCdnHttp403
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.*
 
 class YoutubeAudioTest {
+
+    private suspend fun fastYoutubeStream(
+        direct: suspend () -> AudioStream?,
+        fallback: suspend () -> List<AudioStream>,
+        verify: suspend (AudioStream) -> AudioStream? = { it },
+    ) = playbackStream(YoutubePlayback.AUTO, direct, { error("no comparison") }, fallback, verify)
+
+    @Test
+    fun automaticIsDefaultAndFastNeverStartsDlp() = runBlocking {
+        assertEquals(YoutubePlayback.AUTO, YoutubePlayback.fromSetting(null))
+        assertEquals(YoutubePlayback.AUTO, YoutubePlayback.fromSetting("old"))
+        assertEquals(YoutubePlayback.FAST, YoutubePlayback.fromSetting("FAST"))
+        assertNull(playbackStream(YoutubePlayback.FAST, { null }, { error("catalogue") },
+            { error("Python") }, { error("probe") }))
+    }
+
+    @Test
+    fun qualityComparesSourcesAndFallsBackToVerifiedDirectStream() = runBlocking {
+        val probes = mutableListOf<String>()
+        suspend fun play(failed: Boolean) = playbackStream(
+            YoutubePlayback.QUALITY, { error("no extra lookup") }, { listOf(aac) },
+            { listOf(aac, opus, opus) }, { probes.add(it.url); if (failed) null else it },
+        )
+        assertEquals(opus, play(false))
+        assertEquals(aac, play(true))
+        assertEquals(listOf("b", "b"), probes)
+    }
+
+    @Test
+    fun videoSearchAvoidsPythonForTextWithUsableResults() = runBlocking {
+        val row = """{"videoRenderer":{"videoId":"abcdEFG1234","title":{"simpleText":"Live mix"},
+            "ownerText":{"simpleText":"DJ"},"lengthText":{"simpleText":"3:15:01"}}}"""
+        val root = kotlinx.serialization.json.Json.parseToJsonElement("""{"results":[$row,$row]}""").jsonObject
+        val results = YoutubeVideoSearch.search("Live mix", { root }) { error("Python") }
+        val single = results.single()
+        assertEquals("abcdEFG1234", single.videoId)
+        assertEquals(11701L, single.durationSec)
+        assertEquals("DJ", single.artistName)
+    }
+
+    @Test
+    fun videoSearchFallsBackOnceOnlyWhenNecessaryAndHonorsCancellation() = runBlocking {
+        val untimed = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"videoRenderer":{"videoId":"abcdEFG1234","title":{"simpleText":"Upcoming"}}}"""
+        ).jsonObject
+        var calls = 0
+        YoutubeVideoSearch.search("q", { untimed }) { calls++; emptyList() }
+        YoutubeVideoSearch.search("q", { error("no response") }) { calls++; emptyList() }
+        assertFailsWith<CancellationException> {
+            YoutubeVideoSearch.search("q", { throw CancellationException() }) { calls++; emptyList() }
+        }
+        assertEquals(2, calls)
+    }
+
+    @AfterTest
+    fun forgetTestUrls() = youtubeStreamHealth.clear()
+
+    @Test
+    fun handlesEveryFileJustPastOneMiB() {
+        val boundary = 1048576L
+        assertNull(lateProbeOffset(boundary))
+        for (size in listOf(boundary + 1, boundary + 1024, boundary + 1700, 3_000_000_000)) {
+            val offset = checkNotNull(lateProbeOffset(size))
+            val end = probeEnd(offset, size)
+            assertTrue(offset in boundary until size && end in offset until size)
+            assertTrue(validLateProbe(206, "bytes $offset-$end/$size", offset, size, 1))
+            assertFalse(validLateProbe(206, "bytes 0-1023/$size", offset, size, 1))
+        }
+    }
+
+    @Test
+    fun fallbackVerifiesFormatsInOrderAndOnlyOnce() = runBlocking {
+        val probes = mutableListOf<String>()
+        val stream = fastYoutubeStream({ null }, { listOf(aac, opus, opus) }) {
+            probes.add(it.url)
+            if (it == opus) throw MediaRangeException(403, 1024, 2047)
+            it
+        }
+        assertEquals(listOf(opus.url, aac.url), probes)
+        assertEquals(aac, stream)
+        assertFailsWith<CancellationException> {
+            fastYoutubeStream({ null }, { listOf(aac) }) { throw CancellationException() }
+        }
+        Unit
+    }
+
+    @Test
+    fun realRangeErrorRefreshesOnceAndNeverSplicesThePreviousFormat() = runBlocking {
+        assertTrue(isCdnHttp403(YoutubeReadFailure("read", MediaRangeException(403, 0, 1))))
+        assertFalse(isCdnHttp403(MediaRangeException(500, 403, 410)))
+        var requests = 0
+        val old = aac.copy(url = "broken-url", contentLength = 1_300_000L)
+        val fresh = opus.copy(url = "new-url")
+        val reads = mutableListOf<Pair<String, Long>>()
+        val saved = downloadYoutubeAudio({
+            if (++requests == 1) listOf(old) else listOf(old, fresh)
+        }, { emptyList() }, { null }) { stream, start, end ->
+            reads.add(stream.url to start)
+            if (stream == old && start >= 1048576L) throw MediaRangeException(403, start, end)
+            data.copyOf((end - start + 1).toInt())
+        }
+        assertEquals(2, requests)
+        assertEquals(listOf(0L, 524288L, 1048576L, 0L), reads.map { it.second })
+        assertEquals("new-url", reads.last().first)
+        assertContentEquals(data, saved.result)
+    }
+
+    @Test
+    fun prefetchAndPlaybackShareAliasesAndDropTheFailedEntry() = runBlocking {
+        val id = "vid12345678"
+        val first = "yt:$id"
+        val second = "ytm:$id:0"
+        var calls = 0
+        suspend fun get(key: String) = YtmFallback.resolveYtmDirect(key, { error("size known") }) { video ->
+            assertEquals(id, video)
+            yield()
+            aac.copy(url = "direct-${++calls}")
+        }
+        try {
+            val pair = listOf(first, second).map { async { get(it) } }.awaitAll()
+            assertEquals(1, calls)
+            assertEquals("direct-1", pair.first()?.directUrl)
+            assertSame(pair.first(), pair.last())
+            YtmFallback.invalidate(second)
+            assertEquals("direct-2", get(first)?.directUrl)
+            youtubeStreamHealth.reject(id, "direct-2", "profile")
+            assertEquals("direct-3", get(second)?.directUrl)
+            youtubeStreamHealth.reject(id, "direct-2", "profile")
+            assertEquals("direct-3", get(first)?.directUrl)
+            assertEquals(3, calls)
+        } finally {
+            YtmFallback.invalidate(first)
+        }
+    }
+
+    @Test
+    fun failedProfileOnlyMovesBackTemporarilyForOneVideo() {
+        var time = 0L
+        val state = YoutubeStreamHealth { time }
+        state.reject("video", "url", "ua1")
+        state.reject("video", "url2", "ua2")
+        assertTrue(state.rejected("url"))
+        assertTrue(state.delayed("video", "ua1"))
+        assertFalse(state.delayed("other", "ua1"))
+        assertFalse(state.rejected("other"))
+        time += 60_001L
+        assertFalse(state.rejected("url"))
+        assertFalse(state.delayed("video", "ua1"))
+        state.reject("video", "url", "ua1")
+        state.clear()
+        assertFalse(state.rejected("url"))
+    }
+
     // A small in-memory test sink. Production writes each block to disk.
     private suspend fun downloadYoutubeAudio(
         direct: suspend () -> List<AudioStream>,

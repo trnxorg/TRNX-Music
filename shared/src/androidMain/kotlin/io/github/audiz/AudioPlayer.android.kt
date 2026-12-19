@@ -480,6 +480,14 @@ actual class AudioPlayer actual constructor() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    if (sessionId != currentSessionId) {
+                        // An old player must never cancel the new player's prepare timeout.
+                        if (activePlayer !== newPlayer && preparingPlayer !== newPlayer) {
+                            releasePlayerSafely(newPlayer)
+                            streamSession?.close()
+                        }
+                        return
+                    }
                     val cloud = sourceLabel == "SoundCloud"
                     val causeMsg = when {
                         cloud && error.errorCode in 6000..6999 -> "Не удалось получить лицензию Widevine у SoundCloud"

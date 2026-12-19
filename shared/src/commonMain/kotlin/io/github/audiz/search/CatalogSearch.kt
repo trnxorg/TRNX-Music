@@ -46,7 +46,10 @@ internal class CatalogSearch(
             suspend fun builtIn() = withContext(DispatcherIO) {
                 io.github.audiz.fckcensor.YtmCatalog.searchTracks(query, officialOnly = false)
             }
-            val rows = if (engine == null) builtIn() else {
+            val rows = if (engine == null) builtIn() else if (query.trim().startsWith("http://") ||
+                query.trim().startsWith("https://")) {
+                engine.search(query)
+            } else {
                 io.github.audiz.fckcensor.YoutubeRecovery.attempt("Поиск", { engine.search(query) }) { builtIn() }
             }
             val tracks = rows.map { it.toFullTrackInfo().copy(id = "yt:${it.videoId}") }

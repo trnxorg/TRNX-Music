@@ -1,6 +1,5 @@
 package io.github.audiz.fckcensor
 
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -104,29 +103,6 @@ class SourceRepairTests {
         assertTrue(YtmCatalog.formatHasAudio("video/mp4; codecs=\"avc1.42001E, mp4a.40.2\""))
         assertFalse(YtmCatalog.formatHasAudio("video/mp4; codecs=\"avc1.4d401f\""))
         assertTrue(YtmCatalog.formatHasAudio("audio/mp4; codecs=\"mp4a.40.2\""))
-    }
-
-    @Test
-    fun invidiousRefreshReadsPairShapeAndKeepsOnlyAvailableApiInstances() {
-        val body = """
-            [
-              ["api.example",{"type":"https","uri":"https://api.example","api":true,"monitor":{"down":false}}],
-              ["disabled.example",{"type":"https","uri":"https://disabled.example","api":false,"monitor":{"down":false}}],
-              ["down.example",{"type":"https","uri":"https://down.example","api":true,"monitor":{"down":true}}],
-              ["api.example",{"type":"https","uri":"https://api.example","api":true,"monitor":{"down":false}}]
-            ]
-        """.trimIndent()
-        assertEquals(listOf("https://api.example"), UncensorSources.invidiousApiHosts(body))
-    }
-
-    @Test
-    fun instancePoolRotatesInsteadOfRepeatingTheSameFirstThreeHosts() {
-        val hosts = (1..7).map { "https://host$it.example" }
-        val pool = UncensorSources.InstancePool(hosts)
-
-        assertEquals(hosts.take(3), pool.nextHosts(3))
-        assertEquals(hosts.drop(3).take(3), pool.nextHosts(3))
-        assertEquals(listOf(hosts[6], hosts[0], hosts[1]), pool.nextHosts(3))
     }
 
     @Test
@@ -424,7 +400,7 @@ class SourceRepairTests {
             YtmCatalog.YtmTrack("", "invalid", "Metox", null, 0L, null, null),
             YtmCatalog.YtmTrack("video-2", "", "Metox", null, 0L, null, null),
         )
-        val candidates = UncensorSources.catalogCandidates(tracks)
+        val candidates = YtmMatcher.catalogCandidates(tracks)
         assertEquals(1, candidates.size)
         assertEquals("video-1", candidates.single().videoId)
         assertEquals("Metox", candidates.single().uploader)
@@ -718,33 +694,6 @@ class SourceRepairTests {
         )))
         assertFalse(YtmCatalog.isAntiBotFailure(listOf("ANDROID: LOGIN_REQUIRED", "WEB: HTTP 503")))
         assertFalse(YtmCatalog.isAntiBotFailure(emptyList()))
-    }
-
-    @Test
-    fun youtubeDirectAndReserveRaceDoesNotWaitForSlowDirectOrAcceptNull() = runBlocking {
-        val fastestVerified = UncensorSources.raceFirst(1_000, listOf(
-            {
-                delay(150)
-                "direct"
-            },
-            {
-                delay(10)
-                "verified-reserve"
-            },
-        ))
-        assertEquals("verified-reserve", fastestVerified)
-
-        val directAfterEmptyReserve = UncensorSources.raceFirst(1_000, listOf(
-            {
-                delay(40)
-                "direct"
-            },
-            {
-                delay(5)
-                null
-            },
-        ))
-        assertEquals("direct", directAfterEmptyReserve)
     }
 
     @Test
@@ -1126,7 +1075,7 @@ class SourceRepairTests {
             }}]}
             """.trimIndent(),
         ).jsonObject
-        val candidate = UncensorSources.collectGeneralYouTubeCandidates(root).single()
+        val candidate = YoutubeVideoSearch.parse(root).single()
         assertEquals("shyKc4_b4pw", candidate.videoId)
         assertEquals(247L, candidate.durationSec)
         val ranked = YtmMatcher.pickRanked(
@@ -1168,7 +1117,7 @@ class SourceRepairTests {
             ]}
             """.trimIndent(),
         ).jsonObject
-        val candidates = UncensorSources.collectGeneralYouTubeCandidates(root)
+        val candidates = YoutubeVideoSearch.parse(root)
         assertEquals(listOf("shyKc4_b4pw", "legacy-video"), candidates.map { it.videoId })
         assertEquals("Yahont Project", candidates.first().uploader)
         assertEquals(247L, candidates.first().durationSec)
@@ -1217,34 +1166,8 @@ class SourceRepairTests {
     }
 
     @Test
-    fun instancePoolDoesNotBenchAnythingBeforeFirstProvenSuccess() {
-        val pool = UncensorSources.InstancePool(
-            listOf("https://one.example", "https://two.example", "https://three.example"),
-        )
-        repeat(3) { pool.reportFailure("https://one.example") }
-        assertTrue("https://one.example" in pool.hosts())
-
-        pool.reportSuccess("https://two.example")
-        repeat(3) { pool.reportFailure("https://one.example") }
-        assertFalse("https://one.example" in pool.hosts())
-        assertTrue("https://two.example" in pool.hosts())
-    }
-
-    @Test
-    fun internetArchiveParsesStandardResponseDocsShape() {
-        val root = json.parseToJsonElement(
-            """
-            {"response":{"numFound":1,"start":0,"docs":[{
-              "identifier":"metox-biography",
-              "title":"Metox — Биография",
-              "creator":["Metox","Yahont Project"]
-            }]}}
-            """.trimIndent(),
-        ).jsonObject
-        val candidate = UncensorSources.archiveCandidates(root).single()
-        assertEquals("ia:metox-biography", candidate.videoId)
-        assertEquals("Metox — Биография", candidate.title)
-        assertEquals("Metox Yahont Project", candidate.uploader)
+    fun legacyArchiveSelectionIsNeverSentToYoutube() {
+        assertNull(youtubeAudioId("991000000001", "ia:metox-biography"))
     }
 
     @Test

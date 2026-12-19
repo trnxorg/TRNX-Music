@@ -48,12 +48,14 @@ actual class AudioPlayer actual constructor() {
     private val playerScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var tempFilePath: String? = null
     private var currentResourceLoaderDelegate: AudioResourceLoaderDelegate? = null
+    private var fadingResourceLoaderDelegate: AudioResourceLoaderDelegate? = null
     private var onCompletionListener: (() -> Unit)? = null
     private var onInterruptionListener: ((shouldPause: Boolean, canResume: Boolean) -> Unit)? = null
     private var onErrorListener: ((String) -> Unit)? = null
     private var onPlaybackStartedListener: (() -> Unit)? = null
 
     private var itemEndObserver: NSObjectProtocol? = null
+    private var itemFailObserver: NSObjectProtocol? = null
     private var interruptionObserver: NSObjectProtocol? = null
     private var routeChangeObserver: NSObjectProtocol? = null
 
@@ -166,6 +168,15 @@ actual class AudioPlayer actual constructor() {
         }
     }
 
+    // AVFoundation на фрагментированных YouTube DASH M4A суммирует mvhd+mehd и возвращает 2x длительность.
+    private fun resolveEffectiveDurationMs(rawItemMs: Long): Long {
+        if (rawItemMs <= 0L) return expectedDurationMs.coerceAtLeast(0L)
+        if (expectedDurationMs > 0L && rawItemMs > (expectedDurationMs * 1.35).toLong()) {
+            return expectedDurationMs
+        }
+        return rawItemMs
+    }
+
     private fun attachTimeObserver(player: AVPlayer) {
         detachTimeObserver()
         hasTriggeredNearEnd = false
@@ -182,11 +193,12 @@ actual class AudioPlayer actual constructor() {
 
                 val currentItem = player.currentItem
                 val durSec = if (currentItem != null) CMTimeGetSeconds(currentItem.duration) else Double.NaN
-                val totalMs = if (!durSec.isNaN() && !durSec.isInfinite() && durSec > 0.0) {
+                val rawItemMs = if (!durSec.isNaN() && !durSec.isInfinite() && durSec > 0.0) {
                     (durSec * 1000.0).toLong()
                 } else {
-                    expectedDurationMs
+                    0L
                 }
+                val totalMs = resolveEffectiveDurationMs(rawItemMs)
 
                 if (totalMs > 6000L && currentMs >= (totalMs - nearEndThresholdMs)) {
                     if (!hasTriggeredNearEnd) {
@@ -208,6 +220,16 @@ actual class AudioPlayer actual constructor() {
             AppLogger.d("AudioPlayer", "AVPlayerItem завершил воспроизведение трека")
             onCompletionListener?.invoke()
         }
+        itemFailObserver = NSNotificationCenter.defaultCenter.addObserverForName(
+            name = AVPlayerItemFailedToPlayToEndTimeNotification,
+            `object` = playerItem,
+            queue = NSOperationQueue.mainQueue
+        ) { notification ->
+            val err = (notification?.userInfo?.get(AVPlayerItemFailedToPlayToEndTimeErrorKey) as? NSError)
+                ?.localizedDescription ?: "Ошибка воспроизведения потока"
+            AppLogger.e("AudioPlayer", "AVPlayerItem завершился с ошибкой: $err")
+            onErrorListener?.invoke(err)
+        }
     }
 
     private fun detachItemObserver() {
@@ -215,6 +237,10 @@ actual class AudioPlayer actual constructor() {
             NSNotificationCenter.defaultCenter.removeObserver(it)
         }
         itemEndObserver = null
+        itemFailObserver?.let {
+            NSNotificationCenter.defaultCenter.removeObserver(it)
+        }
+        itemFailObserver = null
     }
 
     private fun discardPlayer(player: AVPlayer) {
@@ -222,21 +248,31 @@ actual class AudioPlayer actual constructor() {
         try { player.replaceCurrentItemWithPlayerItem(null) } catch (_: Throwable) {}
     }
 
-    private fun startIosCrossfade(newPlayer: AVPlayer, crossfadeMs: Long) {
+    private fun startIosCrossfade(
+        newPlayer: AVPlayer,
+        crossfadeMs: Long,
+        newDelegate: AudioResourceLoaderDelegate? = null,
+    ) {
         crossfadeJob?.cancel()
         // Быстрое переключение треков: если предыдущий кроссфейд ещё не завершился, прежний «затухающий»
         // плеер немедленно глушим. Иначе он остаётся без ссылки и продолжает звучать поверх новых треков.
         val staleFading = fadingAvPlayer
         fadingAvPlayer = null
         if (staleFading != null && staleFading !== newPlayer) discardPlayer(staleFading)
+        fadingResourceLoaderDelegate?.cancelAll()
+        fadingResourceLoaderDelegate = null
 
         val outgoing = avPlayer
+        val outgoingDelegate = currentResourceLoaderDelegate
         val canCrossfade = outgoing != null && outgoing !== newPlayer && crossfadeMs > 0L
+        expectedDurationMs = 0L
 
         if (canCrossfade && outgoing != null) {
             fadingTrackGain = activeTrackGain
             fadingAvPlayer = outgoing
+            fadingResourceLoaderDelegate = outgoingDelegate
             avPlayer = newPlayer
+            currentResourceLoaderDelegate = newDelegate
             attachTimeObserver(newPlayer)
             // Уходящий плеер продолжает звучать с текущей громкостью, пока новый плеер подготавливает и буферизует поток
             try { newPlayer.volume = 0f } catch (_: Throwable) {}
@@ -271,12 +307,17 @@ actual class AudioPlayer actual constructor() {
 
                 fadingAvPlayer?.let { discardPlayer(it) }
                 fadingAvPlayer = null
+                fadingResourceLoaderDelegate?.cancelAll()
+                fadingResourceLoaderDelegate = null
                 newPlayer.volume = (volumeToGain(currentVolume) * activeTrackGain).coerceIn(0f, 1f)
             }
         } else {
             if (outgoing != null && outgoing !== newPlayer) discardPlayer(outgoing)
+            if (outgoingDelegate !== newDelegate) outgoingDelegate?.cancelAll()
             fadingAvPlayer = null
+            fadingResourceLoaderDelegate = null
             avPlayer = newPlayer
+            currentResourceLoaderDelegate = newDelegate
             attachTimeObserver(newPlayer)
             newPlayer.volume = (volumeToGain(currentVolume) * activeTrackGain).coerceIn(0f, 1f)
         }
@@ -313,6 +354,7 @@ actual class AudioPlayer actual constructor() {
         try {
             activateAudioSession()
 
+            var newDelegate: AudioResourceLoaderDelegate? = null
             val playerItem = if (url.startsWith("yamusic-stream://")) {
                 val nsUrl = NSURL.URLWithString(url) ?: return
                 val queryParams = parseQueryParams(url)
@@ -324,7 +366,7 @@ actual class AudioPlayer actual constructor() {
 
                 val delegate = LocalStreamProxy.createResourceLoaderDelegate(trackId, quality, title, artist)
                 if (delegate != null) {
-                    currentResourceLoaderDelegate = delegate
+                    newDelegate = delegate
                     val asset = AVURLAsset(uRL = nsUrl, options = null)
                     val queue = dispatch_queue_create("io.github.audiz.resourceloader", null)
                     asset.resourceLoader.setDelegate(delegate, queue)
@@ -347,7 +389,7 @@ actual class AudioPlayer actual constructor() {
                 newPlayer.volume = (volumeToGain(currentVolume) * activeTrackGain).coerceIn(0f, 1f)
             }
             newPlayer.play()
-            startIosCrossfade(newPlayer, crossfadeMs)
+            startIosCrossfade(newPlayer, crossfadeMs, newDelegate)
             onPlaybackStartedListener?.invoke()
         } catch (e: CancellationException) {
             throw e
@@ -453,8 +495,11 @@ actual class AudioPlayer actual constructor() {
 
         detachItemObserver()
         detachTimeObserver()
+        expectedDurationMs = 0L
         avPlayer?.pause()
         avPlayer = null
+        fadingResourceLoaderDelegate?.cancelAll()
+        fadingResourceLoaderDelegate = null
         currentResourceLoaderDelegate?.cancelAll()
         currentResourceLoaderDelegate = null
         IosSpectrumFeed.reset()
@@ -473,9 +518,10 @@ actual class AudioPlayer actual constructor() {
     }
 
     actual fun getDurationMs(): Long {
-        val currentItem = avPlayer?.currentItem ?: return 0L
+        val currentItem = avPlayer?.currentItem ?: return expectedDurationMs.coerceAtLeast(0L)
         val seconds = CMTimeGetSeconds(currentItem.duration)
-        return if (seconds.isNaN() || seconds.isInfinite()) 0L else (seconds * 1000).toLong()
+        val rawMs = if (seconds.isNaN() || seconds.isInfinite() || seconds <= 0.0) 0L else (seconds * 1000).toLong()
+        return resolveEffectiveDurationMs(rawMs)
     }
 
     actual fun getCurrentPositionMs(): Long {

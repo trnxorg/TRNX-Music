@@ -93,9 +93,8 @@ internal class VersionSearch(private val repository: MusicRepository, private va
         }
         fun youtube(label: String, fetch: suspend () -> List<YtmCatalog.YtmTrack>) {
             catalog(label) {
-                val candidates = fetch().filter { it.videoId != YtmCatalog.videoIdOf(track.id) }.map {
-                    YtmMatcher.Candidate(it.videoId, it.title, it.artistName, it.durationSec)
-                }
+                val current = YtmCatalog.videoIdOf(track.id)
+                val candidates = YtmMatcher.catalogCandidates(fetch()).filterNot { it.videoId == current }
                 YtmMatcher.pickRanked(query.title, track.artists.map { it.name }, 0, candidates, allowEdits = true)
                     .map { VersionRow(it.videoId, it.title, it.uploader, it.durationSec, label) }
             }

@@ -48,6 +48,8 @@ object CatalogNetwork {
     }
 
     val youtube get() = resolve { it.youtube.value }
+    // Same redirect-enabled external transport. Account headers are set only on individual API requests.
+    internal val images get() = resolve { it.youtube.value }
     val deezer get() = resolve { it.deezer.value }
     internal fun media(default: HttpClient) = resolve { if (it.proxy == null) default else it.media.value }
 

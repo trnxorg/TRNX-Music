@@ -5,6 +5,7 @@ package io.github.audiz.trnx
 
 import android.content.Context
 import io.github.audiz.fckcensor.YoutubeEngine
+import io.github.audiz.fckcensor.YoutubeVideoSearch
 import io.github.audiz.fckcensor.YoutubeFailure
 import io.github.audiz.fckcensor.YtmCatalog
 import io.github.audiz.fckcensor.YtmMatcher
@@ -113,24 +114,32 @@ class YoutubeBackend(private val context: Context) : YoutubeEngine {
         }
     }
 
-    override suspend fun search(query: String) = slots.withPermit {
-        withContext(Dispatchers.IO) {
-            val (spec, range) = YoutubeProtocol.searchSpec(query.trim(), 0)
-            val request = YoutubeDLRequest(spec).addOption("--flat-playlist")
-                .addOption("--skip-download").addOption("--dump-single-json")
-            if (spec.startsWith("ytsearch")) request.addOption("--playlist-items", "${range.first}:${range.last}")
-            val job = currentCoroutineContext()
-            val raw = JSONObject(execute(context, request, "search-${System.nanoTime()}", 32, { job.ensureActive() }))
-            val entries = raw.optJSONArray("entries") ?: JSONArray().put(raw)
-            (0 until entries.length()).mapNotNull { i ->
-                val item = entries.optJSONObject(i) ?: return@mapNotNull null
-                val track = runCatching { YoutubeProtocol.track(item) }.getOrNull() ?: return@mapNotNull null
-                if (track.optBoolean("live") || !track.optBoolean("available")) return@mapNotNull null
-                val id = track.getString("youtube_id")
-                YtmCatalog.YtmTrack(id, track.getString("title"), track.getString("artist"), null,
-                    track.optLong("duration_ms") / 1000, "https://i.ytimg.com/vi/$id/hqdefault.jpg",
-                    track.optString("album").takeIf { it.isNotBlank() })
-            }
+    override suspend fun search(query: String) = withContext(Dispatchers.IO) {
+        val text = query.trim()
+        val (spec, range) = YoutubeProtocol.searchSpec(text, 0)
+        if (spec.startsWith("ytsearch")) {
+            YoutubeVideoSearch.search(text) { searchWithDlp(spec, range) }
+        } else {
+            // An exact link must not become a free-text query.
+            searchWithDlp(spec, range)
+        }
+    }
+
+    private suspend fun searchWithDlp(spec: String, range: IntRange) = slots.withPermit {
+        val request = YoutubeDLRequest(spec).addOption("--flat-playlist")
+            .addOption("--skip-download").addOption("--dump-single-json")
+        if (spec.startsWith("ytsearch")) request.addOption("--playlist-items", "${range.first}:${range.last}")
+        val job = currentCoroutineContext()
+        val raw = JSONObject(execute(context, request, "search-${System.nanoTime()}", 32, { job.ensureActive() }))
+        val entries = raw.optJSONArray("entries") ?: JSONArray().put(raw)
+        (0 until entries.length()).mapNotNull { i ->
+            val item = entries.optJSONObject(i) ?: return@mapNotNull null
+            val track = runCatching { YoutubeProtocol.track(item) }.getOrNull() ?: return@mapNotNull null
+            if (track.optBoolean("live") || !track.optBoolean("available")) return@mapNotNull null
+            val id = track.getString("youtube_id")
+            YtmCatalog.YtmTrack(id, track.getString("title"), track.getString("artist"), null,
+                track.optLong("duration_ms") / 1000, "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                track.optString("album").takeIf { it.isNotBlank() })
         }
     }
 

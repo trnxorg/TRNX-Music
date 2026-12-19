@@ -6,6 +6,15 @@ import kotlin.test.*
 
 class MediaRangeValidationTest {
     @Test
+    fun coverProxyRoutingUsesTheActualHost() {
+        assertTrue(isExternalCover("https://i.ytimg.com/vi/test/cover.jpg"))
+        assertTrue(isExternalCover("https://i1.sndcdn.com/art.jpg"))
+        assertTrue(isExternalCover("https://e-cdns-images.dzcdn.net/a.jpg"))
+        assertFalse(isExternalCover("https://avatars.yandex.net/ytimg.com"))
+        assertFalse(isExternalCover("https://ytimg.com.example.org/cover"))
+    }
+
+    @Test
     fun deezerRangeValidationRejectsShiftedIgnoredAndShortChunks() {
         validateMediaRangeResponse(206, "bytes 1024-2047/9000", 1024, 2047, 1024)
         assertFailsWith<Exception> {

@@ -8,11 +8,17 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val BLOCK_SIZE = 512 * 1024L
 
+private const val FIRST_MIB = 1024L * 1024
+
 internal fun lateProbeOffset(size: Long?): Long? =
-    (1024L * 1024 + 1024).takeIf { size != null && size >= it + 1024 }
+    size?.takeIf { it > FIRST_MIB }?.let { minOf(FIRST_MIB + 1024L, it - 1L) }
+
+internal fun probeEnd(offset: Long, size: Long?): Long =
+    minOf(offset + 1023, size?.takeIf { it > 0L }?.minus(1L) ?: Long.MAX_VALUE)
 
 internal fun validLateProbe(status: Int, range: String?, offset: Long, size: Long?, read: Int): Boolean =
-    status == 206 && read > 0 && size != null && range == "bytes $offset-${offset + 1023}/$size"
+    status == 206 && read > 0 && size != null && offset in FIRST_MIB until size &&
+        range?.trim()?.equals("bytes $offset-${probeEnd(offset, size)}/$size", ignoreCase = true) == true
 
 private val youtubeId = Regex("[A-Za-z0-9_-]{11}")
 
@@ -31,11 +37,43 @@ private suspend fun <T> optional(timeout: Long, request: suspend () -> T): T? = 
     null
 }
 
-internal suspend fun fastYoutubeStream(
+/** Both maximum quality playback and downloads compare the same formats for one video. */
+private suspend fun audioCandidates(
+    direct: suspend () -> List<AudioStream>,
+    alternative: suspend () -> List<AudioStream>,
+): List<AudioStream> = coroutineScope {
+    val inner = async { optional(18_000, direct).orEmpty() }
+    val dlp = async { optional(22_000, alternative).orEmpty() }
+    (inner.await() + dlp.await()).sortedWith(youtubeQuality).distinctBy { it.url }
+}
+
+internal suspend fun playbackStream(
+    mode: YoutubePlayback,
     direct: suspend () -> AudioStream?,
-    fallback: suspend () -> List<AudioStream>,
-): AudioStream? = optional(5_000, direct)
-    ?: optional(22_000, fallback)?.minWithOrNull(youtubeQuality)
+    allDirect: suspend () -> List<AudioStream>,
+    alternative: suspend () -> List<AudioStream>,
+    verify: suspend (AudioStream) -> AudioStream?,
+): AudioStream? {
+    if (mode == YoutubePlayback.FAST) return optional(5_000, direct)
+    if (mode == YoutubePlayback.AUTO) optional(5_000, direct)?.let { return it }
+
+    // Only formats reported by yt-dlp still need a probe. The direct client already checked its URLs.
+    val verified = mutableSetOf<String>()
+    val streams = audioCandidates(
+        direct = {
+            if (mode == YoutubePlayback.QUALITY) allDirect().also { rows -> rows.forEach { verified.add(it.url) } }
+            else emptyList()
+        },
+        alternative = alternative,
+    )
+    var probes = 0
+    for (stream in streams) {
+        if (youtubeStreamHealth.rejected(stream.url)) continue
+        if (stream.url in verified) return stream
+        if (++probes <= 3) optional(4_000) { verify(stream) }?.let { return it }
+    }
+    return null
+}
 
 /** One exact video, multiple candidate encodings. Each retry starts with a fresh file. */
 class YoutubeDownload internal constructor(
@@ -46,18 +84,14 @@ class YoutubeDownload internal constructor(
     private val fetchRange: suspend (AudioStream, Long, Long) -> ByteArray,
 ) {
     suspend fun <T> save(consume: suspend (YoutubeAudioSource) -> T): T {
-        val candidates = coroutineScope {
-            val inner = async { optional(18_000, direct).orEmpty() }
-            val dlp = async { optional(22_000, alternative).orEmpty() }
-            (inner.await() + dlp.await()).sortedWith(youtubeQuality).distinctBy { it.url }
-        }
+        val candidates = audioCandidates(direct, alternative)
         var failure: Exception? = null
         val pending = ArrayDeque(candidates)
         val attempted = mutableSetOf<String>()
         var refreshed = false
         while (pending.isNotEmpty()) {
             val stream = pending.removeFirst()
-            if (!attempted.add(stream.url)) continue
+            if (!attempted.add(stream.url) || youtubeStreamHealth.rejected(stream.url)) continue
             val size = stream.contentLength?.takeIf { it > 0 } ?: optional(8_000) { sizeOf(stream.url) }
             if (size == null || size <= 0L) {
                 failure = IllegalStateException("Неизвестен размер аудиодорожки")
@@ -72,7 +106,9 @@ class YoutubeDownload internal constructor(
             } catch (e: YoutubeReadFailure) {
                 // Storage errors, cancellation and a changed version must never start another download.
                 failure = e
-                if (!refreshed && io.github.audiz.api.isCdnHttp403(e)) {
+                if (!io.github.audiz.api.isCdnHttp403(e)) continue
+                youtubeStreamHealth.reject(videoId, stream.url, stream.userAgent)
+                if (!refreshed) {
                     refreshed = true
                     // A renewed URL may refer to a different encoding. Restart the temporary
                     // file from zero, never append bytes from two different responses.
