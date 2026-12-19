@@ -35,7 +35,7 @@ class WaveRadioCacheTest {
         val cache = WaveRadioCache({ testScheduler.currentTime }, { generation }, { true })
         assertNull(cache.get("seed", null, { "id" }) { generation++; songs })
         val result = cache.get("seed", null, { "other" }) { songs }
-        assertEquals("other", result?.videoId)
+        assertEquals("other", result?.radioId)
         generation++
         assertNull(cache.get("seed", null, { null }) { error("Old session") })
     }

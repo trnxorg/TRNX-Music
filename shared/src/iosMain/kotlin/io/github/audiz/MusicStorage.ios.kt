@@ -12,12 +12,12 @@ import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.PersonalPlaylistItemData
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.PlaylistInfo
+import io.github.audiz.util.readIosAudioDurationMs
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.AVFoundation.*
-import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.*
 import platform.posix.memcpy
 
@@ -432,13 +432,7 @@ actual fun scanDownloadedTracks(basePath: String): List<FullTrackInfo> {
                 else -> "На диске (${ext.uppercase()})"
             }
 
-            val durationMs = try {
-                val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(fullPath), options = null)
-                val sec = CMTimeGetSeconds(asset.duration)
-                if (sec.isNaN() || sec.isInfinite()) 0L else (sec * 1000).toLong()
-            } catch (_: Throwable) {
-                0L
-            }
+            val durationMs = readIosAudioDurationMs(fullPath)
 
             foundTracks.add(
                 FullTrackInfo(
@@ -565,13 +559,7 @@ actual fun getTracksFromLocalPaths(paths: List<String>): List<FullTrackInfo> {
         }
         val isHQ = fullPath.contains("/HQ/", ignoreCase = true) || fullPath.endsWith("/HQ", ignoreCase = true)
         val albumQuality = if (isHQ) "Локальный (HQ)" else "Локальный"
-        val durationMs = try {
-            val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(fullPath), options = null)
-            val sec = CMTimeGetSeconds(asset.duration)
-            if (sec.isNaN() || sec.isInfinite()) 0L else (sec * 1000).toLong()
-        } catch (_: Throwable) {
-            0L
-        }
+        val durationMs = readIosAudioDurationMs(fullPath)
         foundTracks.add(
             FullTrackInfo(
                 id = "local:$fullPath",

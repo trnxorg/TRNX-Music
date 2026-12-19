@@ -24,12 +24,14 @@ class OurWaveRoutingTest {
     private fun engine(
         liked: List<FullTrackInfo> = listOf(favorite),
         local: suspend () -> List<FullTrackInfo> = { throw AssertionError("Unexpected library scan") },
+        backup: (suspend (FullTrackInfo) -> WaveRadio?)? = null,
         radio: suspend (FullTrackInfo) -> WaveRadio? = { throw AssertionError("Unexpected radio request") },
     ) = OurWaveEngine(
         getLikes = { liked.map { it.toLikedTrackEntry() } },
         getHistory = { emptyList() },
-        getArtistScores = { emptyMap() },
+        getArtistScores = { _, _ -> emptyMap() },
         radio = radio,
+        deezerRadio = backup,
         getDownloadedTracks = local,
         isTrackDisliked = { it.id == "hidden" },
         shouldSkipTrack = { it.id == "blocked" },
@@ -117,6 +119,21 @@ class OurWaveRoutingTest {
     fun filteredRadioFallsBackWithoutPlayingAHiddenTrack() = runTest {
         val wave = engine(local = { listOf(disk) }) { WaveRadio("origin", listOf(song("hidden"))) }
         assertEquals(listOf(disk), wave.generateBatch(listOf(OurWaveSeeds.DISCOVER)))
+    }
+
+    @Test
+    fun artistRadioIsAReserveAndNeverReplacesASpecificSong() = runTest {
+        val song = song("dz:193", "Discovery")
+        var requests = 0
+        val service: suspend (FullTrackInfo) -> WaveRadio = { requests++; WaveRadio("27", listOf(song)) }
+        val fallback = engine(backup = service) { null }
+        val result = fallback.generateBatchWithMeta(listOf(OurWaveSeeds.DISCOVER))
+        assertEquals(listOf(song), result.tracks)
+        assertEquals("dz:artist:27", result.trackOriginSeeds["dz:193"])
+        assertTrue(fallback.generateBatch(listOf(OurWaveSeeds.trackSeed(favorite.id)), favorite).isEmpty())
+        val direct = engine(backup = service) { WaveRadio("origin", listOf(newSong)) }
+        assertEquals(listOf(newSong), direct.generateBatch(listOf(OurWaveSeeds.DISCOVER)))
+        assertEquals(1, requests)
     }
 
     @Test

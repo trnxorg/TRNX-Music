@@ -3,6 +3,8 @@ package io.github.audiz.search
 import io.github.audiz.fckcensor.YtmCatalog
 import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.wave.resolveActiveWaveSource
+import io.github.audiz.wave.WaveEngineSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -12,11 +14,11 @@ class TrnxWaveCatalogTest {
     fun onlyPlayingLocalTrackInOnlineWaveSignalsFallback() {
         val online = listOf(io.github.audiz.wave.OurWaveSeeds.PERSONAL)
         val offline = listOf(io.github.audiz.wave.OurWaveSeeds.OFFLINE)
-        fun fallback(id: String) = io.github.audiz.wave.isOfflineWaveFallback(online, id)
-        assertEquals(false, fallback("ytm:0123456789a"))
-        assertEquals(true, fallback("local:/Music/Track.flac"))
-        assertEquals(false, fallback("dz:102"))
-        assertEquals(false, io.github.audiz.wave.isOfflineWaveFallback(offline, "local:/Music/Track.flac"))
+        assertEquals(WaveEngineSource.OUR, resolveActiveWaveSource(online, "ytm:0123456789a", null))
+        assertEquals(WaveEngineSource.OUR_OFFLINE, resolveActiveWaveSource(online, "local:/Music/Track.flac", null))
+        assertEquals(WaveEngineSource.OUR, resolveActiveWaveSource(online, "dz:102", null))
+        assertEquals(WaveEngineSource.OUR_DEEZER, resolveActiveWaveSource(online, "dz:102", "dz:artist:27"))
+        assertEquals(WaveEngineSource.OUR_OFFLINE, resolveActiveWaveSource(offline, "local:/Music/Track.flac", null))
     }
 
     private val seed = FullTrackInfo(id = "dz:123", title = "Get Lucky", durationMs = 369_000,

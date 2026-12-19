@@ -263,26 +263,35 @@ internal class RecentPlaybackHistory(
         return result
     }
 
-    /**
-     * Считает неявный интерес пользователя к артистам на основе недавних прослушиваний:
-     * дослушивания добавляют вес, ранние ручные скипы (< 20 сек при длительности > 45 сек) снижают.
-     */
-    fun artistImplicitScores(currentNowMs: Long = nowMs()): Map<String, Float> {
+    fun allEntriesSnapshot(): List<PlaybackHistoryEntry> = synchronized(lock) {
+        plays.toList()
+    }
+
+    fun artistImplicitScores(
+        currentNowMs: Long = nowMs(),
+        fatiguedTrackKeys: Set<String> = emptySet(),
+    ): Map<String, Float> {
         val snapshot = synchronized(lock) { plays.toList() }
         if (snapshot.isEmpty()) return emptyMap()
         val scores = HashMap<String, Float>()
         for (entry in snapshot) {
             if (entry.artist.isBlank()) continue
             val skipCutoffMs = minOf(60_000L, (entry.durationMs * 0.35).toLong().coerceAtLeast(15_000L))
+            val isInstantFlick = !entry.completed &&
+                entry.durationMs > 45_000L &&
+                entry.listenedMs in 1L until INSTANT_FLICK_MS
             val isEarlySkip = !entry.completed &&
                 entry.durationMs > 45_000L &&
                 (
-                    entry.listenedMs in 1L..skipCutoffMs ||
+                    entry.listenedMs in INSTANT_FLICK_MS..skipCutoffMs ||
                         (entry.listenedMs == 0L && entry.playedAt > 0L && currentNowMs - entry.playedAt >= DUPLICATE_WINDOW_MS)
                     )
+            val isFatiguedSkip = (isInstantFlick || isEarlySkip) && entry.key.isNotBlank() && entry.key in fatiguedTrackKeys
             val delta = when {
                 entry.completed || (entry.durationMs > 0L && entry.listenedMs >= entry.durationMs * 0.75) -> 0.5f
-                isEarlySkip -> -0.6f
+                isFatiguedSkip -> 0f
+                isInstantFlick -> -0.15f
+                isEarlySkip -> -0.45f
                 else -> 0.1f
             }
             val ageDays = ((currentNowMs - entry.playedAt).coerceAtLeast(0L) / 86_400_000f)
@@ -292,6 +301,11 @@ internal class RecentPlaybackHistory(
                 if (norm.isBlank()) continue
                 scores[norm] = (scores[norm] ?: 0f) + delta * recencyFactor
             }
+        }
+        // Ограничиваем долгосрочный диапазон, чтобы серия пролистываний под другое настроение
+        // не «убивала» любимых артистов навсегда (для текущего вайба есть OurWaveSessionMood).
+        for (entry in scores.entries) {
+            entry.setValue(entry.value.coerceIn(MIN_IMPLICIT_ARTIST_SCORE, MAX_IMPLICIT_ARTIST_SCORE))
         }
         return scores
     }
@@ -412,6 +426,9 @@ internal class RecentPlaybackHistory(
         const val MIN_TRACKS = 100
         const val MAX_TRACKS = 1_000
         private const val DUPLICATE_WINDOW_MS = 30_000L
+        private const val INSTANT_FLICK_MS = 2_500L
+        private const val MIN_IMPLICIT_ARTIST_SCORE = -2.5f
+        private const val MAX_IMPLICIT_ARTIST_SCORE = 5.0f
 
         private val compactJson = Json {
             ignoreUnknownKeys = true

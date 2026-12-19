@@ -115,6 +115,13 @@ fun LogsDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = io.github.audiz.wave.WaveDiagnostics.enabled,
+                        onCheckedChange = { io.github.audiz.wave.WaveDiagnostics.enabled = it },
+                    )
+                    Text("Записывать подбор «Нашей волны» до перезапуска", style = MaterialTheme.typography.bodySmall)
+                }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

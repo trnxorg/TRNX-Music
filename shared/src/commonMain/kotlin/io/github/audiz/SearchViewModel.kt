@@ -707,6 +707,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         onStoragePathUpdated = { _ ->
             viewModelScope.launch { playlistManager.hiddenRecommendationsStore.loadFromDisk() }
             viewModelScope.launch { artistSimilarityStore.loadFromDisk() }
+            viewModelScope.launch { trackPlayStatsStore.loadFromDisk() }
             viewModelScope.launch { trackLoudnessStore.loadFromDisk() }
             playlistManager.loadPersonalPlaylists()
             playlistManager.loadEditorialShowcase()
@@ -840,6 +841,23 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         viewModelScope.launch { store.loadFromDisk() }
     }
 
+    private val ourWaveTraceLogger = io.github.audiz.wave.OurWaveTraceLogger(
+        enabled = { io.github.audiz.wave.WaveDiagnostics.enabled },
+        scope = viewModelScope,
+        getMusicStoragePath = { settingsManager.musicStoragePath },
+    )
+
+    private val trackPlayStatsStore = io.github.audiz.player.TrackPlayStatsStore(
+        scope = viewModelScope,
+        getMusicStoragePath = { settingsManager.musicStoragePath },
+    ).also { store ->
+        viewModelScope.launch {
+            store.loadFromDisk()
+            recentPlaybackHistory.awaitLoaded()
+            store.bootstrapFromHistoryIfEmpty(recentPlaybackHistory.allEntriesSnapshot())
+        }
+    }
+
     private val trackLoudnessStore = io.github.audiz.player.TrackLoudnessStore(
         scope = viewModelScope,
         getMusicStoragePath = { settingsManager.musicStoragePath },
@@ -879,7 +897,14 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         io.github.audiz.wave.OurWaveEngine(
             getLikes = ::waveLikes,
             getHistory = ::waveHistory,
-            getArtistScores = { recentPlaybackHistory.artistImplicitScores(it) },
+            getArtistScores = recentPlaybackHistory::artistImplicitScores,
+            getStats = {
+                trackPlayStatsStore.awaitLoaded()
+                trackPlayStatsStore.snapshot()
+            },
+            allowRediscovery = waveCatalog::available,
+            deezerRadio = waveCatalog::deezerRadio,
+            onBatch = ourWaveTraceLogger::recordBatch,
             radio = waveCatalog::radio,
             radioUnavailable = waveCatalog::unavailableReason,
             getDownloadedTracks = {
@@ -926,7 +951,9 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         getMusicStoragePath = { settingsManager.musicStoragePath },
         ourWaveEngineProvider = { ourWaveEngine },
         onStationArtistsLoaded = { artists -> artistSimilarityStore.recordStationBatch(artists) },
-    )
+    ).also { manager ->
+        manager.attachOurWaveTraceLogger(ourWaveTraceLogger)
+    }
 
     val localMediaManager = LocalMediaManager()
 
@@ -1044,6 +1071,14 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
                 durationMs = playerDurationMs,
                 origin = playbackOrigin,
             )
+            trackPlayStatsStore.recordPlay(
+                trackId = trackId,
+                track = info,
+                title = playerTrackTitle,
+                artist = playerArtistName,
+                coverUri = resolvedCover,
+                durationMs = playerDurationMs,
+            )
             if (!resolvedCover.isNullOrBlank()) {
                 latestHistoryCoverUri = resolvedCover
             }
@@ -1051,6 +1086,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         },
         onPlaybackOutcome = { trackId, listenedMs, durationMs, completed ->
             recentPlaybackHistory.recordOutcome(trackId, listenedMs, durationMs, completed)
+            trackPlayStatsStore.recordOutcome(trackId, listenedMs, durationMs, completed)
         },
         onTrackStarted = { trackId, title, artist, cover, isWave, source ->
             if (source == TrackPlaySource.NEXT && isTracksListVisible && !isPreviewingTrackList) {
@@ -3572,6 +3608,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     override fun onCleared() {
         super.onCleared()
         artistSimilarityStore.close()
+        ourWaveTraceLogger.close()
+        trackPlayStatsStore.close()
         trackLoudnessStore.close()
         playbackManager.release()
     }

@@ -41,7 +41,7 @@ class WaveManagerTest {
         getAccessToken = { "" },
         ourWaveEngineProvider = {
             OurWaveEngine(
-                getLikes = { emptyList() }, getHistory = { emptyList() }, getArtistScores = { emptyMap() },
+                getLikes = { emptyList() }, getHistory = { emptyList() }, getArtistScores = { _, _ -> emptyMap() },
                 radio = { throw AssertionError("Unexpected network request") }, getDownloadedTracks = files,
                 isTrackDisliked = { false }, shouldSkipTrack = { false }, isRecentRepeat = { false },
                 nowMs = { 0L },
@@ -61,6 +61,27 @@ class WaveManagerTest {
         assertTrue(manager.isOurWaveActive)
         assertEquals(song, manager.currentWaveTrack)
         assertFalse(manager.isWaveLoading)
+    }
+
+    @Test
+    fun offlinePrefetchKeepsThePlayingSourceUntilTransition() = runBlocking {
+        val online = createDummyTrack("ytm:0123456789a", "Online")
+        val offline = createDummyTrack("local:/Music/B.flac", "On disk")
+        val manager = coroutineScope {
+            ourWave { listOf(offline) }.also {
+                it.restoreSession(LastPlaybackSession(
+                    type = LastPlaybackType.WAVE, waveTitle = "Для меня",
+                    waveSeeds = listOf(OurWaveSeeds.PERSONAL), lastTrackId = online.id, lastTrackInfo = online,
+                ))
+                it.playWaveTrack(0)
+            }
+        }
+        assertEquals(listOf(online.id, offline.id), manager.waveTracks.map { it.id })
+        assertFalse(manager.isWaveFallback)
+        manager.playWaveTrackDirect(offline)
+        assertTrue(manager.isWaveFallback)
+        manager.playWaveTrackDirect(online)
+        assertFalse(manager.isWaveFallback)
     }
 
     @Test

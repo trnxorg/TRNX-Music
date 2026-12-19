@@ -111,8 +111,9 @@ internal fun RecommendationGrid(
 @Composable
 private fun OurWaveRow(vm: SearchViewModel) {
     val presets = OurWaveSeeds.PRESETS.filter {
-        val source = if (OurWaveSeeds.OFFLINE in it.seeds) SearchSource.LOCAL else SearchSource.YOUTUBE_MUSIC
-        source in MusicServices.current
+        if (OurWaveSeeds.OFFLINE in it.seeds) SearchSource.LOCAL in MusicServices.current
+        else SearchSource.YOUTUBE_MUSIC in MusicServices.current ||
+            (SearchSource.DEEZER in MusicServices.current && io.github.audiz.fckcensor.DeezerGateway.isLoggedIn)
     }
     if (presets.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }

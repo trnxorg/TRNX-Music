@@ -69,7 +69,8 @@ data class PlayerUiState(
 
     val contextLabel: String
         get() = when {
-            isWave && isWaveFallback -> "Наша волна · Офлайн"
+            isWave && isWaveFallback -> if (waveSource == WaveEngineSource.OUR_OFFLINE) "Наша волна · Офлайн"
+                else "Наша волна · ${waveSource.badgeLabel}"
             isThematicWave -> waveCompactTitle?.takeIf { it.isNotBlank() } ?: waveTitle.orEmpty()
             isWave -> "Моя Волна"
             else -> "Сейчас играет"

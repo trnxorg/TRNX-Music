@@ -27,6 +27,7 @@ import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import io.github.audiz.stream.AudioResourceLoaderDelegate
 import io.github.audiz.stream.LocalStreamProxy
+import io.github.audiz.util.extractIosMp4DurationMs
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -151,7 +152,7 @@ actual class AudioPlayer actual constructor() {
 
     actual fun updateNearEndThreshold(thresholdMs: Long, expectedDurationMs: Long) {
         this.nearEndThresholdMs = thresholdMs
-        if (expectedDurationMs > 0L) {
+        if (expectedDurationMs > 0L && (this.expectedDurationMs <= 0L || expectedDurationMs <= (this.expectedDurationMs * 1.35).toLong())) {
             this.expectedDurationMs = expectedDurationMs
         }
     }
@@ -252,6 +253,7 @@ actual class AudioPlayer actual constructor() {
         newPlayer: AVPlayer,
         crossfadeMs: Long,
         newDelegate: AudioResourceLoaderDelegate? = null,
+        initialExpectedDurationMs: Long = 0L,
     ) {
         crossfadeJob?.cancel()
         // Быстрое переключение треков: если предыдущий кроссфейд ещё не завершился, прежний «затухающий»
@@ -265,7 +267,7 @@ actual class AudioPlayer actual constructor() {
         val outgoing = avPlayer
         val outgoingDelegate = currentResourceLoaderDelegate
         val canCrossfade = outgoing != null && outgoing !== newPlayer && crossfadeMs > 0L
-        expectedDurationMs = 0L
+        expectedDurationMs = initialExpectedDurationMs.coerceAtLeast(0L)
 
         if (canCrossfade && outgoing != null) {
             fadingTrackGain = activeTrackGain
@@ -452,6 +454,7 @@ actual class AudioPlayer actual constructor() {
         try {
             activateAudioSession()
             val resolvedPath = resolveIosLocalPath(filePath)
+            val mp4DurationMs = extractIosMp4DurationMs(resolvedPath)
             val url = NSURL.fileURLWithPath(resolvedPath)
             val playerItem = AVPlayerItem(uRL = url)
             attachItemObserver(playerItem)
@@ -463,7 +466,7 @@ actual class AudioPlayer actual constructor() {
                 newPlayer.volume = (volumeToGain(currentVolume) * activeTrackGain).coerceIn(0f, 1f)
             }
             newPlayer.play()
-            startIosCrossfade(newPlayer, crossfadeMs)
+            startIosCrossfade(newPlayer, crossfadeMs, initialExpectedDurationMs = mp4DurationMs)
             onPlaybackStartedListener?.invoke()
         } catch (e: CancellationException) {
             throw e

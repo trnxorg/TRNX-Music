@@ -150,6 +150,21 @@ object DeezerClient {
         return rows.mapNotNull { row -> runCatching { parse(row.jsonObject) }.getOrNull() }
     }
 
+    suspend fun artistRadio(artistId: Long, limit: Int = 20): List<DeezerTrack> {
+        if (artistId <= 0L) return emptyList()
+        val root = getJson("https://api.deezer.com/artist/$artistId/radio", limit.coerceIn(1, 40))
+        return parseRadio(root)
+    }
+
+    internal fun parseRadio(root: JsonObject?): List<DeezerTrack> =
+        (root?.get("data") as? JsonArray).orEmpty().mapNotNull { item ->
+            val obj = item as? JsonObject ?: return@mapNotNull null
+            runCatching {
+                if (obj["readable"]?.jsonPrimitive?.content == "false") null
+                else parseTrack(obj)?.takeIf { it.id > 0L && it.artistName.isNotBlank() }
+            }.getOrNull()
+        }.distinctBy { it.id }
+
     /** Топ-треки исполнителя (/artist/{id}/top). */
     suspend fun getArtistTopTracks(artistId: Long, limit: Int = 50): List<DeezerTrack> {
         val root = getJson("https://api.deezer.com/artist/$artistId/top", limit) ?: return emptyList()

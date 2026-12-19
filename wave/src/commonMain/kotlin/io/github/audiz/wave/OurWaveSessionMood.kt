@@ -75,6 +75,8 @@ class OurWaveSessionMood {
         private set
     var consecutiveMoodSkips: Int = 0
         private set
+    var generation: Long = 0L
+        private set
 
     val phase: WaveMoodPhase
         get() = if (moodConfidence >= LOCK_CONFIDENCE_THRESHOLD && weightedAnchors.isNotEmpty()) {
@@ -92,6 +94,7 @@ class OurWaveSessionMood {
     private val rejectedSeedIds = LinkedHashSet<String>()
 
     fun reset() {
+        generation++
         moodConfidence = 0f
         consecutiveMoodSkips = 0
         weightedAnchors.clear()
@@ -145,6 +148,7 @@ class OurWaveSessionMood {
                 applyPositiveVibe(track, liked = false, reason = "дослушивание «${track.title}»")
             }
             TrackListenVerdict.NEUTRAL -> {
+                generation++
                 decayAll(NEUTRAL_DECAY)
                 consecutiveMoodSkips = 0
                 moodConfidence = (moodConfidence + 0.12f).coerceAtMost(1.0f)
@@ -152,6 +156,7 @@ class OurWaveSessionMood {
                 SessionMoodAction()
             }
             TrackListenVerdict.SKIP_NOT_IN_MOOD -> {
+                generation++
                 // Порог смены настроения зависит от инерции текущего вайба до вычитания штрафа.
                 val requiredSkipsForShift = when {
                     moodConfidence >= STRONG_VIBE_CONFIDENCE -> 4
@@ -248,6 +253,7 @@ class OurWaveSessionMood {
     }
 
     private fun applyPositiveVibe(track: FullTrackInfo, liked: Boolean, reason: String): SessionMoodAction {
+        generation++
         val wasLocked = phase == WaveMoodPhase.LOCKED
         decayAll(STEP_DECAY)
         consecutiveMoodSkips = 0

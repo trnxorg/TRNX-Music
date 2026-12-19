@@ -180,4 +180,36 @@ class RecentPlaybackHistoryTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun capsLongTermNegativeImplicitPenaltyForRepeatedSkips() = runBlocking {
+        var now = 1_765_000_000_000L
+        val scope = CoroutineScope(coroutineContext + Job())
+        val history = RecentPlaybackHistory(
+            scope = scope,
+            read = { null },
+            write = {},
+            nowMs = { now },
+        )
+        try {
+            history.awaitLoaded()
+            repeat(40) { i ->
+                val track = FullTrackInfo(
+                    id = "yt:skip_$i",
+                    title = "Track $i",
+                    durationMs = 200_000L,
+                    artists = listOf(FullArtistInfo(0L, "Frequent Artist")),
+                )
+                history.record(track.id, track)
+                history.recordOutcome(track.id, listenedMs = 1_500L, durationMs = 200_000L, completed = false)
+                now += 60_000L
+            }
+            val score = history.artistImplicitScores(currentNowMs = now)["frequent artist"] ?: 0f
+            assertTrue(score < 0f)
+            assertTrue(score >= -2.5f, "Expected capped implicit score >= -2.5, got $score")
+        } finally {
+            history.close()
+            scope.cancel()
+        }
+    }
 }

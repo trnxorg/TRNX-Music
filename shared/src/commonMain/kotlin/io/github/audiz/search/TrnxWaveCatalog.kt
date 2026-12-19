@@ -3,6 +3,7 @@ package io.github.audiz.search
 import io.github.audiz.DispatcherIO
 import io.github.audiz.TrackLikeSource
 import io.github.audiz.fckcensor.DeezerGateway
+import io.github.audiz.fckcensor.DeezerClient
 import io.github.audiz.fckcensor.YtmCatalog
 import io.github.audiz.fckcensor.YtmDiscovery
 import io.github.audiz.fckcensor.YtmMatcher
@@ -55,6 +56,29 @@ internal class TrnxWaveCatalog(
         !youtubeEnabled -> "YouTube Music отключён"
         !ytmBackground.available -> "YouTube Music временно недоступен"
         else -> null
+    }
+
+    private val deezerEnabled get() = SearchSource.DEEZER in MusicServices.current && DeezerGateway.isLoggedIn
+    private val deezerCache = WaveRadioCache(::currentTimeMillis, { ytmBackground.generation }) { deezerEnabled }
+
+    suspend fun deezerRadio(seed: FullTrackInfo): WaveRadio? {
+        if (!deezerEnabled || !available(seed)) return null
+        val artist = seed.artists.firstOrNull()?.name?.trim().orEmpty()
+        if (artist.isEmpty() || artist.equals("Unknown Artist", true)) return null
+        val radio = withContext(DispatcherIO) {
+            deezerCache.get(
+                key = artist.lowercase(),
+                knownId = null,
+                resolve = {
+                    DeezerClient.searchArtists(artist, 3)
+                        .firstOrNull { it.id > 0 && artist.equals(it.name.trim(), true) }?.id?.toString()
+                },
+                load = { id -> DeezerClient.artistRadio(id.toLong()).map { it.toFullTrackInfo() } },
+            )
+        } ?: return null
+        if (!deezerEnabled || !available(seed)) return null
+        register(radio.tracks)
+        return radio
     }
 
     suspend fun radio(seed: FullTrackInfo): WaveRadio? {
