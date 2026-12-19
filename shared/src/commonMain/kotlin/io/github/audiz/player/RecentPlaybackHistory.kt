@@ -1,6 +1,15 @@
 package io.github.audiz.player
 
 import io.github.audiz.DispatcherIO
+import io.github.audiz.currentTimeMillis
+import io.github.audiz.likes.buildTrackTasteLookupKeys
+import io.github.audiz.likes.normalizeTrackTastePart
+import io.github.audiz.models.isLocalTrackId
+import io.github.audiz.publicationKey
+import io.github.audiz.models.FullAlbumInfo
+import io.github.audiz.models.FullArtistInfo
+import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.synchronized
 import io.github.audiz.util.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -8,20 +17,49 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 internal expect fun readRecentPlaybackHistory(): String?
 internal expect fun writeRecentPlaybackHistory(value: String)
 
-/** Keeps the last 1,000 playback starts in order, including multiple plays of the same track. */
+@Serializable
+data class PlaybackHistoryEntry(
+    val key: String,
+    val trackId: String,
+    val artist: String = "",
+    val title: String = "",
+    val version: String? = null,
+    val album: String? = null,
+    val year: Int? = null,
+    val genre: String? = null,
+    val coverUri: String? = null,
+    val durationMs: Long = 0L,
+    val listenedMs: Long = 0L,
+    val completed: Boolean = false,
+    val playedAt: Long = 0L,
+)
+
+@Serializable
+data class PlaybackHistorySnapshot(
+    val version: Int = 2,
+    val entries: List<PlaybackHistoryEntry> = emptyList(),
+)
+
+/**
+ * Хранит последние 1 000 подтверждённых запусков воспроизведения с метаданными,
+ * временем прослушивания и сигналами дослушивания/раннего скипа.
+ */
 internal class RecentPlaybackHistory(
     scope: CoroutineScope,
     private val read: () -> String? = ::readRecentPlaybackHistory,
     private val write: (String) -> Unit = ::writeRecentPlaybackHistory,
+    private val nowMs: () -> Long = ::currentTimeMillis,
 ) {
-    private val plays = ArrayDeque<String>()
-    private val lastPlayedAt = mutableMapOf<String, Long>()
+    private val lock = Any()
+    private val plays = ArrayDeque<PlaybackHistoryEntry>()
+    private val lastPlayedAt = HashMap<String, Long>()
+    private val lastPlayedByTasteKey = HashMap<String, Long>()
     private var playNumber = 0L
     private val loaded = CompletableDeferred<Unit>()
     private val pendingWrites = Channel<Unit>(Channel.CONFLATED)
@@ -31,7 +69,7 @@ internal class RecentPlaybackHistory(
         scope.launch {
             val saved = withContext(DispatcherIO) {
                 try {
-                    read()?.let { Json.decodeFromString<List<String>>(it) }.orEmpty()
+                    parseSavedEntries(read())
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -40,19 +78,22 @@ internal class RecentPlaybackHistory(
                 }
             }
             if (saved.isNotEmpty()) {
-                val earlyPlays = plays.toList()
-                plays.clear()
-                lastPlayedAt.clear()
-                playNumber = 0L
-                saved.takeLast(MAX_TRACKS).forEach(::append)
-                earlyPlays.forEach(::append)
+                synchronized(lock) {
+                    val earlyPlays = plays.toList()
+                    plays.clear()
+                    lastPlayedAt.clear()
+                    lastPlayedByTasteKey.clear()
+                    playNumber = 0L
+                    saved.takeLast(MAX_TRACKS).forEach(::appendEntryLocked)
+                    earlyPlays.forEach(::appendEntryLocked)
+                }
             }
             loaded.complete(Unit)
             for (signal in pendingWrites) {
-                val snapshot = plays.toList()
+                val snapshot = synchronized(lock) { PlaybackHistorySnapshot(entries = plays.toList()) }
                 withContext(DispatcherIO) {
                     try {
-                        write(Json.encodeToString(snapshot))
+                        write(compactJson.encodeToString(PlaybackHistorySnapshot.serializer(), snapshot))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -65,36 +106,240 @@ internal class RecentPlaybackHistory(
 
     suspend fun awaitLoaded() = loaded.await()
 
-    fun record(trackId: String) {
-        val id = canonicalId(trackId)
-        if (id.isBlank()) return
-        append(id)
+    fun close() {
+        pendingWrites.close()
+    }
+
+    fun record(
+        trackId: String,
+        track: FullTrackInfo? = null,
+        title: String = "",
+        artist: String = "",
+        coverUri: String? = null,
+        durationMs: Long = 0L,
+    ) {
+        val cleanId = canonicalId(trackId)
+        if (cleanId.isBlank()) return
+
+        val resolvedArtists = track?.artists?.map { it.name.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val resolvedArtist = artist.trim().ifBlank { resolvedArtists.joinToString(", ") }
+        val resolvedTitle = title.trim().ifBlank { track?.title?.trim().orEmpty() }
+        val resolvedVersion = track?.version?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedAlbum = track?.albums?.firstOrNull()?.title?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedYear = track?.albums?.firstOrNull()?.year?.takeIf { it > 0 }
+        val resolvedGenre = track?.albums?.firstOrNull()?.genre?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedCover = coverUri?.trim()?.takeIf { it.isNotEmpty() } ?: track?.coverUri?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedDuration = if (durationMs > 0L) durationMs else track?.durationMs?.coerceAtLeast(0L) ?: 0L
+        val tasteKey = primaryTasteKey(resolvedArtist, resolvedArtists, resolvedTitle, resolvedVersion) ?: cleanId
+
+        val entry = PlaybackHistoryEntry(
+            key = tasteKey,
+            trackId = cleanId,
+            artist = resolvedArtist,
+            title = resolvedTitle,
+            version = resolvedVersion,
+            album = resolvedAlbum,
+            year = resolvedYear,
+            genre = resolvedGenre,
+            coverUri = resolvedCover,
+            durationMs = resolvedDuration,
+            playedAt = nowMs(),
+        )
+        synchronized(lock) {
+            appendEntryLocked(entry)
+        }
         pendingWrites.trySend(Unit)
     }
 
-    fun wasPlayedRecently(trackId: String, limit: Int): Boolean {
-        val lastPlay = lastPlayedAt[canonicalId(trackId)] ?: return false
-        return playNumber - lastPlay < limit
+    fun recordOutcome(
+        trackId: String,
+        listenedMs: Long,
+        durationMs: Long = 0L,
+        completed: Boolean = false,
+    ) {
+        val cleanId = canonicalId(trackId)
+        if (cleanId.isBlank()) return
+        val changed = synchronized(lock) {
+            val targetIdx = plays.indexOfLast { it.trackId == cleanId || canonicalId(it.trackId) == cleanId }
+            if (targetIdx < 0) return@synchronized false
+            val current = plays[targetIdx]
+            val newDuration = if (durationMs > 0L) durationMs else current.durationMs
+            val safeListened = listenedMs.coerceAtLeast(current.listenedMs)
+            val newCompleted = current.completed || completed
+            if (safeListened == current.listenedMs && newDuration == current.durationMs && newCompleted == current.completed) {
+                return@synchronized false
+            }
+            plays[targetIdx] = current.copy(
+                durationMs = newDuration,
+                listenedMs = safeListened,
+                completed = newCompleted,
+            )
+            true
+        }
+        if (changed) {
+            pendingWrites.trySend(Unit)
+        }
     }
 
-    private fun append(id: String) {
+    fun wasPlayedRecently(trackId: String, limit: Int): Boolean = synchronized(lock) {
+        val lastPlay = lastPlayedAt[canonicalId(trackId)] ?: return@synchronized false
+        playNumber - lastPlay < limit
+    }
+
+    fun wasTrackPlayedRecently(track: FullTrackInfo, limit: Int): Boolean = synchronized(lock) {
+        val idMatched = listOfNotNull(track.id, track.realId).any { candidate ->
+            val lastPlay = lastPlayedAt[canonicalId(candidate)] ?: return@any false
+            playNumber - lastPlay < limit
+        }
+        if (idMatched) return@synchronized true
+        val artists = track.artists.map { it.name }
+        for (lookupKey in buildTrackTasteLookupKeys(artists.joinToString(", "), track.title, artists, track.version)) {
+            val lastPlay = lastPlayedByTasteKey[lookupKey]
+            if (lastPlay != null && playNumber - lastPlay < limit) {
+                return@synchronized true
+            }
+        }
+        false
+    }
+
+    fun latestCoverUri(): String? = synchronized(lock) {
+        for (i in plays.lastIndex downTo 0) {
+            val uri = plays[i].coverUri?.takeIf { it.isNotBlank() }
+            if (uri != null) return@synchronized uri
+        }
+        null
+    }
+
+    fun toUniqueTracksNewestFirst(): List<FullTrackInfo> {
+        val snapshot = synchronized(lock) { plays.toList() }
+        val seenKeys = HashSet<String>(snapshot.size)
+        val seenIds = HashSet<String>(snapshot.size)
+        val result = ArrayList<FullTrackInfo>(snapshot.size)
+        for (i in snapshot.lastIndex downTo 0) {
+            val entry = snapshot[i]
+            if (entry.title.isBlank()) continue
+            val dedupKey = entry.key.ifBlank { entry.trackId }
+            if (entry.trackId in seenIds || dedupKey in seenKeys) continue
+            seenIds.add(entry.trackId)
+            seenKeys.add(dedupKey)
+            val artistList = entry.artist.split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { FullArtistInfo(id = 0L, name = it) }
+            val albumList = if (!entry.album.isNullOrBlank() || entry.year != null || !entry.genre.isNullOrBlank()) {
+                listOf(FullAlbumInfo(id = 0L, title = entry.album.orEmpty(), year = entry.year, genre = entry.genre))
+            } else emptyList()
+            result.add(
+                FullTrackInfo(
+                    id = entry.trackId,
+                    title = entry.title,
+                    version = entry.version,
+                    available = true,
+                    durationMs = entry.durationMs,
+                    artists = artistList,
+                    albums = albumList,
+                    coverUri = entry.coverUri,
+                )
+            )
+        }
+        return result
+    }
+
+    /**
+     * Считает неявный интерес пользователя к артистам на основе недавних прослушиваний:
+     * дослушивания добавляют вес, ранние ручные скипы (< 20 сек при длительности > 45 сек) снижают.
+     */
+    fun artistImplicitScores(currentNowMs: Long = nowMs()): Map<String, Float> {
+        val snapshot = synchronized(lock) { plays.toList() }
+        if (snapshot.isEmpty()) return emptyMap()
+        val scores = HashMap<String, Float>()
+        for (entry in snapshot) {
+            if (entry.artist.isBlank()) continue
+            val delta = when {
+                entry.completed || (entry.durationMs > 0L && entry.listenedMs >= entry.durationMs * 0.75) -> 0.5f
+                entry.durationMs > 45_000L && entry.listenedMs in 1L..20_000L && !entry.completed -> -0.6f
+                else -> 0.1f
+            }
+            val ageDays = ((currentNowMs - entry.playedAt).coerceAtLeast(0L) / 86_400_000f)
+            val recencyFactor = if (entry.playedAt > 0L) 1f / (1f + ageDays / 30f) else 0.7f
+            for (rawArtist in entry.artist.split(",")) {
+                val norm = normalizeTrackTastePart(rawArtist)
+                if (norm.isBlank()) continue
+                scores[norm] = (scores[norm] ?: 0f) + delta * recencyFactor
+            }
+        }
+        return scores
+    }
+
+    private fun parseSavedEntries(raw: String?): List<PlaybackHistoryEntry> {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        return if (trimmed.startsWith("[")) {
+            compactJson.decodeFromString<List<String>>(trimmed).mapNotNull { id ->
+                val clean = canonicalId(id)
+                clean.takeIf { it.isNotEmpty() }?.let { PlaybackHistoryEntry(key = it, trackId = it) }
+            }
+        } else {
+            compactJson.decodeFromString(PlaybackHistorySnapshot.serializer(), trimmed).entries
+        }
+    }
+
+    private fun primaryTasteKey(
+        artist: String,
+        artists: List<String>,
+        title: String,
+        version: String?,
+    ): String? {
+        if (title.isBlank()) return null
+        return buildTrackTasteLookupKeys(artist, title, artists, version).firstOrNull()
+    }
+
+    private fun appendEntryLocked(entry: PlaybackHistoryEntry) {
+        val cleanId = canonicalId(entry.trackId)
+        if (cleanId.isBlank()) return
+        val normalizedEntry = if (entry.trackId == cleanId) entry else entry.copy(trackId = cleanId)
         if (plays.size == MAX_TRACKS) {
             val oldestPlay = playNumber - plays.size + 1
             val oldest = plays.removeFirst()
-            if (lastPlayedAt[oldest] == oldestPlay) lastPlayedAt.remove(oldest)
+            if (lastPlayedAt[oldest.trackId] == oldestPlay) {
+                lastPlayedAt.remove(oldest.trackId)
+            }
+            for (k in entryTasteKeys(oldest)) {
+                if (lastPlayedByTasteKey[k] == oldestPlay) {
+                    lastPlayedByTasteKey.remove(k)
+                }
+            }
         }
-        plays.addLast(id)
-        lastPlayedAt[id] = ++playNumber
+        plays.addLast(normalizedEntry)
+        val seq = ++playNumber
+        lastPlayedAt[cleanId] = seq
+        for (k in entryTasteKeys(normalizedEntry)) {
+            lastPlayedByTasteKey[k] = seq
+        }
+    }
+
+    private fun entryTasteKeys(entry: PlaybackHistoryEntry): List<String> {
+        if (entry.title.isBlank()) return emptyList()
+        val artists = entry.artist.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        return buildTrackTasteLookupKeys(entry.artist, entry.title, artists, entry.version)
     }
 
     private fun canonicalId(trackId: String): String {
         val id = trackId.trim()
-        val catalogId = id.removePrefix("local:").substringBefore(':').toLongOrNull()
-        return catalogId?.takeIf { it > 0 }?.toString() ?: id
+        if (id.isBlank()) return ""
+        // A saved file must remain playable from its path, even if its name contains an ID.
+        if (isLocalTrackId(id) && (id.contains('/') || id.contains('\\'))) return id
+        return id.publicationKey()
     }
 
     companion object {
         const val MIN_TRACKS = 100
         const val MAX_TRACKS = 1_000
+
+        private val compactJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = false
+            prettyPrint = false
+            isLenient = true
+        }
     }
 }

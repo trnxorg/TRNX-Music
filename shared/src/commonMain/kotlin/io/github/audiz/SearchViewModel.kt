@@ -611,22 +611,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
 
     fun toggleLikeTrack(track: FullTrackInfo) {
         val id = track.favoriteId() ?: return
-        val album = track.albums.firstOrNull()
-        val artist = track.artists.joinToString { it.name }
-        when (trackLikeSource(id)) {
-            TrackLikeSource.DEEZER -> DeezerLikesStore.toggleTrack(DeezerLikesStore.DzTrack(
-                id = DeezerClient.deezerIdOf(id) ?: return, title = track.title, artist = artist,
-                durationMs = track.durationMs, coverUrl = track.coverUri, albumTitle = album?.title,
-            ))
-            TrackLikeSource.YOUTUBE -> YtmLikesStore.toggleTrack(YtmLikesStore.YtTrack(
-                videoId = YtmCatalog.videoIdOf(id) ?: return, title = track.title, artist = artist,
-                durationMs = track.durationMs, coverUrl = track.coverUri, albumTitle = album?.title,
-            ))
-            TrackLikeSource.SOUNDCLOUD -> CloudLikes.toggle(track.copy(id = id))
-            TrackLikeSource.SPOTIFY -> spotifyLikes.toggle(track)
-            TrackLikeSource.YANDEX -> playlistManager.toggleLike(id, album?.id)
-            null -> return
-        }
+        likes.toggleLikeTrack(track)
         val playing = playerTrackId ?: currentWaveTrack?.id
         if (trackLikeSource(playing) == trackLikeSource(id) && PlaybackQueueManager.isSameTrack(track, playing)) {
             playbackManager.systemMediaControls.updateLikedState(isTrackFavorite(id, playlistManager::isTrackLiked))
@@ -684,6 +669,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             getCurrentOpenUserPlaylist = { currentOpenUserPlaylist },
             isTracksListVisible = { isTracksListVisible },
             getDisplayedCoordinator = { trackListCoordinator },
+            onToggleLike = ::toggleLikeTrack,
+            isLiked = { likes.isLiked(it) },
             onRemoveTrackFromYandexPlaylist = { playlist, track -> removeTrackFromYandexPlaylist(playlist, track) },
             onPlayNextTrack = { source -> playNextTrack(source = source) },
         )
@@ -833,16 +820,13 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         },
         isRecentRepeat = { track ->
             val limit = waveLoopHistoryLimit
-            waveLoopProtectionEnabled && (
-                recentPlaybackHistory.wasPlayedRecently(track.id, limit) ||
-                    track.realId?.let { recentPlaybackHistory.wasPlayedRecently(it, limit) } == true
-            )
+            waveLoopProtectionEnabled && recentPlaybackHistory.wasTrackPlayedRecently(track, limit)
         },
         awaitRecentHistory = {
             waveLoopSettingLoaded.await()
             recentPlaybackHistory.awaitLoaded()
         },
-        onTrackLiked = { trackId -> playlistManager.likedTrackIds.add(trackId.removePrefix("local:").substringBefore(":")) },
+        onTrackLiked = { trackId -> playlistManager.likedTrackIds.add(trackId.publicationKey()) },
         onError = { playbackErrorEvents.trySend(it) },
         getMusicStoragePath = { settingsManager.musicStoragePath }
     )
@@ -944,8 +928,24 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         isRecordToDisk = { downloadManager.isRecordToDiskActive },
         onTrackSavedToDisk = { downloadManager.incrementDownloadVersion() },
         onPlaybackConfirmed = { trackId ->
-            recentPlaybackHistory.record(trackId)
+            val info = playbackManager.findTrackInfo(trackId)?.takeIf { PlaybackQueueManager.isSameTrack(it, trackId) }
+            val resolvedCover = info?.coverUri?.takeIf { it.isNotBlank() }
+                ?: playerCoverUri?.takeIf { it.isNotBlank() }
+            recentPlaybackHistory.record(
+                trackId = trackId,
+                track = info,
+                title = playerTrackTitle,
+                artist = playerArtistName,
+                coverUri = resolvedCover,
+                durationMs = playerDurationMs,
+            )
+            if (!resolvedCover.isNullOrBlank()) {
+                latestHistoryCoverUri = resolvedCover
+            }
             extendFlowIfNeeded(trackId)
+        },
+        onPlaybackOutcome = { trackId, listenedMs, durationMs, completed ->
+            recentPlaybackHistory.recordOutcome(trackId, listenedMs, durationMs, completed)
         },
         onTrackStarted = { trackId, title, artist, cover, isWave, source ->
             if (source == TrackPlaySource.NEXT && isTracksListVisible && !isPreviewingTrackList) {
@@ -1009,7 +1009,14 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
                     errorMessage = it
                     if (it != null) queueScrollRequest = null
                 }
-            }
+            },
+            getLocalHistoryTracks = {
+                recentPlaybackHistory.awaitLoaded()
+                val history = recentPlaybackHistory.toUniqueTracksNewestFirst()
+                registerCatalogTracks(history.filter { io.github.audiz.external.isExternalTrackId(it.id) })
+                history
+            },
+            getAccessToken = { settingsManager.currentAccessToken },
         )
         // Восстановление Deezer-сессий после перезапуска: исполнитель "dz:…"
         // и альбомы с отрицательным id не умеет грузить стандартный restore.
@@ -1259,7 +1266,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             isNextLoading = isNextTrackLoading,
             isPrevLoading = isPrevTrackLoading,
             isPlayLoading = isPlayTrackLoading,
-            isFavorite = !isLocal && isCurrentTrackLiked,
+            isFavorite = isCurrentTrackLiked,
             isDisliked = !isLocal && isCurrentTrackDisliked,
             isLocalTrack = isLocal,
             canSaveTrack = trackId != null && !isLocal,
@@ -2001,39 +2008,10 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             )
         } + CloudLikes.albums + favoriteAlbums
 
-    /** Вкладка «Треки»: Deezer-лайки как FullTrackInfo (id "dz:…"), идут первыми. */
-    val deezerLikedFullTracks: List<FullTrackInfo>
-        get() = DeezerLikesStore.tracks.map { t ->
-            FullTrackInfo(
-                id = "dz:${t.id}",
-                title = t.title,
-                durationMs = t.durationMs,
-                artists = listOf(FullArtistInfo(id = 0, name = t.artist)),
-                albums = t.albumTitle?.takeIf { it.isNotBlank() }
-                    ?.let { listOf(FullAlbumInfo(id = 0, title = it)) }
-                    ?: emptyList(),
-                coverUri = t.coverUrl,
-            )
-        }
-
-    /** Лайки YouTube Music как FullTrackInfo (id "ytm:…"), сразу после Deezer. */
-    val ytmLikedFullTracks: List<FullTrackInfo>
-        get() = YtmLikesStore.tracks.map { t ->
-            FullTrackInfo(
-                id = "${io.github.audiz.fckcensor.YtmCatalog.TRACK_ID_PREFIX}${t.videoId}",
-                title = t.title,
-                durationMs = t.durationMs,
-                artists = listOf(FullArtistInfo(id = 0, name = t.artist)),
-                albums = t.albumTitle?.takeIf { it.isNotBlank() }
-                    ?.let { listOf(FullAlbumInfo(id = 0, title = it)) }
-                    ?: emptyList(),
-                coverUri = t.coverUrl,
-            )
-        }
-
-    val catalogLikedFullTracks by derivedStateOf {
-        combineFavorites(deezerLikedFullTracks, ytmLikedFullTracks, CloudLikes.tracks)
+    private val likes by lazy {
+        io.github.audiz.likes.LikedTracksStore(playlistManager::isTrackLiked, playlistManager::toggleLike)
     }
+    val catalogLikedFullTracks get() = likes.catalogLikedFullTracks
 
     /** Лайк/анлайк исполнителя из объединённой вкладки: маркеры каталогов → локальные сторы, иначе Яндекс. */
     fun toggleArtistLikeMixed(artist: FullArtistInfo) {
@@ -2794,8 +2772,13 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         private set
 
     fun refreshLatestHistoryCover() {
-        if (currentAccessToken.isBlank()) return
         launchSafe {
+            recentPlaybackHistory.awaitLoaded()
+            val localCover = recentPlaybackHistory.latestCoverUri()
+            if (!localCover.isNullOrBlank()) {
+                latestHistoryCoverUri = localCover
+            }
+            if (currentAccessToken.isBlank()) return@launchSafe
             val cover = withContext(DispatcherIO) {
                 try {
                     repository.getLatestHistoryCoverUri()
@@ -2805,7 +2788,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
                     null
                 }
             }
-            if (!cover.isNullOrBlank()) {
+            if (!cover.isNullOrBlank() && latestHistoryCoverUri.isNullOrBlank()) {
                 latestHistoryCoverUri = cover
             }
         }

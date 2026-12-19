@@ -2,6 +2,7 @@ package io.github.audiz.player
 
 import io.github.audiz.DispatcherIO
 import io.github.audiz.TrackPlaySource
+import io.github.audiz.yandexPlaylistId
 import io.github.audiz.download.DownloadManager
 import io.github.audiz.localFileExists
 import io.github.audiz.models.FullTrackInfo
@@ -32,6 +33,8 @@ internal class PlayerTrackRemovalCoordinator(
     private val isTracksListVisible: () -> Boolean,
     private val getDisplayedCoordinator: () -> TrackListCoordinator,
     private val onRemoveTrackFromYandexPlaylist: (PlaylistInfo, FullTrackInfo) -> Job?,
+    private val isLiked: (FullTrackInfo) -> Boolean,
+    private val onToggleLike: (FullTrackInfo) -> Unit,
     private val onPlayNextTrack: (TrackPlaySource) -> Unit,
 ) {
     suspend fun prepare(track: FullTrackInfo): PlayerTrackRemoval {
@@ -48,13 +51,11 @@ internal class PlayerTrackRemovalCoordinator(
                     .filter { it.isNotBlank() }
                     .distinct()
                     .firstNotNullOfOrNull { artist ->
-                        localTrackResolver.getDownloadedTrackPath(artist, track.title)
+                        localTrackResolver.getDownloadedTrackPath(artist, track.title, track.version, track.id)
                     }
         }
         val localTrackPaths = setOfNotNull(track.id, track.realId?.takeIf { it.isNotBlank() }, filePath)
-        val recommendationTrackId = sequenceOf(track.id, track.realId)
-            .filterNotNull()
-            .firstOrNull { it.substringBefore(':').toLongOrNull()?.let { id -> id > 0 } == true }
+        val recommendationTrackId = track.yandexPlaylistId()
         val displayedCoordinator = getDisplayedCoordinator()
         val displayedUserPlaylist = getCurrentOpenUserPlaylist()?.takeIf {
             isTracksListVisible() && displayedCoordinator.loadedTracks.any { item ->
@@ -72,7 +73,8 @@ internal class PlayerTrackRemovalCoordinator(
                 (yandexPlaylists + displayedUserPlaylist).distinctBy { it.uid to it.kind }
             } else yandexPlaylists,
             recommendationTrackId = recommendationTrackId,
-            isHiddenFromRecommendations = playlistManager.isTrackDisliked(recommendationTrackId)
+            isHiddenFromRecommendations = playlistManager.isTrackDisliked(recommendationTrackId),
+            isLiked = isLiked(track),
         )
     }
 
@@ -104,17 +106,27 @@ internal class PlayerTrackRemovalCoordinator(
             }
         }
 
+        val isStillCurrent = PlaybackQueueManager.isSameTrack(track, getPlayerTrackId() ?: getCurrentWaveTrackId())
+        if (selection.removeLike && target.isLiked && isLiked(track)) {
+            onToggleLike(track)
+            if (target.recommendationTrackId != null && playbackSessionManager.currentSession?.type == LastPlaybackType.YANDEX_LIKES) {
+                trackListNavigation.active.removeTrack(track.id)
+            }
+            if (target.recommendationTrackId != null && trackListNavigation.previewSession?.type == LastPlaybackType.YANDEX_LIKES) {
+                getDisplayedCoordinator().removeTrack(track.id)
+            }
+        }
+
         val recommendationId = target.recommendationTrackId
         if (selection.changeRecommendations && recommendationId != null &&
             playlistManager.isTrackDisliked(recommendationId) == target.isHiddenFromRecommendations
         ) {
-            val isStillCurrent = PlaybackQueueManager.isSameTrack(track, getPlayerTrackId() ?: getCurrentWaveTrackId())
             playlistManager.toggleDislike(recommendationId, track.albums.firstOrNull()?.id) {
                 if (fileToDelete == null && isStillCurrent) onPlayNextTrack(TrackPlaySource.PLAY)
             }
-            if (isStillCurrent) {
-                playbackManager.systemMediaControls.updateLikedState(playlistManager.isTrackLiked(recommendationId))
-            }
+        }
+        if (isStillCurrent && (selection.removeLike || selection.changeRecommendations)) {
+            playbackManager.systemMediaControls.updateLikedState(isLiked(track))
         }
 
         if (fileToDelete != null) {

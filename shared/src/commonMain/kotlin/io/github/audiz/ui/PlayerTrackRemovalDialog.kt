@@ -87,6 +87,14 @@ internal fun PlayerTrackRemovalDialog(
                             enabled = canChangeRecommendations,
                             onCheckedChange = { selection = selection.copy(changeRecommendations = it) }
                         )
+                        if (target.isLiked) {
+                            RemovalOption(
+                                label = "Убрать лайк",
+                                checked = selection.removeLike,
+                                enabled = true,
+                                onCheckedChange = { selection = selection.copy(removeLike = it) },
+                            )
+                        }
                     }
                 }
             }

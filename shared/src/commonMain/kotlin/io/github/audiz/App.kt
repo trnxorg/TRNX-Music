@@ -619,7 +619,7 @@ fun App() {
                                                 pinnedHomeSecondaryCoverUri = searchViewModel.pinnedHomeSecondaryCoverUri,
                                                 latestHistoryCoverUri = searchViewModel.latestHistoryCoverUri,
                                                 musicStoragePath = searchViewModel.musicStoragePath,
-                                                likedTracksCount = searchViewModel.likedTrackIds.size,
+                                                likedTracksCount = searchViewModel.likedTrackIds.size + searchViewModel.favoriteCatalogCount,
                                                 playerTrackId = searchViewModel.playerTrackId,
                                                 playerIsPlaying = searchViewModel.playerIsPlaying,
                                                 playerIsPaused = searchViewModel.playerIsPaused,

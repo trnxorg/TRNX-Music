@@ -44,4 +44,9 @@ class FragmentedAudioDurationTest {
     fun missingTimestampOnTheFinalFragmentMustNotTruncateAudio() {
         assertEquals(3200L, duration(header + fragment(0, 100) + fragment(null, 50)))
     }
+
+    @Test
+    fun restartedTimestampsKeepAllFragments() {
+        assertEquals(3200L, duration(header + fragment(0, 100) + fragment(0, 50)))
+    }
 }

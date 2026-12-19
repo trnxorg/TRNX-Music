@@ -27,6 +27,7 @@ import io.github.audiz.models.ChartCollection
 import io.github.audiz.models.EditorialShowcaseData
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.publicationKey
+import io.github.audiz.publicationKey
 import io.github.audiz.yandexPlaylistId
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.NewReleaseAlbum
@@ -926,9 +927,9 @@ class PlaylistManager(
 
     fun isTrackLiked(trackId: String?): Boolean {
         if (trackId.isNullOrBlank()) return false
-        val clean = trackId.removePrefix("local:").substringBefore(":")
+        val clean = trackId.publicationKey()
         if (likedTrackIds.contains(clean) || likedTrackIds.contains(trackId)) return true
-        val matched = likedTrackIds.firstOrNull { it.removePrefix("local:").substringBefore(":") == clean }
+        val matched = likedTrackIds.firstOrNull { it.publicationKey() == clean }
         if (matched != null) {
             likedTrackIds.add(clean)
             return true
@@ -938,9 +939,9 @@ class PlaylistManager(
 
     fun isTrackDisliked(trackId: String?): Boolean {
         if (trackId.isNullOrBlank()) return false
-        val clean = trackId.removePrefix("local:").substringBefore(":")
+        val clean = trackId.publicationKey()
         if (dislikedTrackIds.contains(clean) || dislikedTrackIds.contains(trackId)) return true
-        val matched = dislikedTrackIds.firstOrNull { it.removePrefix("local:").substringBefore(":") == clean }
+        val matched = dislikedTrackIds.firstOrNull { it.publicationKey() == clean }
         if (matched != null) {
             dislikedTrackIds.add(clean)
             return true
@@ -949,15 +950,16 @@ class PlaylistManager(
     }
 
     fun syncLikedTrackIds() {
-        if (getAccessToken().isBlank()) return
+        val accessToken = getAccessToken().takeIf { it.isNotBlank() } ?: return
         launchSafe {
             try {
                 val ids = withContext(DispatcherIO) {
                     val uuid = repository.getLikesPlaylistUuid()
                     repository.getPlaylistTrackIdsByUuid(uuid)
                 }
+                if (getAccessToken() != accessToken) return@launchSafe
                 likedTrackIds.clear()
-                likedTrackIds.addAll(ids.map { it.removePrefix("local:").substringBefore(":") })
+                likedTrackIds.addAll(ids.map { it.publicationKey() })
                 AppLogger.d("PlaylistManager", "Синхронизировано ${likedTrackIds.size} лайкнутых треков")
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
@@ -970,7 +972,7 @@ class PlaylistManager(
      * Переключить лайк для трека (оптимистичное обновление + запрос на сервер)
      */
     fun toggleLike(trackId: String, albumId: Long? = null) {
-        val cleanTrackId = trackId.removePrefix("local:").substringBefore(":")
+        val cleanTrackId = trackId.publicationKey()
         val parsedAlbumId = trackId.removePrefix("local:").substringAfter(":", "").toLongOrNull()
         val finalAlbumId = albumId ?: parsedAlbumId
         val trackKey = if (finalAlbumId != null && finalAlbumId > 0) "$cleanTrackId:$finalAlbumId" else cleanTrackId
@@ -981,7 +983,7 @@ class PlaylistManager(
         if (wasLiked) {
             likedTrackIds.remove(cleanTrackId)
             likedTrackIds.remove(trackId)
-            val legacy = likedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+            val legacy = likedTrackIds.filter { it.publicationKey() == cleanTrackId }
             likedTrackIds.removeAll(legacy)
             AppLogger.d("PlaylistManager", "Трек $cleanTrackId удален из лайков (локально)")
         } else {
@@ -990,7 +992,7 @@ class PlaylistManager(
             if (wasDisliked) {
                 dislikedTrackIds.remove(cleanTrackId)
                 dislikedTrackIds.remove(trackId)
-                val legacyDislikes = dislikedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+                val legacyDislikes = dislikedTrackIds.filter { it.publicationKey() == cleanTrackId }
                 dislikedTrackIds.removeAll(legacyDislikes)
                 AppLogger.d("PlaylistManager", "Трек $cleanTrackId удален из дизлайков из-за лайка")
             }
@@ -1015,7 +1017,7 @@ class PlaylistManager(
                 if (!success) {
                     likedTrackIds.remove(cleanTrackId)
                     likedTrackIds.remove(trackId)
-                    val legacy = likedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+                    val legacy = likedTrackIds.filter { it.publicationKey() == cleanTrackId }
                     likedTrackIds.removeAll(legacy)
                     if (wasDisliked) {
                         dislikedTrackIds.add(cleanTrackId)
@@ -1032,7 +1034,7 @@ class PlaylistManager(
      * Переключить дизлайк для трека (оптимистичное обновление + запрос на сервер)
      */
     fun toggleDislike(trackId: String, albumId: Long? = null, onDisliked: (() -> Unit)? = null) {
-        val cleanTrackId = trackId.removePrefix("local:").substringBefore(":")
+        val cleanTrackId = trackId.publicationKey()
         val parsedAlbumId = trackId.removePrefix("local:").substringAfter(":", "").toLongOrNull()
         val finalAlbumId = albumId ?: parsedAlbumId
         val trackKey = if (finalAlbumId != null && finalAlbumId > 0) "$cleanTrackId:$finalAlbumId" else cleanTrackId
@@ -1043,7 +1045,7 @@ class PlaylistManager(
         if (wasDisliked) {
             dislikedTrackIds.remove(cleanTrackId)
             dislikedTrackIds.remove(trackId)
-            val legacy = dislikedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+            val legacy = dislikedTrackIds.filter { it.publicationKey() == cleanTrackId }
             dislikedTrackIds.removeAll(legacy)
             AppLogger.d("PlaylistManager", "Трек $cleanTrackId удален из дизлайков (локально)")
         } else {
@@ -1052,7 +1054,7 @@ class PlaylistManager(
             if (wasLiked) {
                 likedTrackIds.remove(cleanTrackId)
                 likedTrackIds.remove(trackId)
-                val legacyLikes = likedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+                val legacyLikes = likedTrackIds.filter { it.publicationKey() == cleanTrackId }
                 likedTrackIds.removeAll(legacyLikes)
                 AppLogger.d("PlaylistManager", "Трек $cleanTrackId удален из лайков из-за дизлайка")
             }
@@ -1076,7 +1078,7 @@ class PlaylistManager(
                     if (!success) {
                         dislikedTrackIds.remove(cleanTrackId)
                         dislikedTrackIds.remove(trackId)
-                        val legacy = dislikedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+                        val legacy = dislikedTrackIds.filter { it.publicationKey() == cleanTrackId }
                         dislikedTrackIds.removeAll(legacy)
                         if (wasLiked) {
                             likedTrackIds.add(cleanTrackId)
@@ -1098,7 +1100,7 @@ class PlaylistManager(
      * Всегда поставить дизлайк треку (если еще не стоит) и вызвать onDisliked (например, переключение на следующий)
      */
     fun dislikeTrack(trackId: String, albumId: Long? = null, onDisliked: (() -> Unit)? = null) {
-        val cleanTrackId = trackId.removePrefix("local:").substringBefore(":")
+        val cleanTrackId = trackId.publicationKey()
         val finalAlbumId = albumId ?: trackId.removePrefix("local:").substringAfter(":", "").toLongOrNull()
         val trackKey = if (finalAlbumId != null && finalAlbumId > 0) "$cleanTrackId:$finalAlbumId" else cleanTrackId
 
@@ -1111,7 +1113,7 @@ class PlaylistManager(
             if (wasLiked) {
                 likedTrackIds.remove(cleanTrackId)
                 likedTrackIds.remove(trackId)
-                val legacyLikes = likedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+                val legacyLikes = likedTrackIds.filter { it.publicationKey() == cleanTrackId }
                 likedTrackIds.removeAll(legacyLikes)
             }
 
@@ -1124,7 +1126,7 @@ class PlaylistManager(
                     if (!success) {
                         dislikedTrackIds.remove(cleanTrackId)
                         dislikedTrackIds.remove(trackId)
-                        val legacy = dislikedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+                        val legacy = dislikedTrackIds.filter { it.publicationKey() == cleanTrackId }
                         dislikedTrackIds.removeAll(legacy)
                         if (wasLiked) {
                             likedTrackIds.add(cleanTrackId)

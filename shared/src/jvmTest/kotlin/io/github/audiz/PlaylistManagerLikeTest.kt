@@ -317,4 +317,17 @@ class PlaylistManagerLikeTest {
         assertTrue(secondCallbackCalled, "onDisliked callback must be invoked again")
         assertTrue(manager.isTrackDisliked(trackId), "Track must remain disliked")
     }
+
+    @Test
+    fun serviceIdsNeverCollapseToACommonPrefix() {
+        val manager = createPlaylistManager()
+        manager.toggleLike("yt:vid_alpha")
+        assertTrue(manager.isTrackLiked("ytm:vid_alpha"))
+        assertFalse(manager.isTrackLiked("yt:vid_beta"))
+        assertFalse(manager.isTrackLiked("yt:artist:vid_alpha"))
+        manager.toggleLike("ytm:vid_alpha")
+        assertFalse(manager.isTrackLiked("yt:vid_alpha"))
+        manager.toggleLike("spotify:track:0VjIjW4GlUZAMYd2vXMi3b")
+        assertFalse(manager.isTrackLiked("spotify:track:1VjIjW4GlUZAMYd2vXMi3b"))
+    }
 }

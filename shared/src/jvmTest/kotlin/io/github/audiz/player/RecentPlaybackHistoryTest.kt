@@ -1,5 +1,7 @@
 package io.github.audiz.player
 
+import io.github.audiz.models.FullArtistInfo
+import io.github.audiz.models.FullTrackInfo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -40,11 +42,103 @@ class RecentPlaybackHistoryTest {
             assertTrue(history.wasPlayedRecently("1000:55", 100))
             assertTrue(history.wasPlayedRecently("/music/my track.flac", 100))
 
-            val persisted = Json.decodeFromString<List<String>>(withTimeout(5_000) { written.await() })
-            assertEquals(1_000, persisted.size)
-            assertEquals("3", persisted.first())
-            assertEquals(listOf("1", "1000", "/music/my track.flac"), persisted.takeLast(3))
+            val snapshot = Json { ignoreUnknownKeys = true }
+                .decodeFromString(PlaybackHistorySnapshot.serializer(), withTimeout(5_000) { written.await() })
+            assertEquals(1_000, snapshot.entries.size)
+            assertEquals("3", snapshot.entries.first().trackId)
+            assertEquals(listOf("1", "1000", "/music/my track.flac"), snapshot.entries.takeLast(3).map { it.trackId })
         } finally {
+            history.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun tracksRichMetadataOutcomesAndCrossSourceDeduplication() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val history = RecentPlaybackHistory(
+            scope,
+            read = { null },
+            write = {},
+            nowMs = { 1_765_000_000_000L },
+        )
+        try {
+            withTimeout(5_000) { history.awaitLoaded() }
+            val ytTrack = FullTrackInfo(
+                id = "yt:abc123",
+                title = "Nightfall",
+                artists = listOf(FullArtistInfo(0L, "Artist One")),
+                durationMs = 200_000L,
+                coverUri = "https://img/one.jpg",
+            )
+            val localSkipped = FullTrackInfo(
+                id = "local:/music/Skip Artist — Boring Song.m4a",
+                title = "Boring Song",
+                artists = listOf(FullArtistInfo(0L, "Skip Artist")),
+                durationMs = 180_000L,
+            )
+
+            history.record(ytTrack.id, ytTrack)
+            history.recordOutcome(ytTrack.id, listenedMs = 195_000L, durationMs = 200_000L, completed = true)
+
+            history.record(localSkipped.id, localSkipped)
+            history.recordOutcome(localSkipped.id, listenedMs = 8_000L, durationMs = 180_000L, completed = false)
+
+            history.record(ytTrack.id, ytTrack)
+
+            val yandexSameAsYt = FullTrackInfo(
+                id = "555666",
+                title = "Nightfall",
+                artists = listOf(FullArtistInfo(1L, "Artist One")),
+            )
+            assertTrue(history.wasTrackPlayedRecently(yandexSameAsYt, 5))
+
+            val uniqueList = history.toUniqueTracksNewestFirst()
+            assertEquals(listOf("ytm:abc123", "local:/music/Skip Artist — Boring Song.m4a"), uniqueList.map { it.id })
+            assertEquals("https://img/one.jpg", history.latestCoverUri())
+
+            val scores = history.artistImplicitScores(currentNowMs = 1_765_000_000_000L)
+            assertTrue((scores["artist one"] ?: 0f) > 0f)
+            assertTrue((scores["skip artist"] ?: 0f) < 0f)
+        } finally {
+            history.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun localFileStaysLocalEvenWithNumericSuffixAndYoutubeAliasesCollapse() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val history = RecentPlaybackHistory(scope, read = { null }, write = {})
+        try {
+            withTimeout(5_000) { history.awaitLoaded() }
+            val file = "local:/Music/HQ/Artist/Track [123].mp3"
+            history.record(file, title = "Song", artist = "A")
+            history.record("yt:abcdefghijk", title = "Video", artist = "B")
+            history.record("ytm:abcdefghijk", title = "Video (HD)", artist = "B")
+            history.record("123:222", title = "Original", artist = "C")
+            assertEquals(
+                listOf("123", "ytm:abcdefghijk", file),
+                history.toUniqueTracksNewestFirst().map { it.id },
+            )
+        } finally {
+            history.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun historyKeepsRecordsWhoseFallbackKeyEqualsTheirId() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val saved = PlaybackHistorySnapshot(entries = listOf(
+            PlaybackHistoryEntry(key = "123", trackId = "123", title = "Song"),
+        ))
+        val history = RecentPlaybackHistory(scope, read = { Json.encodeToString(saved) }, write = {})
+        try {
+            withTimeout(5_000) { history.awaitLoaded() }
+            assertEquals("123", history.toUniqueTracksNewestFirst().single().id)
+        } finally {
+            history.close()
             scope.cancel()
         }
     }

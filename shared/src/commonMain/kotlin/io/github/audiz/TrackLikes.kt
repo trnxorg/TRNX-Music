@@ -92,8 +92,8 @@ internal fun String.canonicalCatalogId(): String =
 
 internal fun String.publicationKey(): String {
     val clean = removePrefix("local:")
-    return if (trackLikeSource(clean) == TrackLikeSource.YANDEX) clean.substringBefore(':')
-    else clean.canonicalCatalogId()
+    val prefix = clean.substringBefore(':')
+    return if (prefix.toLongOrNull()?.let { it > 0L } == true) prefix else clean.canonicalCatalogId()
 }
 
 internal fun FullTrackInfo.yandexPlaylistId(): String? =

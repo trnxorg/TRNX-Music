@@ -10,7 +10,8 @@ internal data class PlayerTrackRemoval(
     val localPlaylistIds: Set<String>,
     val yandexPlaylists: List<PlaylistInfo>,
     val recommendationTrackId: String?,
-    val isHiddenFromRecommendations: Boolean
+    val isHiddenFromRecommendations: Boolean,
+    val isLiked: Boolean = false,
 ) {
     val playlistCount: Int get() = localPlaylistIds.size + yandexPlaylists.size
 
@@ -19,7 +20,8 @@ internal data class PlayerTrackRemoval(
         return TrackRemovalSelection(
             removeFromPlaylists = hasPlaylists,
             deleteFile = filePath != null && (hasPlaylists || recommendationTrackId == null),
-            changeRecommendations = recommendationTrackId != null && !hasPlaylists
+            changeRecommendations = recommendationTrackId != null && !hasPlaylists,
+            removeLike = false,
         )
     }
 }
@@ -28,7 +30,8 @@ internal data class PlayerTrackRemoval(
 internal data class TrackRemovalSelection(
     val removeFromPlaylists: Boolean = false,
     val deleteFile: Boolean = false,
-    val changeRecommendations: Boolean = false
+    val changeRecommendations: Boolean = false,
+    val removeLike: Boolean = false,
 ) {
-    val hasActions: Boolean get() = removeFromPlaylists || deleteFile || changeRecommendations
+    val hasActions: Boolean get() = removeFromPlaylists || deleteFile || changeRecommendations || removeLike
 }
