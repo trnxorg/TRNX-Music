@@ -233,13 +233,17 @@ class YouTubeMusicClient(
         origin: String = "https://music.youtube.com",
         clientNumber: String = WEB_REMIX_CLIENT_NUMBER,
         clientVersion: String = WEB_REMIX_CLIENT_VERSION,
+        userAgent: String = WEB_USER_AGENT,
+        includeReferer: Boolean = true,
     ): String {
         val visitorData = cachedVisitorData?.takeIf { it.isNotBlank() }
         val response = getHttpClient().post(url) {
             contentType(ContentType.Application.Json)
             header(HttpHeaders.Origin, origin)
-            header(HttpHeaders.Referrer, "$origin/")
-            header(HttpHeaders.UserAgent, WEB_USER_AGENT)
+            if (includeReferer) {
+                header(HttpHeaders.Referrer, "$origin/")
+            }
+            header(HttpHeaders.UserAgent, userAgent)
             header("X-YouTube-Client-Name", clientNumber)
             header("X-YouTube-Client-Version", clientVersion)
             if (visitorData != null) {
@@ -257,15 +261,29 @@ class YouTubeMusicClient(
     }
 
     private fun extractHttpErrorDetail(bodyText: String): String? {
-        if (bodyText.isBlank()) return null
-        return try {
-            val errObj = json.parseToJsonElement(bodyText).jsonObject["error"]?.jsonObject ?: return null
-            val status = errObj["status"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            val message = errObj["message"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            listOf(status, message).filter { it.isNotEmpty() }.joinToString(": ").take(140).ifBlank { null }
+        val trimmed = bodyText.trim()
+        if (trimmed.isEmpty()) return null
+        val jsonDetail = try {
+            val errObj = json.parseToJsonElement(trimmed).jsonObject["error"]?.jsonObject
+            if (errObj != null) {
+                val status = errObj["status"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val message = errObj["message"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                listOf(status, message).filter { it.isNotEmpty() }.joinToString(": ").take(140).ifBlank { null }
+            } else {
+                null
+            }
         } catch (_: Throwable) {
             null
         }
+        if (jsonDetail != null) return jsonDetail
+        val htmlTitle = HTML_TITLE_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        if (htmlTitle != null) return htmlTitle.take(120)
+        return trimmed
+            .replace(HTML_TAG_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+            .take(120)
+            .ifBlank { null }
     }
 
     private fun buildSearchPayload(query: String, params: String? = null): JsonObject = buildJsonObject {
@@ -313,6 +331,24 @@ class YouTubeMusicClient(
         put("isAudioOnly", true)
     }
 
+    private fun buildIosNextPayload(videoId: String): JsonObject = buildJsonObject {
+        putJsonObject("context") {
+            putJsonObject("client") {
+                put("clientName", "IOS")
+                put("clientVersion", IOS_CLIENT_VERSION)
+                put("deviceMake", "Apple")
+                put("deviceModel", "iPhone16,2")
+                put("osName", "iPhone")
+                put("osVersion", "18.3.2.22D82")
+                put("hl", "en")
+                put("gl", "US")
+                cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+            }
+        }
+        put("videoId", videoId)
+        put("playlistId", "RDAMVM$videoId")
+    }
+
     private fun buildWebNextPayload(videoId: String): JsonObject = buildJsonObject {
         putJsonObject("context") {
             putJsonObject("client") {
@@ -330,45 +366,85 @@ class YouTubeMusicClient(
     suspend fun getRadioTracks(videoId: String, limit: Int = 25): List<FullTrackInfo> {
         val cleanVideoId = videoId.removePrefix("yt:").substringBefore(":").trim()
         if (cleanVideoId.isEmpty()) return emptyList()
-        var primaryError: Exception? = null
-        try {
-            val bodyText = executeYouTubeMusicPost(NEXT_URL, buildNextPayload(cleanVideoId))
-            val tracks = parseRadioResponse(bodyText, seedVideoId = cleanVideoId, limit = limit)
-            if (tracks.isNotEmpty()) return tracks
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            primaryError = e
+        val errors = mutableListOf<Pair<String, Exception>>()
+
+        suspend fun tryEndpoint(
+            label: String,
+            url: String,
+            payload: JsonObject,
+            origin: String,
+            clientNumber: String,
+            clientVersion: String,
+            userAgent: String = WEB_USER_AGENT,
+            includeReferer: Boolean = true,
+        ): List<FullTrackInfo>? {
+            return try {
+                val bodyText = executeYouTubeMusicPost(
+                    url = url,
+                    payload = payload,
+                    origin = origin,
+                    clientNumber = clientNumber,
+                    clientVersion = clientVersion,
+                    userAgent = userAgent,
+                    includeReferer = includeReferer,
+                )
+                val tracks = parseRadioResponse(bodyText, seedVideoId = cleanVideoId, limit = limit)
+                if (tracks.isNotEmpty()) tracks else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errors.add(label to e)
+                null
+            }
         }
 
-        // music.youtube.com/youtubei/v1/next часто возвращает 403 на прокси/VPN IP, тогда как www.youtube.com/next работает.
-        return try {
-            val fallbackBody = executeYouTubeMusicPost(
-                url = YOUTUBE_NEXT_URL,
-                payload = buildWebNextPayload(cleanVideoId),
-                origin = "https://www.youtube.com",
-                clientNumber = WEB_CLIENT_NUMBER,
-                clientVersion = WEB_CLIENT_VERSION,
+        tryEndpoint(
+            label = "WEB_REMIX",
+            url = NEXT_URL,
+            payload = buildNextPayload(cleanVideoId),
+            origin = "https://music.youtube.com",
+            clientNumber = WEB_REMIX_CLIENT_NUMBER,
+            clientVersion = WEB_REMIX_CLIENT_VERSION,
+        )?.let { return it }
+
+        // Нативный iOS-клиент и www.youtube.com/next обходят web-ограничения music.youtube.com на части прокси/VPN.
+        tryEndpoint(
+            label = "IOS",
+            url = YOUTUBE_NEXT_URL,
+            payload = buildIosNextPayload(cleanVideoId),
+            origin = "https://www.youtube.com",
+            clientNumber = IOS_CLIENT_NUMBER,
+            clientVersion = IOS_CLIENT_VERSION,
+            userAgent = IOS_USER_AGENT,
+            includeReferer = false,
+        )?.let { tracks ->
+            CoreLogger.i(
+                "YouTubeMusicClient",
+                "YouTube Radio fallback через IOS успешен для $cleanVideoId (${tracks.size} треков; WEB_REMIX: ${errors.firstOrNull()?.second?.message})",
             )
-            val fallbackTracks = parseRadioResponse(fallbackBody, seedVideoId = cleanVideoId, limit = limit)
-            if (fallbackTracks.isNotEmpty()) {
-                if (primaryError != null) {
-                    CoreLogger.i(
-                        "YouTubeMusicClient",
-                        "YouTube Radio fallback через www.youtube.com успешен для $cleanVideoId (${fallbackTracks.size} треков; основная ошибка: ${primaryError.message})",
-                    )
-                }
-                fallbackTracks
-            } else if (primaryError != null) {
-                throw primaryError
-            } else {
-                emptyList()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (fallbackError: Exception) {
-            throw (primaryError ?: fallbackError)
+            return tracks
         }
+
+        tryEndpoint(
+            label = "WEB",
+            url = YOUTUBE_NEXT_URL,
+            payload = buildWebNextPayload(cleanVideoId),
+            origin = "https://www.youtube.com",
+            clientNumber = WEB_CLIENT_NUMBER,
+            clientVersion = WEB_CLIENT_VERSION,
+        )?.let { tracks ->
+            CoreLogger.i(
+                "YouTubeMusicClient",
+                "YouTube Radio fallback через WEB успешен для $cleanVideoId (${tracks.size} треков; предыдущие: ${errors.joinToString("; ") { "${it.first}=${it.second.message}" }})",
+            )
+            return tracks
+        }
+
+        if (errors.isNotEmpty()) {
+            val summary = errors.joinToString("; ") { "${it.first}: ${it.second.message}" }
+            throw Exception(summary, errors.first().second)
+        }
+        return emptyList()
     }
 
     private fun captureVisitorData(root: JsonObject) {
@@ -1397,9 +1473,16 @@ class YouTubeMusicClient(
         private const val YOUTUBE_NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
         private const val WEB_REMIX_CLIENT_NUMBER = "67"
         private const val WEB_REMIX_CLIENT_VERSION = "1.20260708.01.00"
+        private const val IOS_CLIENT_NUMBER = "5"
+        private const val IOS_CLIENT_VERSION = "21.26.4"
+        private const val IOS_USER_AGENT =
+            "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         private const val WEB_CLIENT_NUMBER = "1"
         private const val WEB_CLIENT_VERSION = "2.20260708.00.00"
         private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
+        private val HTML_TITLE_REGEX = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+        private val WHITESPACE_REGEX = Regex("""\s+""")
         private const val SONGS_FILTER_PARAMS = "EgWKAQIIAWoQEAUQCRADEAQQChAVEBAQEQ%3D%3D"
         private const val SEARCH_ARTISTS_PARAMS = "EgWKAQIgAWoKEAkQChADEAUQBA%3D%3D"
         private val RELEASE_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
