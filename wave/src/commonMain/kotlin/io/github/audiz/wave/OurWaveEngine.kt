@@ -36,9 +36,9 @@ object OurWaveSeeds {
     const val AI_PREFIX = "our:ai:"
 
     val PRESETS: List<ThematicWavePreset> = listOf(
-        ThematicWavePreset("Наша Волна", listOf(PERSONAL), "По лайкам, истории и библиотеке"),
-        ThematicWavePreset("Открытия", listOf(DISCOVER), "Свежие похожие треки без повторов"),
-        ThematicWavePreset("Офлайн-волна", listOf(OFFLINE), "Умный поток с диска без интернета"),
+        ThematicWavePreset("Для меня", listOf(PERSONAL), "По лайкам и истории"),
+        ThematicWavePreset("Открытия", listOf(DISCOVER), "Похожие треки без избранного"),
+        ThematicWavePreset("Офлайн", listOf(OFFLINE), "Из локальной библиотеки"),
     )
 
     fun isOurWaveSeeds(seeds: List<String>): Boolean =
