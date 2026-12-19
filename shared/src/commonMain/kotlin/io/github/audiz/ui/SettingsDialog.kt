@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import io.github.audiz.addons.AiFilterMode
+import io.github.audiz.api.PlusStatus
 import io.github.audiz.fckcensor.FckCensorControl
 import io.github.audiz.player.RecentPlaybackHistory
 import androidx.compose.ui.unit.dp
@@ -62,7 +63,7 @@ data class SettingsState(
     val uiMode: String = "mobile",
     val crossfadeSeconds: Int = 3,
     val isUiWatchdogActive: Boolean = false,
-    val hasPlusSubscription: Boolean? = null,
+    val plusStatus: PlusStatus? = null,
     val aiFilterMode: AiFilterMode = AiFilterMode.LABELS,
     val aiBlacklistVersion: Int? = null,
     val fckCensorControl: FckCensorControl = FckCensorControl.BOTH,

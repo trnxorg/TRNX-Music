@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import io.github.audiz.AppConfigKeys
 import io.github.audiz.YandexCookieService
 import io.github.audiz.api.MusicRepository
+import io.github.audiz.api.PlusStatus
 import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.ui.HomeLayout
 import io.github.audiz.ui.TrackTitleMarqueeMode
@@ -40,17 +41,17 @@ class SettingsManager(
     var authStatusMessage by mutableStateOf<String?>(null)
     var storageStatusMessage by mutableStateOf<String?>(null)
 
-    // 👑 Статус подписки Яндекс Плюс: null (проверяется/неизвестно), true (активна), false (не активна)
-    var hasPlusSubscription by mutableStateOf<Boolean?>(null)
+    var plusStatus by mutableStateOf<PlusStatus?>(null)
         private set
+    private var plusRequest = 0
 
     suspend fun checkPlusSubscription() {
-        if (currentAccessToken.isBlank()) {
-            hasPlusSubscription = null
-            return
-        }
-        val plus = repository.getAccountPlusInfo()
-        hasPlusSubscription = plus
+        val request = ++plusRequest
+        val token = currentAccessToken
+        plusStatus = null
+        if (token.isBlank()) return
+        val result = repository.getAccountPlusInfo()
+        if (request == plusRequest && currentAccessToken == token) plusStatus = result
     }
 
     // 🎚️ Качество скачивания ("1" = low, "2" = high)
@@ -231,6 +232,7 @@ class SettingsManager(
         }
         saveSessionToken(cleanToken)
         repository.updateAccessToken(cleanToken)
+        plusStatus = null
         currentAccessToken = cleanToken
         authStatusMessage = "✅ Токен успешно сохранен и применен!"
         onComplete?.invoke(true)
