@@ -18,11 +18,15 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertFalse
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.models.FullAlbumInfo
+import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.LastPlaybackSession
 import io.github.audiz.models.LastPlaybackType
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -219,5 +223,94 @@ class WaveSessionRestoreTest {
         wave.installInitialTracks(listOf(FullTrackInfo(id = "first"), FullTrackInfo(id = "second")))
         assertEquals("first", wave.currentWaveTrack?.id)
         assertEquals("second", wave.getNextWaveTrackCandidate()?.id)
+    }
+
+    @Test
+    fun nextClickDuringRestoredOurWaveBatchLoadAdvancesOnceBatchArrives() = runBlocking {
+        val pendingDispatch = ArrayDeque<Runnable>()
+        val manualDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                pendingDispatch.addLast(block)
+            }
+        }
+        val batchGate = CompletableDeferred<List<FullTrackInfo>>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val repository = MusicRepository()
+        val engine = OurWaveEngine(
+            getLikes = { emptyList() },
+            getHistory = { emptyList() },
+            getArtistScores = { _, _ -> emptyMap() },
+            radio = { error("Offline wave must stay offline") },
+            nowMs = { 1_800_000_000_000L },
+            getDownloadedTracks = { batchGate.await() },
+            isTrackDisliked = { false },
+            shouldSkipTrack = { false },
+            isRecentRepeat = { false },
+        )
+        val wave = WaveManager(
+            scope = scope,
+            repository = repository,
+            getAccessToken = { "" },
+            ourWaveEngineProvider = { engine },
+        )
+        val playerScope = CoroutineScope(SupervisorJob() + manualDispatcher)
+        val player = PlaybackManager(
+            scope = playerScope,
+            repository = repository,
+            localTrackResolver = LocalTrackResolver { "" },
+            queueSource = object : PlaybackQueueSource {
+                override fun getLoadedTracks(): List<FullTrackInfo> = emptyList()
+                override fun getSearchTracks(): List<FullTrackInfo> = emptyList()
+                override suspend fun loadMoreTracks(): Boolean = false
+            },
+            getSelectedQuality = { "1" },
+            isRecordToDisk = { false },
+            waveBridge = wave,
+        )
+        wave.attachPlayback(player)
+        try {
+            val ourSession = session.copy(
+                waveTitle = "Офлайн-волна",
+                waveSeeds = listOf(OurWaveSeeds.OFFLINE),
+            )
+            wave.restoreSession(ourSession)
+            assertFalse(wave.isWaveLoading)
+            assertEquals("saved", wave.currentWaveTrack?.id)
+            player.playNextTrack()
+            assertTrue(wave.isWaveLoading)
+            assertEquals("saved", wave.currentWaveTrack?.id)
+
+            // User presses Next while restored wave batch is still loading.
+            player.playNextTrack()
+            assertTrue(player.isNextLoading)
+            assertEquals("saved", wave.currentWaveTrack?.id)
+
+            val track1 = FullTrackInfo(
+                id = "local:track1.mp3",
+                title = "Next Song 1",
+                artists = listOf(FullArtistInfo(id = 1L, name = "Artist A")),
+                durationMs = 200_000L,
+            )
+            val track2 = FullTrackInfo(
+                id = "local:track2.mp3",
+                title = "Next Song 2",
+                artists = listOf(FullArtistInfo(id = 2L, name = "Artist B")),
+                durationMs = 210_000L,
+            )
+            batchGate.complete(listOf(track1, track2))
+            withTimeout(5_000L) {
+                while (wave.isWaveLoading) delay(10L)
+            }
+
+            assertFalse(wave.isWaveLoading)
+            assertTrue(wave.waveTracks.size >= 2)
+            assertTrue(wave.currentWaveTrack?.id == track1.id || wave.currentWaveTrack?.id == track2.id)
+            assertEquals(wave.currentWaveTrack?.id, player.trackId)
+            assertEquals(listOf("saved"), wave.wavePastTracks.map { it.id })
+        } finally {
+            player.release()
+            playerScope.cancel()
+            scope.cancel()
+        }
     }
 }

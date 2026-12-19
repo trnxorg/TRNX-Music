@@ -3,8 +3,11 @@ package io.github.audiz
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.player.PlaybackManager
+import io.github.audiz.player.isPrematureStreamEnd
+import io.github.audiz.player.YOUTUBE_BOT_CHECK_ERROR_MESSAGE
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -84,5 +87,41 @@ class PlaybackManagerPreloadTest {
         isWave = false
         val candidateNonWave = playbackManager.calculateNextTrackCandidate()
         assertNull(candidateNonWave)
+    }
+
+    @Test
+    fun onlyEarlyStreamEndsWithRecentReadFailureCountAsInterrupted() {
+        assertTrue(isPrematureStreamEnd(60_000, 180_000, 19_999))
+        assertEquals(false, isPrematureStreamEnd(60_000, 180_000, 20_000))
+        assertEquals(false, isPrematureStreamEnd(60_000, 180_000, null))
+        assertEquals(false, isPrematureStreamEnd(168_000, 180_000, 100))
+        assertEquals(false, isPrematureStreamEnd(0, 15_000, 100))
+    }
+
+    @Test
+    fun handlePlaybackErrorSkipsRedundantYouTubeDownloadAndReportsBotCheckMessage() = runBlocking {
+        val reportedErrors = mutableListOf<String>()
+        val ytTrack = createDummyTrack("yt:QQcZ6iRhHC4", "Rhiannon")
+        val playbackManager = PlaybackManager(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            repository = MusicRepository(),
+            getMusicStoragePath = { "" },
+            getSelectedQuality = { "2" },
+            isRecordToDisk = { false },
+            isTrackDownloaded = { _, _ -> false },
+            getLoadedTracks = { listOf(ytTrack) },
+            getSearchTracks = { emptyList() },
+            onError = { reportedErrors.add(it) }
+        )
+
+        playbackManager.setInitialTrack(ytTrack)
+        playbackManager.recordStreamInitFailure(
+            failedTrackId = "yt:QQcZ6iRhHC4",
+            errorMessage = "tv_samsung: LOGIN_REQUIRED (Войдите в аккаунт, чтобы подтвердить, что вы не бот)"
+        )
+
+        playbackManager.handlePlaybackError("Не удалось загрузить аудиопоток")
+
+        assertEquals(listOf(YOUTUBE_BOT_CHECK_ERROR_MESSAGE), reportedErrors)
     }
 }

@@ -15,6 +15,7 @@ expect object LocalStreamProxy {
         isRecordToDisk: () -> Boolean,
         onTrackSaved: ((trackId: String, filePath: String) -> Unit)? = null,
         onStreamReadFailed: ((trackId: String) -> Unit)? = null,
+        onStreamInitFailed: ((trackId: String, errorMessage: String?) -> Unit)? = null,
         onStreamMetaResolved: ((trackId: String, meta: TrackStreamMeta) -> Unit)? = null,
     )
     fun stop()
@@ -22,4 +23,6 @@ expect object LocalStreamProxy {
     fun isRunning(): Boolean
     suspend fun preloadTrack(trackId: String, quality: String): String
     fun onTrackCompleted(trackId: String, quality: String)
+    fun invalidateSession(trackId: String)
+    fun invalidateAllSessions()
 }

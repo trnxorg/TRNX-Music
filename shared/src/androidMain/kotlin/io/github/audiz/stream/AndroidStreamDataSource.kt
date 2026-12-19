@@ -87,6 +87,7 @@ internal class HttpStreamSession(
     private val quality: String,
     private val onClosed: (AndroidStreamSession) -> Unit,
     private val onStreamReadFailed: () -> Unit,
+    private val onStreamInitFailed: ((String?) -> Unit)? = null,
     private val onMetaLoaded: ((TrackStreamMeta) -> Unit)? = null
 ) : AndroidStreamSession {
     override val totalSize: Long get() = getOrFetchMeta().totalSizeBytes
@@ -129,6 +130,7 @@ internal class HttpStreamSession(
                 val error = IOException("Не удалось получить метаданные потока: ${e.message}", e)
                 // ExoPlayer reopens its data source on error. Resolve at most once per failed session.
                 if (youtube) metadataError = error
+                if (!isClosed.get()) onStreamInitFailed?.invoke(e.message)
                 throw error
             }
         }

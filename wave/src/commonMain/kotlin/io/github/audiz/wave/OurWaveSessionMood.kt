@@ -20,6 +20,7 @@ data class SessionMoodAction(
     val shouldRebuildTail: Boolean = false,
     val dropOriginSeedId: String? = null,
     val reason: String? = null,
+    val triggeredSkipStreak: Int = 0,
 )
 
 data class OurWaveSessionSnapshot(
@@ -75,7 +76,13 @@ class OurWaveSessionMood {
         private set
     var consecutiveMoodSkips: Int = 0
         private set
+    // Непрерывная серия скипов до первого положительного/нейтрального трека (не сбрасывается на промежуточных rebuild).
+    var totalSkipStreak: Int = 0
+        private set
     var generation: Long = 0L
+        private set
+    // Меняется только при сбросе или позитивном/нейтральном отклике — не инвалидирует rebuild на очередном скипе.
+    var positiveMoodGeneration: Long = 0L
         private set
 
     val phase: WaveMoodPhase
@@ -95,8 +102,10 @@ class OurWaveSessionMood {
 
     fun reset() {
         generation++
+        positiveMoodGeneration++
         moodConfidence = 0f
         consecutiveMoodSkips = 0
+        totalSkipStreak = 0
         weightedAnchors.clear()
         genreWeights.clear()
         cooledArtistWeights.clear()
@@ -149,8 +158,10 @@ class OurWaveSessionMood {
             }
             TrackListenVerdict.NEUTRAL -> {
                 generation++
+                positiveMoodGeneration++
                 decayAll(NEUTRAL_DECAY)
                 consecutiveMoodSkips = 0
+                totalSkipStreak = 0
                 moodConfidence = (moodConfidence + 0.12f).coerceAtMost(1.0f)
                 recordWeightedTrack(track, targetWeight = 0.52f, genreDelta = 0.45f, yearWeight = 0.50f)
                 SessionMoodAction()
@@ -158,17 +169,27 @@ class OurWaveSessionMood {
             TrackListenVerdict.SKIP_NOT_IN_MOOD -> {
                 generation++
                 // Порог смены настроения зависит от инерции текущего вайба до вычитания штрафа.
+                // В EXPLORING батч уже содержит до 5 разных жанров, поэтому ждём 4 скипа,
+                // чтобы не сносить непрослушанные жанры каждые 2 секунды.
                 val requiredSkipsForShift = when {
                     moodConfidence >= STRONG_VIBE_CONFIDENCE -> 4
-                    moodConfidence >= LOCK_CONFIDENCE_THRESHOLD -> 3
-                    else -> 2
+                    moodConfidence >= LOCK_CONFIDENCE_THRESHOLD || weightedAnchors.isNotEmpty() -> 3
+                    else -> 4
                 }
-                decayAll(SKIP_DECAY)
-                consecutiveMoodSkips++
-                moodConfidence = (moodConfidence - 0.25f).coerceAtLeast(0f)
-
                 val normId = normalizeCanonicalTrackId(track.id)
                 val originSeed = trackOriginSeeds[normId]
+                val isUnrelatedInNewlyLocked = moodConfidence >= LOCK_CONFIDENCE_THRESHOLD &&
+                    moodConfidence < STRONG_VIBE_CONFIDENCE &&
+                    originSeed != null &&
+                    normId !in weightedAnchors &&
+                    originSeed !in weightedAnchors
+                val skipPenalty = if (isUnrelatedInNewlyLocked) 0.12f else 0.16f
+
+                decayAll(anchorFactor = SKIP_DECAY, negativeFactor = COOLED_SKIP_DECAY)
+                consecutiveMoodSkips++
+                totalSkipStreak++
+                moodConfidence = (moodConfidence - skipPenalty).coerceAtLeast(0f)
+
                 var seedSkips = 0
                 if (originSeed != null) {
                     seedSkips = (seedSkipCounts[originSeed] ?: 0) + 1
@@ -183,11 +204,12 @@ class OurWaveSessionMood {
                 }
                 val genre = track.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart).orEmpty()
                 if (genre.isNotEmpty()) {
-                    genreWeights[genre] = ((genreWeights[genre] ?: 0f) - 0.65f).coerceAtLeast(-2.0f)
+                    genreWeights[genre] = ((genreWeights[genre] ?: 0f) - 0.80f).coerceAtLeast(-2.0f)
                 }
 
                 if (consecutiveMoodSkips >= requiredSkipsForShift) {
                     val skippedCount = consecutiveMoodSkips
+                    val streakSnapshot = totalSkipStreak
                     for ((anchorId, _) in weightedAnchors) {
                         addRejectedSeed(anchorId)
                         trackOriginSeeds[anchorId]?.let(::addRejectedSeed)
@@ -202,15 +224,17 @@ class OurWaveSessionMood {
                         shouldRebuildTail = true,
                         dropOriginSeedId = originSeed,
                         reason = "смена настроения после $skippedCount скипов",
+                        triggeredSkipStreak = streakSnapshot,
                     )
                 } else if (originSeed != null && seedSkips >= 2) {
                     SessionMoodAction(
                         shouldRebuildTail = false,
                         dropOriginSeedId = originSeed,
                         reason = "убран кластер после 2 скипов",
+                        triggeredSkipStreak = totalSkipStreak,
                     )
                 } else {
-                    SessionMoodAction()
+                    SessionMoodAction(triggeredSkipStreak = totalSkipStreak)
                 }
             }
         }
@@ -218,8 +242,17 @@ class OurWaveSessionMood {
 
     fun snapshot(): OurWaveSessionSnapshot {
         val sortedAnchors = weightedAnchors.values.sortedByDescending { it.weight }
-        val strong = sortedAnchors.filter { it.weight >= STRONG_ANCHOR_THRESHOLD }.take(MAX_POSITIVE_ANCHORS).map { it.track }
-        val soft = sortedAnchors.filter { it.weight < STRONG_ANCHOR_THRESHOLD }.take(MAX_SOFT_ANCHORS).map { it.track }
+        val strongWeighted = sortedAnchors.filter { it.weight >= STRONG_ANCHOR_THRESHOLD }.take(MAX_POSITIVE_ANCHORS)
+        // Пока фаза LOCKED, не оставляем positiveAnchors пустым после 1-2 скипов,
+        // иначе движок проваливается в 5-жанровый EXPLORING прямо посреди пойманного вайба.
+        val effectiveStrong = if (phase == WaveMoodPhase.LOCKED && strongWeighted.isEmpty()) {
+            sortedAnchors.take(2)
+        } else {
+            strongWeighted
+        }
+        val strongIds = effectiveStrong.mapTo(HashSet()) { it.track.id }
+        val strong = effectiveStrong.map { it.track }
+        val soft = sortedAnchors.filter { it.track.id !in strongIds }.take(MAX_SOFT_ANCHORS).map { it.track }
         val lockedGenres = genreWeights.entries
             .filter { it.value >= ACTIVE_GENRE_THRESHOLD }
             .sortedByDescending { it.value }
@@ -254,10 +287,12 @@ class OurWaveSessionMood {
 
     private fun applyPositiveVibe(track: FullTrackInfo, liked: Boolean, reason: String): SessionMoodAction {
         generation++
+        positiveMoodGeneration++
         val wasLocked = phase == WaveMoodPhase.LOCKED
         decayAll(STEP_DECAY)
         consecutiveMoodSkips = 0
-        moodConfidence = (moodConfidence + if (liked) 0.55f else 0.45f).coerceAtMost(1.0f)
+        totalSkipStreak = 0
+        moodConfidence = (moodConfidence + if (liked) 0.65f else 0.55f).coerceAtMost(1.0f)
         recordWeightedTrack(
             track = track,
             targetWeight = if (liked) 1.2f else 1.0f,
@@ -308,11 +343,11 @@ class OurWaveSessionMood {
         }
     }
 
-    private fun decayAll(factor: Float) {
+    private fun decayAll(anchorFactor: Float, negativeFactor: Float = anchorFactor) {
         val anchorIt = weightedAnchors.entries.iterator()
         while (anchorIt.hasNext()) {
             val entry = anchorIt.next()
-            entry.value.weight *= factor
+            entry.value.weight *= anchorFactor
             if (entry.value.weight < MIN_WEIGHT_CUTOFF) {
                 anchorIt.remove()
             }
@@ -320,6 +355,7 @@ class OurWaveSessionMood {
         val genreIt = genreWeights.entries.iterator()
         while (genreIt.hasNext()) {
             val entry = genreIt.next()
+            val factor = if (entry.value < 0f) negativeFactor else anchorFactor
             entry.setValue(entry.value * factor)
             if (abs(entry.value) < MIN_WEIGHT_CUTOFF) {
                 genreIt.remove()
@@ -328,7 +364,7 @@ class OurWaveSessionMood {
         val cooledIt = cooledArtistWeights.entries.iterator()
         while (cooledIt.hasNext()) {
             val entry = cooledIt.next()
-            entry.setValue(entry.value * factor)
+            entry.setValue(entry.value * negativeFactor)
             if (entry.value < MIN_WEIGHT_CUTOFF) {
                 cooledIt.remove()
             }
@@ -336,7 +372,7 @@ class OurWaveSessionMood {
         val yearIt = weightedYears.iterator()
         while (yearIt.hasNext()) {
             val item = yearIt.next()
-            item.weight *= factor
+            item.weight *= anchorFactor
             if (item.weight < MIN_WEIGHT_CUTOFF) {
                 yearIt.remove()
             }
@@ -364,13 +400,14 @@ class OurWaveSessionMood {
         const val STEP_DECAY = 0.78f
         const val NEUTRAL_DECAY = 0.82f
         const val SKIP_DECAY = 0.65f
+        const val COOLED_SKIP_DECAY = 0.94f
         const val MIN_WEIGHT_CUTOFF = 0.12f
         const val STRONG_ANCHOR_THRESHOLD = 0.60f
         const val ACTIVE_GENRE_THRESHOLD = 0.25f
         const val MAX_POSITIVE_ANCHORS = 3
         const val MAX_SOFT_ANCHORS = 2
         const val MAX_STORED_ANCHORS = 8
-        const val MAX_REJECTED_SEEDS = 24
+        const val MAX_REJECTED_SEEDS = 40
         const val MAX_TRACKED_ORIGINS = 300
     }
 }

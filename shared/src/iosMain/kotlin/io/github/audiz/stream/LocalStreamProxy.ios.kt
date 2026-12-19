@@ -24,6 +24,7 @@ actual object LocalStreamProxy {
     @Volatile private var isRecordToDiskFunc: (() -> Boolean)? = null
     @Volatile private var onTrackSavedCallback: ((trackId: String, filePath: String) -> Unit)? = null
     @Volatile private var onStreamReadFailedCallback: ((trackId: String) -> Unit)? = null
+    @Volatile private var onStreamInitFailedCallback: ((trackId: String, errorMessage: String?) -> Unit)? = null
     @Volatile private var onStreamMetaResolvedCallback: ((trackId: String, meta: TrackStreamMeta) -> Unit)? = null
 
     private val proxyScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -35,6 +36,7 @@ actual object LocalStreamProxy {
         isRecordToDisk: () -> Boolean,
         onTrackSaved: ((trackId: String, filePath: String) -> Unit)?,
         onStreamReadFailed: ((trackId: String) -> Unit)?,
+        onStreamInitFailed: ((trackId: String, errorMessage: String?) -> Unit)?,
         onStreamMetaResolved: ((trackId: String, meta: TrackStreamMeta) -> Unit)?,
     ) {
         stateLock.lock()
@@ -44,6 +46,7 @@ actual object LocalStreamProxy {
             this.isRecordToDiskFunc = isRecordToDisk
             this.onTrackSavedCallback = onTrackSaved
             this.onStreamReadFailedCallback = onStreamReadFailed
+            this.onStreamInitFailedCallback = onStreamInitFailed
             this.onStreamMetaResolvedCallback = onStreamMetaResolved
             this.isStarted = true
             CoreLogger.i("LocalStreamProxy", "iOS LocalStreamProxy активирован (AVAssetResourceLoaderDelegate)")
@@ -59,6 +62,7 @@ actual object LocalStreamProxy {
             isStarted = false
             repository = null
             onStreamReadFailedCallback = null
+            onStreamInitFailedCallback = null
             onStreamMetaResolvedCallback = null
             jobsToCancel = activeDownloadJobs.values.toList()
             activeDownloadJobs.clear()
@@ -90,6 +94,25 @@ actual object LocalStreamProxy {
         // iOS использует потоковый AVAssetResourceLoaderDelegate
     }
 
+    actual fun invalidateSession(trackId: String) {
+        val prefix = "${trackId.removePrefix("local:")}:"
+        stateLock.lock()
+        try {
+            recentMetaByKey.keys.filter { it.startsWith(prefix) }.forEach { recentMetaByKey.remove(it) }
+        } finally {
+            stateLock.unlock()
+        }
+    }
+
+    actual fun invalidateAllSessions() {
+        stateLock.lock()
+        try {
+            recentMetaByKey.clear()
+        } finally {
+            stateLock.unlock()
+        }
+    }
+
     actual fun getStreamUrl(trackId: String, quality: String, title: String, artist: String): String {
         val cleanTrackId = trackId.removePrefix("local:")
         val ext = if (quality == "2") "flac" else "m4a"
@@ -110,6 +133,7 @@ actual object LocalStreamProxy {
             trackId = trackId,
             quality = quality,
             onStreamReadFailed = { onStreamReadFailedCallback?.invoke(trackId) },
+            onStreamInitFailed = { msg -> onStreamInitFailedCallback?.invoke(trackId, msg) },
             onMetaLoaded = { meta ->
                 onStreamMetaResolvedCallback?.invoke(trackId, meta)
                 if (isRecordToDiskFunc?.invoke() == true) {

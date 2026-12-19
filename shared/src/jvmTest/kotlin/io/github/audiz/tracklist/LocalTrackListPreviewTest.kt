@@ -197,7 +197,7 @@ class LocalTrackListPreviewTest {
                     waveTitle = "Моя волна",
                 )
             }
-            assertEquals(waveTracks, fixture.coordinator.loadedTracks.toList())
+            assertTrue(fixture.coordinator.loadedTracks.isEmpty())
             assertEquals("Моя волна", fixture.coordinator.currentScreenTitle)
             assertEquals(TracksListOrigin.MOBILE_PLAYER, fixture.coordinator.tracksListOrigin)
         } finally { fixture.close() }
