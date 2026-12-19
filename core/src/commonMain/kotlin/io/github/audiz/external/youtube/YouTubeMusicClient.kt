@@ -227,28 +227,55 @@ class YouTubeMusicClient(
         }
     }
 
-    private suspend fun executeYouTubeMusicPost(url: String, payload: JsonObject): String {
+    private suspend fun executeYouTubeMusicPost(
+        url: String,
+        payload: JsonObject,
+        origin: String = "https://music.youtube.com",
+        clientNumber: String = WEB_REMIX_CLIENT_NUMBER,
+        clientVersion: String = WEB_REMIX_CLIENT_VERSION,
+    ): String {
+        val visitorData = cachedVisitorData?.takeIf { it.isNotBlank() }
         val response = getHttpClient().post(url) {
             contentType(ContentType.Application.Json)
-            header(HttpHeaders.Origin, "https://music.youtube.com")
-            header(HttpHeaders.Referrer, "https://music.youtube.com/")
+            header(HttpHeaders.Origin, origin)
+            header(HttpHeaders.Referrer, "$origin/")
             header(HttpHeaders.UserAgent, WEB_USER_AGENT)
+            header("X-YouTube-Client-Name", clientNumber)
+            header("X-YouTube-Client-Version", clientVersion)
+            if (visitorData != null) {
+                header("X-Goog-Visitor-Id", visitorData)
+            }
             setBody(payload.toString())
         }
         val bodyText = response.bodyAsText()
         if (!response.status.isSuccess()) {
-            throw Exception("YouTube Music вернул HTTP ${response.status.value}")
+            val detail = extractHttpErrorDetail(bodyText)
+            val suffix = if (detail != null) " ($detail)" else ""
+            throw Exception("YouTube Music вернул HTTP ${response.status.value}$suffix")
         }
         return bodyText
+    }
+
+    private fun extractHttpErrorDetail(bodyText: String): String? {
+        if (bodyText.isBlank()) return null
+        return try {
+            val errObj = json.parseToJsonElement(bodyText).jsonObject["error"]?.jsonObject ?: return null
+            val status = errObj["status"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val message = errObj["message"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            listOf(status, message).filter { it.isNotEmpty() }.joinToString(": ").take(140).ifBlank { null }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun buildSearchPayload(query: String, params: String? = null): JsonObject = buildJsonObject {
         putJsonObject("context") {
             putJsonObject("client") {
                 put("clientName", "WEB_REMIX")
-                put("clientVersion", "1.20250310.01.00")
+                put("clientVersion", WEB_REMIX_CLIENT_VERSION)
                 put("hl", "ru")
                 put("gl", "US")
+                cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
             }
         }
         put("query", query)
@@ -261,9 +288,10 @@ class YouTubeMusicClient(
         putJsonObject("context") {
             putJsonObject("client") {
                 put("clientName", "WEB_REMIX")
-                put("clientVersion", "1.20250310.01.00")
+                put("clientVersion", WEB_REMIX_CLIENT_VERSION)
                 put("hl", "ru")
                 put("gl", "US")
+                cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
             }
         }
         put("browseId", browseId)
@@ -273,10 +301,11 @@ class YouTubeMusicClient(
         putJsonObject("context") {
             putJsonObject("client") {
                 put("clientName", "WEB_REMIX")
-                put("clientVersion", "1.20250310.01.00")
+                put("clientVersion", WEB_REMIX_CLIENT_VERSION)
                 // Keep radio hl=en so YouTube Music doesn't backfill obscure seeds with regional CIS charts.
                 put("hl", "en")
                 put("gl", "US")
+                cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
             }
         }
         put("videoId", videoId)
@@ -284,11 +313,62 @@ class YouTubeMusicClient(
         put("isAudioOnly", true)
     }
 
+    private fun buildWebNextPayload(videoId: String): JsonObject = buildJsonObject {
+        putJsonObject("context") {
+            putJsonObject("client") {
+                put("clientName", "WEB")
+                put("clientVersion", WEB_CLIENT_VERSION)
+                put("hl", "en")
+                put("gl", "US")
+                cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+            }
+        }
+        put("videoId", videoId)
+        put("playlistId", "RDAMVM$videoId")
+    }
+
     suspend fun getRadioTracks(videoId: String, limit: Int = 25): List<FullTrackInfo> {
         val cleanVideoId = videoId.removePrefix("yt:").substringBefore(":").trim()
         if (cleanVideoId.isEmpty()) return emptyList()
-        val bodyText = executeYouTubeMusicPost(NEXT_URL, buildNextPayload(cleanVideoId))
-        return parseRadioResponse(bodyText, seedVideoId = cleanVideoId, limit = limit)
+        var primaryError: Exception? = null
+        try {
+            val bodyText = executeYouTubeMusicPost(NEXT_URL, buildNextPayload(cleanVideoId))
+            val tracks = parseRadioResponse(bodyText, seedVideoId = cleanVideoId, limit = limit)
+            if (tracks.isNotEmpty()) return tracks
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            primaryError = e
+        }
+
+        // music.youtube.com/youtubei/v1/next часто возвращает 403 на прокси/VPN IP, тогда как www.youtube.com/next работает.
+        return try {
+            val fallbackBody = executeYouTubeMusicPost(
+                url = YOUTUBE_NEXT_URL,
+                payload = buildWebNextPayload(cleanVideoId),
+                origin = "https://www.youtube.com",
+                clientNumber = WEB_CLIENT_NUMBER,
+                clientVersion = WEB_CLIENT_VERSION,
+            )
+            val fallbackTracks = parseRadioResponse(fallbackBody, seedVideoId = cleanVideoId, limit = limit)
+            if (fallbackTracks.isNotEmpty()) {
+                if (primaryError != null) {
+                    CoreLogger.i(
+                        "YouTubeMusicClient",
+                        "YouTube Radio fallback через www.youtube.com успешен для $cleanVideoId (${fallbackTracks.size} треков; основная ошибка: ${primaryError.message})",
+                    )
+                }
+                fallbackTracks
+            } else if (primaryError != null) {
+                throw primaryError
+            } else {
+                emptyList()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (fallbackError: Exception) {
+            throw (primaryError ?: fallbackError)
+        }
     }
 
     private fun captureVisitorData(root: JsonObject) {
@@ -344,8 +424,10 @@ class YouTubeMusicClient(
     private fun parseRadioPanelTrack(renderer: JsonObject): FullTrackInfo? {
         val videoId = renderer["videoId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
             ?: return null
-        val title = renderer["title"]?.jsonObject?.get("runs")?.jsonArray
+        val titleObj = renderer["title"]?.jsonObject
+        val title = (titleObj?.get("runs")?.jsonArray
             ?.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+            ?: titleObj?.get("simpleText")?.jsonPrimitive?.contentOrNull)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: return null
@@ -353,10 +435,11 @@ class YouTubeMusicClient(
         val bylineRuns = renderer["longBylineText"]?.jsonObject?.get("runs")?.jsonArray
             ?: renderer["shortBylineText"]?.jsonObject?.get("runs")?.jsonArray
         val meta = extractSubtitleMeta(bylineRuns)
-        val lengthDuration = renderer["lengthText"]?.jsonObject?.get("runs")?.jsonArray
+        val lengthObj = renderer["lengthText"]?.jsonObject
+        val lengthText = lengthObj?.get("runs")?.jsonArray
             ?.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
-            ?.let(::parseDurationMs)
-            ?: 0L
+            ?: lengthObj?.get("simpleText")?.jsonPrimitive?.contentOrNull
+        val lengthDuration = lengthText?.let(::parseDurationMs) ?: 0L
         val durationMs = if (meta.durationMs > 0L) meta.durationMs else lengthDuration
 
         val thumbnails = renderer["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray
@@ -374,8 +457,10 @@ class YouTubeMusicClient(
             title = title,
             available = true,
             durationMs = durationMs,
-            artists = meta.artists.map { FullArtistInfo(id = it.id, name = it.name) }
-                .ifEmpty { listOf(FullArtistInfo(id = 0L, name = "YouTube Music")) },
+            artists = meta.artists.mapNotNull { artist ->
+                val cleaned = artist.name.replace(TOPIC_SUFFIX_REGEX, "").trim()
+                if (cleaned.isNotEmpty()) FullArtistInfo(id = artist.id, name = cleaned) else null
+            }.ifEmpty { listOf(FullArtistInfo(id = 0L, name = "YouTube Music")) },
             albums = meta.albumTitle?.let { listOf(FullAlbumInfo(id = 0L, title = it)) } ?: emptyList(),
             coverUri = coverUri,
         )
@@ -1309,6 +1394,12 @@ class YouTubeMusicClient(
         private const val SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
         private const val BROWSE_URL = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false"
         private const val NEXT_URL = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false"
+        private const val YOUTUBE_NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
+        private const val WEB_REMIX_CLIENT_NUMBER = "67"
+        private const val WEB_REMIX_CLIENT_VERSION = "1.20260708.01.00"
+        private const val WEB_CLIENT_NUMBER = "1"
+        private const val WEB_CLIENT_VERSION = "2.20260708.00.00"
+        private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
         private const val SONGS_FILTER_PARAMS = "EgWKAQIIAWoQEAUQCRADEAQQChAVEBAQEQ%3D%3D"
         private const val SEARCH_ARTISTS_PARAMS = "EgWKAQIgAWoKEAkQChADEAUQBA%3D%3D"
         private val RELEASE_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")

@@ -544,4 +544,56 @@ class YouTubeMusicClientTest {
         assertTrue(tracks[0].albums.isEmpty(), "Like count must not be parsed as album title: ${tracks[0].albums}")
         assertTrue(tracks[1].albums.isEmpty(), "Russian like count must not be parsed as album title: ${tracks[1].albums}")
     }
+
+    @Test
+    fun parsesWebYoutubeNextRadioSimpleTextAndStripsTopicSuffix() {
+        val webNextJson = """
+            {
+              "contents": {
+                "twoColumnWatchNextResults": {
+                  "playlist": {
+                    "playlist": {
+                      "contents": [
+                        {
+                          "playlistPanelVideoRenderer": {
+                            "videoId": "V0XpV4Y0TJk",
+                            "title": { "simpleText": "Ave Maris stella" },
+                            "longBylineText": {
+                              "runs": [
+                                { "text": "Schola Gregoriana Mediolanensis - Topic", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCSbVehls" } } }
+                              ]
+                            },
+                            "lengthText": { "simpleText": "3:42" }
+                          }
+                        },
+                        {
+                          "playlistPanelVideoRenderer": {
+                            "videoId": "soiYoR_dj8E",
+                            "title": { "simpleText": "Homo quidam" },
+                            "longBylineText": {
+                              "runs": [
+                                { "text": "Schola Gregoriana Mediolanensis - Topic", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCSbVehls" } } }
+                              ]
+                            },
+                            "lengthText": { "simpleText": "3:26" }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val client = YouTubeMusicClient(getHttpClient = { HttpClient() })
+        val tracks = client.parseRadioResponse(webNextJson, seedVideoId = "V0XpV4Y0TJk", limit = 10)
+
+        assertEquals(1, tracks.size)
+        val track = tracks.first()
+        assertEquals("yt:soiYoR_dj8E", track.id)
+        assertEquals("Homo quidam", track.title)
+        assertEquals("Schola Gregoriana Mediolanensis", track.artists.first().name)
+        assertEquals(206_000L, track.durationMs)
+    }
 }
