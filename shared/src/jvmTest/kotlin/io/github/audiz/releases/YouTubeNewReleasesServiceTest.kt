@@ -27,6 +27,14 @@ class YouTubeNewReleasesServiceTest {
         assertFalse(collections.youtubeTracks || collections.yandexTracks || collections.youtubeReleases)
     }
 
+    @Test
+    fun chooseDifferentArtistsWhenOneHasSeveralNewSingles() {
+        fun album(id: String, name: String) = release(id, name, 2026).releases.single()
+        val singles = listOf(album("1", "Moby"), album("2", "MOBY"), album("3", "Moby"))
+        assertEquals(listOf("MPRE1", "MPRE2", "MPRE3"), freshAlbumIds(singles))
+        assertEquals(listOf("MPRE1", "MPRE4", "MPRE2"), freshAlbumIds(singles + album("4", "The Weeknd")))
+    }
+
     private val artists = listOf("Daft Punk" to 3f)
     private fun release(id: String, name: String, year: Int) = YouTubeArtistReleasesResult(id, name, listOf(
         NewReleaseAlbum(-1, "New", listOf(name), "cover", year, externalBrowseId = "MPRE$id"),
@@ -80,6 +88,36 @@ class YouTubeNewReleasesServiceTest {
         val found = service.load("", (1..100).map { "Artist$it" to 1f }) { false }
         assertEquals(6, count.get())
         assertEquals(5, found.size)
+    }
+
+    @Test
+    fun prolificArtistDoesNotCrowdOutOtherReleases() = runBlocking {
+        val service = YouTubeNewReleasesService({ true }, { true }, { "UC$it" }, { id, name, year ->
+            val page = release(id, name, year)
+            val album = page.releases.single()
+            page.copy(releases = listOf(
+                album.copy(title = "Last year", year = year - 1, externalBrowseId = "MPRE0"), album,
+                album.copy(title = "NEW", externalBrowseId = "MPRE1"),
+                album.copy(title = "Another", externalBrowseId = "MPRE2"),
+            ))
+        })
+        assertEquals(listOf("New", "Another"), service.load("", artists) { false }.map { it.title })
+    }
+
+    @Test
+    fun partialResultsRetrySoonerThanCompleteResults() = runBlocking {
+        var time = 1_798_761_600_000L
+        var online = false
+        val service = YouTubeNewReleasesService({ true }, { true }, { "UC$it" }, { id, name, year ->
+            if (name == "Second" && !online) null else release(id, name, year)
+        }, { time })
+        val names = listOf("First" to 1f, "Second" to 1f)
+        assertEquals(1, service.load("", names) { false }.size)
+        online = true
+        time += 60_000L
+        assertEquals(1, service.load("", names) { false }.size)
+        time += 30 * 60_000L
+        assertEquals(2, service.load("", names) { false }.size)
     }
 
     @Test

@@ -31,6 +31,7 @@ private data class ReleasesCache(
     val time: Long,
     val ids: Map<String, String>,
     val albums: List<NewReleaseAlbum>,
+    val partial: Boolean = false,
 )
 
 /** Populated only while the corresponding home section is visible. No player or yt-dlp initialisation. */
@@ -65,14 +66,15 @@ internal class YouTubeNewReleasesService(
             val time = now()
             val cached = memory?.takeIf { it.artists == artists }
             val previous = cached?.albums.orEmpty().filterNot { it.artists.any(hidden) }
-            val ttl = if (previous.isEmpty()) 30 * 60_000L else 12 * 60 * 60_000L
+            val ttl = if (previous.isEmpty() || cached?.partial == true) 30 * 60_000L else 12 * 60 * 60_000L
             if (cached != null && time - cached.time in 0L..ttl) return@withLock previous
             if (!available() || time < retryAt) return@withLock previous
 
             val ids = memory?.ids.orEmpty().filterKeys { it in artists }.toMutableMap()
             val year = utcYear(time)
             val pages = ArrayList<YouTubeArtistReleasesResult>()
-            suspend fun fetch(name: String, knownId: String?) = withTimeoutOrNull(5_000L) {
+            var partial = true
+            suspend fun fetch(name: String, knownId: String?) = withTimeoutOrNull(7_000L) {
                 safely {
                     if (!enabled() || !available()) return@safely null
                     val id = knownId ?: resolve(name) ?: return@safely null
@@ -90,6 +92,7 @@ internal class YouTubeNewReleasesService(
                         pages.add(page)
                     }
                 }
+                partial = pages.size < artists.size
                 val known = artists.mapTo(hashSetOf(), ::normalizeTrackTastePart)
                 val similar = pages.flatMap { it.similarArtists.take(2) }.distinctBy { it.second }
                     .filter { normalizeTrackTastePart(it.first) !in known && !hidden(it.first) }.take(2)
@@ -101,7 +104,11 @@ internal class YouTubeNewReleasesService(
                 return@withLock previous
             }
 
-            val albums = pages.flatMap { it.releases }
+            val albums = pages.flatMap { page ->
+                page.releases.sortedByDescending { it.year }
+                    .distinctBy { normalizeTrackTastePart(it.title) }
+                    .take(2)
+            }
                 .filterNot { it.artists.any(hidden) }
                 .sortedByDescending { it.year }
                 .distinctBy { it.externalBrowseId }
@@ -110,7 +117,7 @@ internal class YouTubeNewReleasesService(
                 retryAt = time + 30 * 60_000L
                 return@withLock previous
             }
-            val next = ReleasesCache(artists, time, ids, albums)
+            val next = ReleasesCache(artists, time, ids, albums, partial)
             memory = next
             if (file != null) safely { writeTextFileAtomic(file, Json.encodeToString(ReleasesCache.serializer(), next)) }
             albums
@@ -119,7 +126,7 @@ internal class YouTubeNewReleasesService(
 
     suspend fun songs(releases: List<NewReleaseAlbum>): List<FullTrackInfo> = withContext(DispatcherIO) {
         lock.withLock {
-            val ids = releases.mapNotNull { it.externalBrowseId }.take(3)
+            val ids = freshAlbumIds(releases)
             if (!enabled() || ids.isEmpty()) return@withLock emptyList()
             if (previousMix == ids && mix.isNotEmpty()) return@withLock mix
             if (!available()) return@withLock emptyList()
@@ -157,4 +164,11 @@ internal class YouTubeNewReleasesService(
             year++
         }
     }
+}
+
+/** Prefer a different artist for each request before filling spare slots with more of the same artist. */
+internal fun freshAlbumIds(releases: List<NewReleaseAlbum>): List<String> {
+    val albums = releases.filter { it.externalBrowseId != null }
+    val distinctArtists = albums.distinctBy { normalizeTrackTastePart(it.artists.firstOrNull().orEmpty()) }
+    return (distinctArtists + albums).mapNotNull { it.externalBrowseId }.distinct().take(3)
 }

@@ -236,8 +236,8 @@ object YtmCatalog {
 
     // Каталог и player — разные цепочки: VISIONOS/IOS_PRODUCER нужны только для потока.
     private val CATALOG_CLIENTS = listOf(ANDROID_MUSIC, WEB_REMIX, TVHTML5, ANDROID)
-    // На гостевом поиске песен ANDROID_MUSIC иногда возвращает HTTP 200 без карточек.
-    private val GUEST_SONG_CLIENTS = listOf(WEB_REMIX, ANDROID_MUSIC, TVHTML5, ANDROID)
+    // В гостевом поиске песен и исполнителей ANDROID_MUSIC иногда возвращает HTTP 200 без карточек.
+    private val GUEST_SEARCH_CLIENTS = listOf(WEB_REMIX, ANDROID_MUSIC, TVHTML5, ANDROID)
     // ANDROID_VR 1.65.10 исключён: по актуальному yt-dlp с 17.08.2026 все его
     // форматы возвращают CDN 403. Он не должен маскировать рабочие клиенты.
     private val PLAYER_CLIENTS = listOf(
@@ -419,7 +419,8 @@ object YtmCatalog {
     private suspend fun searchResponse(query: String, params: String?): InnertubeResponse? {
         val q = JsonPrimitive(query).toString()
         val paramsPart = params?.let { ""","params":"$it"""" } ?: ""
-        val clients = if (params == PARAMS_SONGS && !isAuthorized) GUEST_SONG_CLIENTS else CATALOG_CLIENTS
+        val webFirst = !isAuthorized && (params == PARAMS_SONGS || params == PARAMS_ARTISTS)
+        val clients = if (webFirst) GUEST_SEARCH_CLIENTS else CATALOG_CLIENTS
         for (ctx in clients) {
             val body = """{"context":{"client":${clientBody(ctx)}},"query":$q$paramsPart}"""
             val resp = withTimeoutOrNull(4_500) {
