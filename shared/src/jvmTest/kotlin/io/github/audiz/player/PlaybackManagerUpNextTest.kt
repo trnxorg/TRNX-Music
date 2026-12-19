@@ -42,6 +42,26 @@ class PlaybackManagerUpNextTest {
     }
 
     @Test
+    fun normalizationSettingSurvivesRecreatingThePlayer() {
+        val key = AppConfigKeys.PLAYER_VOLUME_NORMALIZATION
+        val before = loadAppConfig(key)
+        try {
+            saveAppConfig(key, "")
+            fixture {
+                assertTrue(it.isVolumeNormalizationEnabled)
+                it.toggleVolumeNormalization(false)
+            }
+            fixture {
+                assertFalse(it.isVolumeNormalizationEnabled)
+                it.toggleVolumeNormalization(true)
+            }
+            fixture { assertTrue(it.isVolumeNormalizationEnabled) }
+        } finally {
+            saveAppConfig(key, before.orEmpty())
+        }
+    }
+
+    @Test
     fun slowInitialPreparationDoesNotFinishTrackOrAdvanceQueue() = fixture { manager ->
         manager.onSlowPlaybackStartDetected()
 

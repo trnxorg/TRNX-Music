@@ -26,6 +26,7 @@ actual object LocalStreamProxy {
     @Volatile private var isRecordToDiskFunc: (() -> Boolean)? = null
     @Volatile private var onTrackSavedCallback: ((trackId: String, filePath: String) -> Unit)? = null
     @Volatile private var onStreamReadFailedCallback: ((trackId: String) -> Unit)? = null
+    @Volatile private var onStreamMetaResolvedCallback: ((trackId: String, meta: TrackStreamMeta) -> Unit)? = null
 
     private val proxyScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
@@ -36,13 +37,15 @@ actual object LocalStreamProxy {
         getMusicStoragePath: () -> String,
         isRecordToDisk: () -> Boolean,
         onTrackSaved: ((trackId: String, filePath: String) -> Unit)?,
-        onStreamReadFailed: ((trackId: String) -> Unit)?
+        onStreamReadFailed: ((trackId: String) -> Unit)?,
+        onStreamMetaResolved: ((trackId: String, meta: TrackStreamMeta) -> Unit)?,
     ) {
         this.repository = repository
         this.getMusicStoragePathFunc = getMusicStoragePath
         this.isRecordToDiskFunc = isRecordToDisk
         this.onTrackSavedCallback = onTrackSaved
         this.onStreamReadFailedCallback = onStreamReadFailed
+        this.onStreamMetaResolvedCallback = onStreamMetaResolved
         this.isStarted = true
         AppLogger.d("LocalStreamProxy", "⚡ [StreamProxy] Android LocalStreamProxy активирован (Media3 DataSource)")
     }
@@ -51,6 +54,7 @@ actual object LocalStreamProxy {
         isStarted = false
         repository = null
         onStreamReadFailedCallback = null
+        onStreamMetaResolvedCallback = null
         activeDownloadJobs.values.forEach { it.cancel() }
         activeDownloadJobs.clear()
         activeSessions.values.forEach { it.close() }
@@ -65,6 +69,7 @@ actual object LocalStreamProxy {
         return try {
             val meta = repo.getTrackStreamMeta(trackId, quality)
             val cleanTrackId = trackId.removePrefix("local:")
+            onStreamMetaResolvedCallback?.invoke(cleanTrackId, meta)
             val rawExt = meta.codec.substringBefore("-")
             val ext = if (rawExt.equals("aac", ignoreCase = true)) "m4a" else rawExt
             "yamusic-stream://stream/$cleanTrackId.$ext?quality=$quality"
@@ -105,6 +110,7 @@ actual object LocalStreamProxy {
             onStreamReadFailed = { onStreamReadFailedCallback?.invoke(trackId) },
             onMetaLoaded = { meta ->
                 if (key == downloadKey(trackId)) {
+                    onStreamMetaResolvedCallback?.invoke(trackId, meta)
                     repo.onPlaybackStreamMeta?.invoke(trackId, meta)
                 }
                 if (isRecordToDiskFunc?.invoke() == true && key == downloadKey(trackId)) {
@@ -148,6 +154,12 @@ actual object LocalStreamProxy {
                 if (localFileExists(finalPath)) {
                     AppLogger.d("LocalStreamProxy", "⚡ [StreamProxy Android] Трек уже сохранен на диске: $finalPath")
                     onTrackSavedCallback?.invoke(trackId, finalPath)
+                    return@launch
+                }
+                val resolvedElsewhere = io.github.audiz.resolveLocalPath(finalPath)
+                if (resolvedElsewhere != finalPath && localFileExists(resolvedElsewhere)) {
+                    AppLogger.d("LocalStreamProxy", "⏭️ [StreamProxy Android] Дубликат пропущен: $resolvedElsewhere")
+                    onTrackSavedCallback?.invoke(trackId, resolvedElsewhere)
                     return@launch
                 }
 

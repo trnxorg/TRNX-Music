@@ -43,6 +43,7 @@ class YamSyncManager(
     private val getMusicStoragePath: () -> String,
     private val onPlaylistsUpdated: () -> Unit
 ) {
+    internal var trackLoudnessStore: io.github.audiz.player.TrackLoudnessStore? = null
     var connectionState by mutableStateOf<YamSyncConnectionState>(YamSyncConnectionState.Disconnected)
         private set
 
@@ -363,7 +364,9 @@ class YamSyncManager(
                 album = track.albums.firstOrNull()?.title ?: "",
                 durationMs = track.durationMs,
                 fileSize = getFileSize(cleanPath),
-                checksum = "${artistName.lowercase()}_${titleName.lowercase()}"
+                checksum = "${artistName.lowercase()}_${titleName.lowercase()}",
+                sourceFolder = detectSourceFolder(cleanPath),
+                loudnessDb = trackLoudnessStore?.findLoudnessDb(cleanPath),
             )
             availableFiles.add(syncTrack)
             seenAvailablePaths.add(pathLower)
@@ -401,7 +404,9 @@ class YamSyncManager(
                         title = title,
                         durationMs = 0L,
                         fileSize = getFileSize(existing),
-                        checksum = "${artist.lowercase()}_${title.lowercase()}"
+                        checksum = "${artist.lowercase()}_${title.lowercase()}",
+                        sourceFolder = detectSourceFolder(existing),
+                        loudnessDb = trackLoudnessStore?.findLoudnessDb(existing),
                     )
                     availableFiles.add(syncTrack)
                     seenAvailablePaths.add(existing.lowercase())
@@ -1189,9 +1194,10 @@ class YamSyncManager(
             onTrackStart(i + 1, totalCount, track)
             val cleanArtist = sanitizeDirName(track.artist.ifBlank { "Unknown Artist" })
             val cleanFileName = sanitizeKeepSpaces(track.fileName)
-            val syncBasePath = if (basePath.endsWith('/') || basePath.endsWith('\\')) "${basePath}YamSync" else "$basePath/YamSync"
+            val targetFolder = resolveTargetSyncFolder(track.sourceFolder)
             val sep = if (basePath.contains('\\')) "\\" else "/"
-            val savedFilePath = "${syncBasePath.trimEnd('/', '\\')}$sep$cleanArtist$sep$cleanFileName"
+            val syncBasePath = "${basePath.trimEnd('/', '\\')}$sep$targetFolder"
+            val savedFilePath = "$syncBasePath$sep$cleanArtist$sep$cleanFileName"
 
             YamSyncDiagnostics.record(
                 "file_save_start", "batchId" to batchId, "index" to (i + 1), "total" to totalCount,
@@ -1218,6 +1224,9 @@ class YamSyncManager(
                 onSuccess = { size ->
                     downloadedFilePathsByFileName[cleanFileName.lowercase()] = savedFilePath
                     downloadedFilePathsByFileName[track.fileName.lowercase()] = savedFilePath
+                    track.loudnessDb?.let { db ->
+                        trackLoudnessStore?.recordSavedTrack(savedFilePath, track.artist, track.title, db)
+                    }
                     successCount++
                     fileTransfers[track.matchKey] = YamSyncTransferProgress(
                         fileName = track.fileName,
@@ -1300,12 +1309,20 @@ class YamSyncManager(
             val trackPaths = syncPl.tracks.mapNotNull { syncTrack ->
                 val cleanArtist = sanitizeDirName(syncTrack.artist.ifBlank { "Unknown Artist" })
                 val cleanFileName = sanitizeKeepSpaces(syncTrack.fileName)
+                val targetFolder = resolveTargetSyncFolder(syncTrack.sourceFolder)
                 val sep = if (basePath.contains('\\')) "\\" else "/"
-                val fallbackCandidate = "${basePath.trimEnd('/', '\\')}${sep}YamSync$sep$cleanArtist$sep$cleanFileName"
+                val fallbackCandidate = "${basePath.trimEnd('/', '\\')}$sep$targetFolder$sep$cleanArtist$sep$cleanFileName"
+                val legacyCandidate = "${basePath.trimEnd('/', '\\')}${sep}YamSync$sep$cleanArtist$sep$cleanFileName"
 
                 val existingOnDisk = resolveLocalPath(syncTrack.fileName).takeIf { localFileExists(it) }
                     ?: resolveLocalPath(fallbackCandidate).takeIf { localFileExists(it) }
-                if (existingOnDisk != null) return@mapNotNull existingOnDisk
+                    ?: resolveLocalPath(legacyCandidate).takeIf { localFileExists(it) }
+                if (existingOnDisk != null) {
+                    syncTrack.loudnessDb?.let { db ->
+                        trackLoudnessStore?.recordSavedTrack(existingOnDisk, syncTrack.artist, syncTrack.title, db)
+                    }
+                    return@mapNotNull existingOnDisk
+                }
 
                 val found = downloadedTracks.firstOrNull {
                     val fn = (it.realId ?: it.id.removePrefix("local:")).substringAfterLast('/').substringAfterLast('\\')
@@ -1332,5 +1349,26 @@ class YamSyncManager(
         val combinedPlaylists = updatedList + untouchedLocal
 
         saveLocalPlaylists(basePath, combinedPlaylists)
+    }
+
+    internal companion object {
+        private val ALLOWED_SOURCE_FOLDERS = io.github.audiz.player.DownloadPlatform.libraryFolders - "YamSync"
+
+        internal fun detectSourceFolder(path: String): String? {
+            val normalized = path.replace('\\', '/')
+            for (folder in ALLOWED_SOURCE_FOLDERS) {
+                if (normalized.contains("/$folder/", ignoreCase = true) ||
+                    normalized.startsWith("$folder/", ignoreCase = true)
+                ) {
+                    return folder
+                }
+            }
+            return null
+        }
+
+        internal fun resolveTargetSyncFolder(sourceFolder: String?): String {
+            val trimmed = sourceFolder?.trim().orEmpty()
+            return ALLOWED_SOURCE_FOLDERS.firstOrNull { it.equals(trimmed, ignoreCase = true) } ?: "YamSync"
+        }
     }
 }

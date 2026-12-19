@@ -36,6 +36,8 @@ interface AudioBackend {
 
     fun setVolume(volume: Float)
 
+    fun setTrackGain(gain: Float) {}
+
     fun getDurationMs(): Long
 
     fun getCurrentPositionMs(): Long

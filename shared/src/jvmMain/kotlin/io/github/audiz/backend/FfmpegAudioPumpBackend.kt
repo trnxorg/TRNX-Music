@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.dsp.EqualizerEngine
 import io.github.audiz.dsp.PcmGainProcessor
+import io.github.audiz.volumeToGain
 import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -38,7 +39,8 @@ class FfmpegAudioPumpBackend(
         @Volatile var crossfadeDurationMs: Long = 0L,
         @Volatile var fadeStartTimeNano: Long = 0L,
         @Volatile var fadeDurationNano: Long = 0L,
-        @Volatile var nearEndTriggered: Boolean = false
+        @Volatile var nearEndTriggered: Boolean = false,
+        @Volatile var trackGain: Float = 1f,
     ) {
         val pcmQueue = LinkedBlockingQueue<ByteArray>(96)
 
@@ -73,6 +75,7 @@ class FfmpegAudioPumpBackend(
     @Volatile private var isPlayingState: Boolean = false
     @Volatile private var isPausedState: Boolean = false
     @Volatile private var currentVolume: Float = 1f
+    @Volatile private var currentTrackGain: Float = 1f
     @Volatile private var durationMs: Long = 0L
     @Volatile private var currentPositionMs: Long = 0L
 
@@ -100,7 +103,8 @@ class FfmpegAudioPumpBackend(
         val session = AudioSession(
             id = sessionId,
             seekPosMs = seekPosMs,
-            crossfadeDurationMs = crossfadeMs
+            crossfadeDurationMs = crossfadeMs,
+            trackGain = currentTrackGain,
         )
 
         val outgoingSession = activeSession
@@ -263,7 +267,12 @@ class FfmpegAudioPumpBackend(
         }
     }
 
-    private fun writeAlignedChunk(line: SourceDataLine, chunk: ByteArray, runEqualizerAndViz: Boolean) {
+    private fun writeAlignedChunk(
+        line: SourceDataLine,
+        chunk: ByteArray,
+        runEqualizerAndViz: Boolean,
+        trackGain: Float = 1f,
+    ) {
         val alignedSize = chunk.size - (chunk.size % 4)
         if (alignedSize <= 0) return
         if (runEqualizerAndViz) {
@@ -272,7 +281,8 @@ class FfmpegAudioPumpBackend(
             }
             line.analyzePcmChunk(chunk, alignedSize)
         }
-        PcmGainProcessor.applyGain(chunk, alignedSize, currentVolume)
+        val totalGain = (volumeToGain(currentVolume) * trackGain).coerceIn(0f, 3.0f)
+        PcmGainProcessor.applyGainDirect(chunk, alignedSize, totalGain)
         line.write(chunk, 0, alignedSize)
     }
 
@@ -322,7 +332,7 @@ class FfmpegAudioPumpBackend(
                 active.lineStartMicrosecondPosition == 0L && active.pcmQueue.size < 6 && !active.isEofReached) {
                 val fadingChunk = fading.pcmQueue.poll(20, TimeUnit.MILLISECONDS)
                 if (fadingChunk != null) {
-                    writeAlignedChunk(line, fadingChunk, runEqualizerAndViz = true)
+                    writeAlignedChunk(line, fadingChunk, runEqualizerAndViz = true, trackGain = fading.trackGain)
                 } else if (fading.isEofReached && fading.pcmQueue.isEmpty()) {
                     fading.close()
                     fadingSession = null
@@ -350,10 +360,11 @@ class FfmpegAudioPumpBackend(
                 val durNano = active.fadeDurationNano
                 val elapsedNano = if (startNano > 0L) System.nanoTime() - startNano else 0L
 
+                var activeChunkTrackGain = active.trackGain
                 if (durNano > 0L && elapsedNano < durNano) {
                     val p = (elapsedNano.toDouble() / durNano.toDouble()).coerceIn(0.0, 1.0)
-                    val gainActive = kotlin.math.sin(p * (kotlin.math.PI / 2)).toFloat().coerceIn(0f, 1f)
-                    val gainFading = kotlin.math.cos(p * (kotlin.math.PI / 2)).toFloat().coerceIn(0f, 1f)
+                    val gainActive = (kotlin.math.sin(p * (kotlin.math.PI / 2)).toFloat() * active.trackGain).coerceIn(0f, 3.0f)
+                    val gainFading = (kotlin.math.cos(p * (kotlin.math.PI / 2)).toFloat() * (fading?.trackGain ?: 1f)).coerceIn(0f, 3.0f)
 
                     val fadingChunk = if (fading != null && !fading.isClosed) {
                         fading.pcmQueue.poll(10, TimeUnit.MILLISECONDS)
@@ -368,6 +379,7 @@ class FfmpegAudioPumpBackend(
                     } else {
                         PcmGainProcessor.applyGainDirect(activeChunk, activeChunk.size, gainActive)
                     }
+                    activeChunkTrackGain = 1f
 
                     if (fading != null && fading.isEofReached && fading.pcmQueue.isEmpty()) {
                         fading.close()
@@ -378,7 +390,12 @@ class FfmpegAudioPumpBackend(
                     fadingSession = null
                 }
 
-                writeAlignedChunk(line, activeChunk, runEqualizerAndViz = active.id == currentSessionId)
+                writeAlignedChunk(
+                    line = line,
+                    chunk = activeChunk,
+                    runEqualizerAndViz = active.id == currentSessionId,
+                    trackGain = activeChunkTrackGain,
+                )
 
                 if (active.id == currentSessionId) {
                     val elapsedMs = (line.microsecondPosition - active.lineStartMicrosecondPosition) / 1000L
@@ -424,7 +441,7 @@ class FfmpegAudioPumpBackend(
                         val gainFading = kotlin.math.cos(p * (kotlin.math.PI / 2)).toFloat().coerceIn(0f, 1f)
                         PcmGainProcessor.applyGainDirect(fadingChunk, fadingChunk.size, gainFading)
                     }
-                    writeAlignedChunk(line, fadingChunk, runEqualizerAndViz = true)
+                    writeAlignedChunk(line, fadingChunk, runEqualizerAndViz = true, trackGain = fading.trackGain)
                 } else if (fading.isEofReached && fading.pcmQueue.isEmpty()) {
                     fading.close()
                     fadingSession = null
@@ -475,6 +492,12 @@ class FfmpegAudioPumpBackend(
 
     override fun setVolume(volume: Float) {
         currentVolume = volume.coerceIn(0f, 1f)
+    }
+
+    override fun setTrackGain(gain: Float) {
+        val clamped = gain.coerceIn(0.1f, 3.0f)
+        currentTrackGain = clamped
+        activeSession?.trackGain = clamped
     }
 
     override fun getDurationMs(): Long = durationMs

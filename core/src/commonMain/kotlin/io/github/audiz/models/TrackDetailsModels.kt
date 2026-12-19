@@ -1,5 +1,8 @@
 package io.github.audiz.models
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
 enum class WikiSubject(val label: String) {
     SONG("О песне"),
     ARTIST("Об исполнителе"),
@@ -13,9 +16,10 @@ data class TrackWikiSummary(
     val subject: WikiSubject,
 )
 
+@Serializable
 data class TrackR128Info(
-    val integratedLoudness: Double,
-    val truePeak: Double,
+    @SerialName("i") val integratedLoudness: Double,
+    @SerialName("tp") val truePeak: Double = 0.0,
 )
 
 data class SimilarArtistSummary(

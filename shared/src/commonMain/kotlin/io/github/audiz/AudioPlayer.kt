@@ -18,6 +18,7 @@ expect class AudioPlayer() {
     fun getCurrentPositionMs(): Long
     fun seekTo(positionMs: Long)
     fun setVolume(volume: Float)
+    fun setTrackGain(gain: Float, resetAll: Boolean = false)
     fun setOnCompletionListener(listener: (() -> Unit)?)
     fun setOnInterruptionListener(listener: ((shouldPause: Boolean, canResume: Boolean) -> Unit)?)
     fun setOnNearEndListener(listener: (() -> Unit)?)

@@ -34,6 +34,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.audiz.dsp.AudioVisualizer
+import io.github.audiz.dsp.TrackGainAudioProcessor
 import io.github.audiz.dsp.EqualizerEngine
 import io.github.audiz.dsp.SpectrumBands
 import io.github.audiz.dsp.VisualizerConstants
@@ -226,7 +227,10 @@ actual class AudioPlayer actual constructor() {
         }
     }
 
+    private val trackProcessors = mutableMapOf<ExoPlayer, TrackGainAudioProcessor>()
+
     private fun createExoPlayer(): ExoPlayer {
+        val trackGain = TrackGainAudioProcessor()
         val context = AppContextHolder.appContext
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
@@ -237,7 +241,7 @@ actual class AudioPlayer actual constructor() {
                 // Приводим 24-bit / 32-bit PCM (например, Hi-Res FLAC-in-MP4) к 16-bit PCM,
                 // чтобы AudioTrack, Equalizer и Visualizer стабильно работали на всех Android-устройствах.
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(ToInt16PcmAudioProcessor()))
+                    .setAudioProcessors(arrayOf(ToInt16PcmAudioProcessor(), trackGain))
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
@@ -252,11 +256,12 @@ actual class AudioPlayer actual constructor() {
         return ExoPlayer.Builder(context, renderersFactory)
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ false)
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
+            .build().also { trackProcessors[it] = trackGain }
     }
 
     private fun releasePlayerSafely(player: ExoPlayer?) {
         if (player == null) return
+        trackProcessors.remove(player)
         try {
             player.stop()
         } catch (_: Exception) {}
@@ -795,6 +800,17 @@ actual class AudioPlayer actual constructor() {
             try {
                 activePlayer?.seekTo(safePos)
             } catch (_: Throwable) {}
+        }
+    }
+
+    actual fun setTrackGain(gain: Float, resetAll: Boolean) {
+        runOnMain {
+            if (resetAll) {
+                trackProcessors.values.forEach { it.gain = 1f }
+            } else {
+                val target = preparingPlayer ?: activePlayer ?: return@runOnMain
+                trackProcessors[target]?.gain = gain.takeIf { it.isFinite() }?.coerceIn(0.1f, 3f) ?: 1f
+            }
         }
     }
 

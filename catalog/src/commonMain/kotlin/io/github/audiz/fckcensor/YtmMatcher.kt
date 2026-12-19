@@ -18,6 +18,7 @@ object YtmMatcher {
         val bitrate: Int,
         val contentLength: Long?,
         val userAgent: String? = null,
+        val loudnessDb: Double? = null,
     )
 
     // Check edition labels before normalize() removes parentheses and brackets.

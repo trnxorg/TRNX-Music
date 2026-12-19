@@ -29,6 +29,7 @@ data class OurWaveSessionSnapshot(
     val softAttentionAnchors: List<FullTrackInfo> = emptyList(),
     val rejectedSeedIds: Set<String> = emptySet(),
     val cooledGenres: Set<String> = emptySet(),
+    val cooledArtists: Set<String> = emptySet(),
     val lockedGenres: Set<String> = emptySet(),
     val lockedYears: List<Int> = emptyList(),
 ) {
@@ -84,6 +85,7 @@ class OurWaveSessionMood {
 
     private val weightedAnchors = LinkedHashMap<String, WeightedAnchor>()
     private val genreWeights = HashMap<String, Float>()
+    private val cooledArtistWeights = HashMap<String, Float>()
     private val weightedYears = ArrayList<WeightedYear>()
     private val trackOriginSeeds = HashMap<String, String>()
     private val seedSkipCounts = HashMap<String, Int>()
@@ -94,6 +96,7 @@ class OurWaveSessionMood {
         consecutiveMoodSkips = 0
         weightedAnchors.clear()
         genreWeights.clear()
+        cooledArtistWeights.clear()
         weightedYears.clear()
         trackOriginSeeds.clear()
         seedSkipCounts.clear()
@@ -169,6 +172,10 @@ class OurWaveSessionMood {
                         addRejectedSeed(originSeed)
                     }
                 }
+                val primaryArtist = track.artists.firstOrNull()?.name?.let(::normalizeTrackTastePart).orEmpty()
+                if (primaryArtist.isNotEmpty()) {
+                    cooledArtistWeights[primaryArtist] = ((cooledArtistWeights[primaryArtist] ?: 0f) + 1.0f).coerceAtMost(2.5f)
+                }
                 val genre = track.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart).orEmpty()
                 if (genre.isNotEmpty()) {
                     genreWeights[genre] = ((genreWeights[genre] ?: 0f) - 0.65f).coerceAtLeast(-2.0f)
@@ -216,6 +223,10 @@ class OurWaveSessionMood {
             .filter { it.value <= -ACTIVE_GENRE_THRESHOLD }
             .sortedBy { it.value }
             .mapTo(LinkedHashSet()) { it.key }
+        val cooledArtists = cooledArtistWeights.entries
+            .filter { it.value >= ACTIVE_GENRE_THRESHOLD }
+            .sortedByDescending { it.value }
+            .mapTo(LinkedHashSet()) { it.key }
         val years = weightedYears
             .filter { it.weight >= ACTIVE_GENRE_THRESHOLD }
             .sortedByDescending { it.weight }
@@ -230,6 +241,7 @@ class OurWaveSessionMood {
             softAttentionAnchors = soft,
             rejectedSeedIds = rejectedSeedIds.toSet(),
             cooledGenres = cooledGenres,
+            cooledArtists = cooledArtists,
             lockedGenres = lockedGenres,
             lockedYears = years,
         )
@@ -270,6 +282,10 @@ class OurWaveSessionMood {
             rejectedSeedIds.remove(normId)
             trimAnchors()
         }
+        val primaryArtist = track.artists.firstOrNull()?.name?.let(::normalizeTrackTastePart).orEmpty()
+        if (primaryArtist.isNotEmpty()) {
+            cooledArtistWeights.remove(primaryArtist)
+        }
         val genre = track.albums.firstOrNull()?.genre?.let(::normalizeTrackTastePart).orEmpty()
         if (genre.isNotEmpty()) {
             val base = (genreWeights[genre] ?: 0f).coerceAtLeast(0f)
@@ -301,6 +317,14 @@ class OurWaveSessionMood {
             entry.setValue(entry.value * factor)
             if (abs(entry.value) < MIN_WEIGHT_CUTOFF) {
                 genreIt.remove()
+            }
+        }
+        val cooledIt = cooledArtistWeights.entries.iterator()
+        while (cooledIt.hasNext()) {
+            val entry = cooledIt.next()
+            entry.setValue(entry.value * factor)
+            if (entry.value < MIN_WEIGHT_CUTOFF) {
+                cooledIt.remove()
             }
         }
         val yearIt = weightedYears.iterator()

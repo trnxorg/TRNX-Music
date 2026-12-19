@@ -121,6 +121,7 @@ data class TrackInfo(
     val coverUri: String? = null,
     val albums: List<FullAlbumInfo> = emptyList(),
     val version: String? = null,
+    val r128: TrackR128Info? = null,
 ) {
     fun toFullTrackInfo(): FullTrackInfo = FullTrackInfo(
         id = id,
@@ -128,7 +129,8 @@ data class TrackInfo(
         durationMs = durationMs,
         artists = artists.map { FullArtistInfo(id = it.id, name = it.name) },
         version = version,
-        coverUri = coverUri
+        coverUri = coverUri,
+        r128 = r128,
     )
 }
 
@@ -173,7 +175,8 @@ data class FullTrackInfo(
     val coverUri: String? = null,
     // Яндекс отдаёт "explicit" для треков с нецензурной лирикой; используется
     // как сигнал к YTM-фолбэку (FckCensor) — само по себе НЕ означает цензуру аудио
-    val contentWarning: String? = null
+    val contentWarning: String? = null,
+    val r128: TrackR128Info? = null,
 )
 
 fun isLocalTrackId(id: String?): Boolean {
@@ -200,6 +203,7 @@ fun FullTrackInfo.toTrackInfo(): TrackInfo = TrackInfo(
     coverUri = coverUri,
     albums = albums,
     version = version,
+    r128 = r128,
 )
 
 @Serializable
@@ -473,5 +477,6 @@ data class TrackStreamMeta(
     // User-Agent, которым получен и проверен внешний поток (для googlevideo
     // важно не подменять его на UA другого Innertube-клиента).
     val userAgent: String? = null,
+    val loudnessDb: Double? = null
 )
 

@@ -38,6 +38,7 @@ actual object LocalStreamProxy {
     @Volatile private var isRecordToDiskFunc: (() -> Boolean)? = null
     @Volatile private var onTrackSavedCallback: ((trackId: String, filePath: String) -> Unit)? = null
     @Volatile private var onStreamReadFailedCallback: ((trackId: String) -> Unit)? = null
+    @Volatile private var onStreamMetaResolvedCallback: ((trackId: String, meta: TrackStreamMeta) -> Unit)? = null
 
     private val threadPool = Executors.newCachedThreadPool { runnable ->
         Thread(runnable).apply {
@@ -162,7 +163,8 @@ actual object LocalStreamProxy {
         getMusicStoragePath: () -> String,
         isRecordToDisk: () -> Boolean,
         onTrackSaved: ((trackId: String, filePath: String) -> Unit)?,
-        onStreamReadFailed: ((trackId: String) -> Unit)?
+        onStreamReadFailed: ((trackId: String) -> Unit)?,
+        onStreamMetaResolved: ((trackId: String, meta: TrackStreamMeta) -> Unit)?,
     ) {
         synchronized(stateLock) {
             if (serverSocket?.isClosed == false) return
@@ -172,6 +174,7 @@ actual object LocalStreamProxy {
             this.isRecordToDiskFunc = isRecordToDisk
             this.onTrackSavedCallback = onTrackSaved
             this.onStreamReadFailedCallback = onStreamReadFailed
+            this.onStreamMetaResolvedCallback = onStreamMetaResolved
 
             try {
                 val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -206,6 +209,7 @@ actual object LocalStreamProxy {
             } catch (_: Exception) {}
             serverSocket = null
             onStreamReadFailedCallback = null
+            onStreamMetaResolvedCallback = null
             assignedPort = 0
             sessions.values.forEach { it.close() }
             sessions.clear()
@@ -225,6 +229,7 @@ actual object LocalStreamProxy {
             val session = withContext(Dispatchers.IO) {
                 sessions[sessionKey] ?: run {
                     val meta = repo.getTrackStreamMeta(cleanTrackId, quality)
+                    onStreamMetaResolvedCallback?.invoke(cleanTrackId, meta)
                     val newSession = TrackStreamSession(cleanTrackId, quality, meta, repo)
                     evictOldSessions()
                     sessions[sessionKey] = newSession
@@ -298,6 +303,7 @@ actual object LocalStreamProxy {
                 val meta = runBlocking(Dispatchers.IO) {
                     repo.getTrackStreamMeta(trackId, quality)
                 }
+                onStreamMetaResolvedCallback?.invoke(trackId, meta)
                 val newSession = TrackStreamSession(trackId, quality, meta, repo)
                 evictOldSessions()
                 sessions[sessionKey] = newSession
@@ -516,6 +522,13 @@ actual object LocalStreamProxy {
         val existingFile = File(finalPath)
         if (existingFile.exists() && existingFile.length() > 0) {
             onTrackSavedCallback?.invoke(session.trackId, finalPath)
+            return
+        }
+        val resolvedElsewhere = io.github.audiz.resolveLocalPath(finalPath)
+        val elsewhereFile = File(resolvedElsewhere)
+        if (resolvedElsewhere != finalPath && elsewhereFile.exists() && elsewhereFile.length() > 0L) {
+            AppLogger.d("LocalStreamProxy", "⏭️ [StreamProxy] Дубликат пропущен, трек уже есть на диске: $resolvedElsewhere")
+            onTrackSavedCallback?.invoke(session.trackId, resolvedElsewhere)
             return
         }
 

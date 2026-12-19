@@ -118,6 +118,7 @@ object YtmCatalog {
         val bitrate: Int,
         val contentLength: Long?,
         val userAgent: String? = null,
+    val loudnessDb: Double? = null,
     )
 
     // ---- авторизация ----
@@ -982,7 +983,7 @@ object YtmCatalog {
 
     internal suspend fun downloadStreams(videoId: String): List<YtmMatcher.AudioStream> =
         playerStreams(videoId, compareAll = true).map {
-            YtmMatcher.AudioStream(it.url, it.mimeType, it.bitrate, it.contentLength, it.userAgent)
+            YtmMatcher.AudioStream(it.url, it.mimeType, it.bitrate, it.contentLength, it.userAgent, it.loudnessDb)
         }
 
     private suspend fun playerStreams(videoId: String, compareAll: Boolean): List<YtmStream> {
@@ -1105,6 +1106,7 @@ object YtmCatalog {
                         ?: o["bitrate"]?.jsonPrimitive?.intOrNull ?: 0,
                     contentLength = o["contentLength"]?.jsonPrimitive?.longOrNull,
                     userAgent = ctx.ua,
+                    loudnessDb = youtubeLoudnessDb(obj, o),
                 ),
                 cipher,
             )

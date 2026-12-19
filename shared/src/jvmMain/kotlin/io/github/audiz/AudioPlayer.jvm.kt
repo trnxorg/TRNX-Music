@@ -86,6 +86,7 @@ actual class AudioPlayer actual constructor() {
     @Volatile private var isFallbackMode: Boolean = false
 
     @Volatile private var currentVolume: Float = 1f
+    @Volatile private var currentTrackGain: Float = 1f
     private var currentFile: File? = null
     @Volatile private var currentStreamUrl: String? = null
     @Volatile private var cachedWavFile: File? = null
@@ -416,6 +417,14 @@ actual class AudioPlayer actual constructor() {
         ffmpegPumpBackend.setVolume(currentVolume)
         jlayerBackend.setVolume(currentVolume)
         systemProcessBackend.setVolume(currentVolume)
+    }
+
+    actual fun setTrackGain(gain: Float, resetAll: Boolean) {
+        currentTrackGain = gain.coerceIn(0.1f, 3.0f)
+        javaFxBackend.setTrackGain(currentTrackGain)
+        ffmpegPumpBackend.setTrackGain(currentTrackGain)
+        jlayerBackend.setTrackGain(currentTrackGain)
+        systemProcessBackend.setTrackGain(currentTrackGain)
     }
 
     actual fun setOnCompletionListener(listener: (() -> Unit)?) {

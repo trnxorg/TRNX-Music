@@ -34,6 +34,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import io.github.audiz.player.TrackLoudnessStore
+import io.github.audiz.player.originalLoudness
 import io.github.audiz.util.AppLogger
 
 /** Не даёт полной фоновой предзагрузке конкурировать за память с пакетным скачиванием альбома. */
@@ -127,6 +129,7 @@ class DownloadManager(
     private val getPlayingTrackCoverUrl: (() -> String?)? = null,
     private val onStorageStatusMessage: (String) -> Unit = onStatusMessage
 ) {
+    internal var trackLoudnessStore: TrackLoudnessStore? = null
     /**
      * Вторичный конструктор для 100% обратной совместимости.
      */
@@ -423,6 +426,7 @@ class DownloadManager(
                 }
 
                 if (success) {
+                    trackLoudnessStore?.removeTrack(localPath, cleanArtist, cleanTitle)
                     LocalTrackResolver.invalidateAllCaches()
                     downloadVersion++
                     onTrackDeleted?.invoke(trackId, isPlayingCurrent, removePlaylistEntries)
@@ -536,7 +540,9 @@ class DownloadManager(
             val savedPath = if (cloudId != null) {
                 writer.saveSoundCloud(trackId, cloudId, tags, key, cloudSave)
             } else if (youtube != null) {
-                writer.saveYoutube(trackId, youtube, tags, key, duration)
+                writer.saveYoutube(trackId, youtube, tags, key, duration, onSavedLoudness = { path, db ->
+                    trackLoudnessStore?.recordSavedTrack(path, cleanArtist, cleanTitle, db)
+                })
             } else {
                 val audioData = if (batchInfo != null && canUseBatchLink(trackId)) {
                     repository.downloadTrackAudioFromInfo(batchInfo)
@@ -547,6 +553,10 @@ class DownloadManager(
                 if (key != downloadKey(trackId)) return TrackDownloadFailure("Версия изменилась. Повторите загрузку")
                 withContext(DispatcherIO) {
                     writer.savePrepared(trackId, cleanArtist, cleanTitle, tagged.extension, tagged.bytes, key, duration)
+                }.also { path ->
+                    trackLoudnessStore?.recordSavedTrack(
+                        path, cleanArtist, cleanTitle, audioData.loudnessDb, info?.originalLoudness(trackId),
+                    )
                 }
             }
             if (notifyDownloadChanged) downloadVersion++

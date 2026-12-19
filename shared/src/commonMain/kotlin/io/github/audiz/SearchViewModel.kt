@@ -703,6 +703,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         },
         onStoragePathUpdated = { _ ->
             viewModelScope.launch { playlistManager.hiddenRecommendationsStore.loadFromDisk() }
+            viewModelScope.launch { artistSimilarityStore.loadFromDisk() }
+            viewModelScope.launch { trackLoudnessStore.loadFromDisk() }
             playlistManager.loadPersonalPlaylists()
             playlistManager.loadEditorialShowcase()
             playlistManager.loadUserPlaylists()
@@ -819,6 +821,20 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         }
     }
 
+    private val artistSimilarityStore = io.github.audiz.wave.ArtistSimilarityStore(
+        scope = viewModelScope,
+        getMusicStoragePath = { settingsManager.musicStoragePath },
+    ).also { store ->
+        viewModelScope.launch { store.loadFromDisk() }
+    }
+
+    private val trackLoudnessStore = io.github.audiz.player.TrackLoudnessStore(
+        scope = viewModelScope,
+        getMusicStoragePath = { settingsManager.musicStoragePath },
+    ).also { store ->
+        viewModelScope.launch { store.loadFromDisk() }
+    }
+
     private val ourWaveEngine: io.github.audiz.wave.OurWaveEngine by lazy {
         val catalog = TrnxWaveCatalog({ currentAccessToken.isNotBlank() }, ::registerCatalogTracks)
         io.github.audiz.wave.OurWaveEngine(
@@ -842,6 +858,14 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
                 waveLoopProtectionEnabled && recentPlaybackHistory.wasTrackPlayedRecently(track, limit)
             },
             awaitHiddenStoreLoaded = { playlistManager.awaitHiddenStoreLoaded() },
+            getSimilarityGraph = {
+            artistSimilarityStore.awaitLoaded()
+            artistSimilarityStore.snapshotGraph()
+        },
+        getCoListens = { recentPlaybackHistory.coListenedArtistPairs() },
+        getLastPlays = recentPlaybackHistory::lastPlayedAtByTasteKey,
+        recordRadio = { seed, artists -> artistSimilarityStore.recordRadioBatch(seed, artists) },
+            getLocalPlaylists = { localPlaylists.toList() },
         )
     }
 
@@ -865,6 +889,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         onError = { playbackErrorEvents.trySend(it) },
         getMusicStoragePath = { settingsManager.musicStoragePath },
         ourWaveEngineProvider = { ourWaveEngine },
+        onStationArtistsLoaded = { artists -> artistSimilarityStore.recordStationBatch(artists) },
     )
 
     val localMediaManager = LocalMediaManager()
@@ -937,7 +962,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         onStorageStatusMessage = { storageStatusMessage = it },
         findTrackInfo = { playbackManager.findTrackInfo(it) },
         getPlayingTrackCoverUrl = { playerCoverUri }
-    )
+    ).also { it.trackLoudnessStore = trackLoudnessStore }
 
     val playbackSessionManager = PlaybackSessionManager(viewModelScope)
 
@@ -967,6 +992,13 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
             val info = playbackManager.findTrackInfo(trackId)?.takeIf { PlaybackQueueManager.isSameTrack(it, trackId) }
             val resolvedCover = info?.coverUri?.takeIf { it.isNotBlank() }
                 ?: playerCoverUri?.takeIf { it.isNotBlank() }
+            val playbackOrigin = when {
+                !waveManager.isWaveMode -> io.github.audiz.player.PlaybackHistoryOrigin.USER
+                info?.isLocal == true || isLocalTrackId(trackId) ||
+                    io.github.audiz.wave.OurWaveSeeds.modeForSeeds(waveManager.currentWaveSeeds) == io.github.audiz.wave.OurWaveMode.OFFLINE ->
+                    io.github.audiz.player.PlaybackHistoryOrigin.OFFLINE_WAVE
+                else -> io.github.audiz.player.PlaybackHistoryOrigin.ONLINE_WAVE
+            }
             recentPlaybackHistory.record(
                 trackId = trackId,
                 track = info,
@@ -974,6 +1006,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
                 artist = playerArtistName,
                 coverUri = resolvedCover,
                 durationMs = playerDurationMs,
+                origin = playbackOrigin,
             )
             if (!resolvedCover.isNullOrBlank()) {
                 latestHistoryCoverUri = resolvedCover
@@ -1007,7 +1040,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
                 playbackSessionManager.updateTrackMetadata(track)
             }
         }
-    )
+    ).also { it.trackLoudnessStore = trackLoudnessStore }
 
     val playlistManager: PlaylistManager = PlaylistManager(
         scope = viewModelScope,
@@ -1185,6 +1218,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         getMusicStoragePath = { settingsManager.musicStoragePath },
         onPlaylistsUpdated = { playlistManager.loadLocalPlaylistsFromDisk() }
     ).apply {
+        trackLoudnessStore = this@SearchViewModel.trackLoudnessStore
         playlistManager.onLocalPlaylistsChanged = {
             invalidateLocalManifestAndRefresh()
         }
@@ -1198,6 +1232,9 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
 
     val playerCrossfadeSeconds: Int get() = playbackManager.crossfadeSeconds
     fun changeCrossfade(seconds: Int) = playbackManager.changeCrossfade(seconds)
+
+    val isVolumeNormalizationEnabled: Boolean get() = playbackManager.isVolumeNormalizationEnabled
+    fun toggleVolumeNormalization(enabled: Boolean) = playbackManager.toggleVolumeNormalization(enabled)
 
     val playerTrackId: String? get() = playbackManager.trackId
     internal val playerTrackArtists by derivedStateOf {
@@ -3475,6 +3512,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
 
     override fun onCleared() {
         super.onCleared()
+        artistSimilarityStore.close()
+        trackLoudnessStore.close()
         playbackManager.release()
     }
 }

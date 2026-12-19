@@ -55,6 +55,7 @@ class WaveManager(
     private val awaitRecentHistory: suspend () -> Unit = {},
     private val getMusicStoragePath: () -> String = { "" },
     private val ourWaveEngineProvider: (() -> OurWaveEngine)? = null,
+    private val onStationArtistsLoaded: ((List<String>) -> Unit)? = null,
 ) : WavePlaybackBridge {
     private val ourWaveEngine: OurWaveEngine? by lazy { ourWaveEngineProvider?.invoke() }
     private val ourWaveSessionMood = OurWaveSessionMood()
@@ -1633,6 +1634,9 @@ class WaveManager(
         waveBatchId = response.batchId
         if (replaceQueue) waveTracks.clear()
         val newTracks = response.sequence.mapNotNull { it.track }
+        if (newTracks.size >= 2) {
+            onStationArtistsLoaded?.invoke(newTracks.mapNotNull { it.artists.firstOrNull()?.name })
+        }
         val existingIds = if (replaceQueue) emptySet() else waveTracks.map { it.id }.toSet()
         val pastIds = wavePastTracks.map { it.id }.toSet()
         val forbiddenIds = buildSet {

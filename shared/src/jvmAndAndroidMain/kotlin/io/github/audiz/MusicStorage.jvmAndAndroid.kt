@@ -875,7 +875,7 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
         val cleanTitle = trackTitle.trim()
         val sanitizedArtist = sanitizeDirName(cleanArtist.ifBlank { "Unknown Artist" })
         val knownExtensions = LOCAL_AUDIO_EXTENSIONS
-        val candidateFolders = listOf(File(basePath, "HQ"), File(basePath, "LQ"), File(basePath))
+        val candidateFolders = DownloadPlatform.libraryFolders.map { File(basePath, it) } + File(basePath)
 
         var wasDeleted = false
         for (folder in candidateFolders) {

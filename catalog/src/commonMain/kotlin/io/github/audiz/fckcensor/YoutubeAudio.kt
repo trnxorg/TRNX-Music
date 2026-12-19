@@ -64,7 +64,7 @@ class YoutubeDownload internal constructor(
                 continue
             }
             val type = YtmFallback.audioContainerExtension(stream.mimeType)
-            val source = YoutubeAudioSource(size, type, (stream.bitrate / 1000).takeIf { it > 0 }) { start, end ->
+            val source = YoutubeAudioSource(size, type, (stream.bitrate / 1000).takeIf { it > 0 }, stream.loudnessDb) { start, end ->
                 fetchRange(stream, start, end)
             }
             try {
@@ -93,6 +93,7 @@ class YoutubeAudioSource(
     val length: Long,
     val extension: String,
     val bitrate: Int?,
+    val loudnessDb: Double? = null,
     private val fetchRange: suspend (Long, Long) -> ByteArray,
 ) {
     suspend fun read(offset: Long): ByteArray {

@@ -67,6 +67,7 @@ data class SettingsState(
     val storageStatusMessage: String? = null,
     val uiMode: String = "mobile",
     val crossfadeSeconds: Int = 3,
+    val isVolumeNormalizationEnabled: Boolean = true,
     val isUiWatchdogActive: Boolean = false,
     val plusStatus: PlusStatus? = null,
     val aiFilterMode: AiFilterMode = AiFilterMode.LABELS,
@@ -117,6 +118,7 @@ data class SettingsActions(
     val onOpenLogs: (() -> Unit)? = null,
     val onSaveUiMode: (String) -> Unit = {},
     val onSaveCrossfade: (Int) -> Unit = {},
+    val onToggleVolumeNormalization: (Boolean) -> Unit = {},
     val onToggleUiWatchdog: (Boolean) -> Unit = {},
     val onRefreshPlusSubscription: () -> Unit = {},
     val onProjectOpened: () -> Unit = {},
@@ -344,7 +346,7 @@ private enum class SettingsSection(
 ) {
     Account("Аккаунты и источники", Icons.Filled.PersonOutline, emptyList()),
     Controls("Управление", Icons.Filled.Gamepad, listOf(SettingsBlock.Controls)),
-    Sound("Звук", Icons.Filled.GraphicEq, listOf(SettingsBlock.Crossfade, SettingsBlock.Equalizer)),
+    Sound("Звук", Icons.Filled.GraphicEq, listOf(SettingsBlock.VolumeNormalization, SettingsBlock.Crossfade, SettingsBlock.Equalizer)),
     Downloads(
         "Загрузки", Icons.Filled.Download,
         listOf(SettingsBlock.DownloadQuality, SettingsBlock.RecordToDisk, SettingsBlock.DownloadFolder, SettingsBlock.Storage)

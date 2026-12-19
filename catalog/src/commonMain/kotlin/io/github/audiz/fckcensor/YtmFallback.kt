@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -234,6 +235,7 @@ object YtmFallback {
                     totalSizeBytes = persistedSize,
                     encrypted = false,
                     userAgent = o["ua"]?.jsonPrimitive?.contentOrNull,
+                    loudnessDb = o["loudnessDb"]?.jsonPrimitive?.doubleOrNull?.takeIf { it.isFinite() },
                 )
                 matchCache.putIfAbsent(id, meta to exp)
             }
@@ -262,6 +264,7 @@ object YtmFallback {
                         put("br", meta.bitrate ?: 0)
                         put("size", meta.totalSizeBytes)
                         meta.userAgent?.let { put("ua", it) }
+                        meta.loudnessDb?.let { put("loudnessDb", it) }
                         put("exp", p.second)
                     }
                 }
@@ -456,6 +459,7 @@ object YtmFallback {
             encrypted = false,
             sourceId = videoId,
             userAgent = stream.userAgent,
+            loudnessDb = stream.loudnessDb,
         )
         matchCache[cacheKey] = meta to (now + MATCH_TTL_MS)
         CoreLogger.i("YtmFallback", "Принудительная замена для $trackId → $videoId")
@@ -494,6 +498,7 @@ object YtmFallback {
             encrypted = false,
             sourceId = YTM_DIRECT_SOURCE_ID,
             userAgent = stream.userAgent,
+            loudnessDb = stream.loudnessDb,
         )
     }
 

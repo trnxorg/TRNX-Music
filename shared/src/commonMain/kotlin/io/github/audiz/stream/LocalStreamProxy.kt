@@ -1,6 +1,7 @@
 package io.github.audiz.stream
 
 import io.github.audiz.api.MusicRepository
+import io.github.audiz.models.TrackStreamMeta
 
 /**
  * 🌐 Кроссплатформенный локальный HTTP стриминг-прокси (Zero Latency Streaming).
@@ -13,7 +14,8 @@ expect object LocalStreamProxy {
         getMusicStoragePath: () -> String,
         isRecordToDisk: () -> Boolean,
         onTrackSaved: ((trackId: String, filePath: String) -> Unit)? = null,
-        onStreamReadFailed: ((trackId: String) -> Unit)? = null
+        onStreamReadFailed: ((trackId: String) -> Unit)? = null,
+        onStreamMetaResolved: ((trackId: String, meta: TrackStreamMeta) -> Unit)? = null,
     )
     fun stop()
     fun getStreamUrl(trackId: String, quality: String, title: String, artist: String): String

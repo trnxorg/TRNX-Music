@@ -725,7 +725,7 @@ object UncensorSources {
 
     internal suspend fun builtInAudio(videoId: String): AudioStream? =
         YtmCatalog.getStream(videoId)?.let {
-            AudioStream(it.url, it.mimeType, it.bitrate, it.contentLength, it.userAgent)
+            AudioStream(it.url, it.mimeType, it.bitrate, it.contentLength, it.userAgent, it.loudnessDb)
         }
 
     suspend fun streamAny(videoId: String): AudioStream? {

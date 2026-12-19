@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -57,6 +58,7 @@ internal enum class SettingsBlock {
     Controls,
     RecordToDisk,
     Equalizer,
+    VolumeNormalization,
     Crossfade,
     DownloadQuality,
     Theme,
@@ -91,6 +93,7 @@ internal enum class SettingsBlock {
             Controls -> org.trnx.music.handheld.HandheldSettings()
             RecordToDisk -> RecordToDiskSettings(state, actions)
             Equalizer -> EqualizerSettings(actions)
+            VolumeNormalization -> VolumeNormalizationSettings(state, actions)
             Crossfade -> CrossfadeSettings(state, actions)
             DownloadQuality -> DownloadQualitySettings(state, actions)
             Theme -> ThemeSettings(state, actions)
@@ -233,6 +236,29 @@ private fun EqualizerSettings(actions: SettingsActions) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun VolumeNormalizationSettings(state: SettingsState, actions: SettingsActions) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .toggleable(
+                value = state.isVolumeNormalizationEnabled,
+                role = Role.Switch,
+                onValueChange = actions.onToggleVolumeNormalization,
+            ).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text("Нормализация громкости", style = MaterialTheme.typography.labelLarge)
+            Text(
+                "Выравнивает громкость при воспроизведении, если для трека известен уровень громкости.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = state.isVolumeNormalizationEnabled, onCheckedChange = null)
     }
 }
 

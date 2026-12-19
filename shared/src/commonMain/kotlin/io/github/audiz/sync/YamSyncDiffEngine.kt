@@ -285,7 +285,15 @@ object YamSyncDiffEngine {
     fun pickBestTrackRepresentation(local: YamSyncTrack, remote: YamSyncTrack): YamSyncTrack {
         val localScore = scoreTrackMetadata(local)
         val remoteScore = scoreTrackMetadata(remote)
-        return if (localScore >= remoteScore) local else remote
+        val winner = if (localScore >= remoteScore) local else remote
+        val other = if (winner === local) remote else local
+        val mergedFolder = winner.sourceFolder ?: other.sourceFolder
+        val mergedLoudness = winner.loudnessDb ?: other.loudnessDb
+        return if (mergedFolder != winner.sourceFolder || mergedLoudness != winner.loudnessDb) {
+            winner.copy(sourceFolder = mergedFolder, loudnessDb = mergedLoudness)
+        } else {
+            winner
+        }
     }
 
     private fun scoreTrackMetadata(track: YamSyncTrack): Int {

@@ -32,6 +32,7 @@ object AppConfigKeys {
     const val RECORD_TO_DISK = "record_to_disk"
     const val MUSIC_STORAGE_PATH = "music_storage_path"
     const val PLAYER_VOLUME = "player_volume"
+    const val PLAYER_VOLUME_NORMALIZATION = "player_volume_normalization"
     const val PLAYER_CROSSFADE_SECONDS = "player_crossfade_seconds"
     const val VISUALIZER_LATENCY_MS = "visualizer_latency_ms"
     const val SPECTRUM_VISUALIZER_ENABLED = "spectrum_visualizer_enabled"

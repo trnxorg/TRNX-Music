@@ -103,7 +103,7 @@ class CatalogRepository(context: ApiSessionContext = ApiSessionContext()) : Musi
         meta: io.github.audiz.models.TrackStreamMeta,
     ): DownloadedTrackAudio {
         fun downloaded(freshMeta: io.github.audiz.models.TrackStreamMeta, bytes: ByteArray) =
-            DownloadedTrackAudio(result = bytes, type = freshMeta.codec, bitrate = freshMeta.bitrate)
+            DownloadedTrackAudio(result = bytes, type = freshMeta.codec, bitrate = freshMeta.bitrate, loudnessDb = freshMeta.loudnessDb)
 
         // sourceId есть у YouTube/внешних кандидатов. Точные статические базы и
         // Deezer здесь не перерезолвим: их права и схема ссылок другие.
