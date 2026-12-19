@@ -1804,6 +1804,7 @@ class OurWaveEngine internal constructor(
         val candidates = ArrayList<Pair<String, FullTrackInfo>>()
         val freshOrigins = HashSet<String>()
         var firstErrorReason: String? = rateLimitFailure
+        var rateLimitError: Throwable? = null
 
         // Последовательные запросы с кэшем и ранним выходом: не шлём залп параллельных POST.
         for (vid in resolvedVideoIds) {
@@ -1812,10 +1813,13 @@ class OurWaveEngine internal constructor(
             val cached = getCachedRadio(vid)
             if (cached != null) {
                 val cleanCached = OurWaveRanker.filterPoisonedRadioTracks(seedTrack, cached, userLikesCyrillicRatio)
+                AppLogger.d(TAG, "Кэш YouTube Radio для $vid: ${cleanCached.size} треков")
                 for (t in cleanCached.take(limitPerSeed)) candidates.add(seedKey to t)
                 if (candidates.size >= targetCandidates) break
                 continue
             }
+
+            if (rateLimitError != null) continue
 
             if (networkCallsMade > 0) {
                 delay(INTER_REQUEST_DELAY_MS)
@@ -1833,8 +1837,7 @@ class OurWaveEngine internal constructor(
                 val reason = formatRadioErrorReason(e)
                 if (firstErrorReason == null) firstErrorReason = reason
                 if (isRateLimitError(e)) {
-                    recordRateLimit(e)
-                    break
+                    rateLimitError = e
                 }
                 emptyList()
             }
@@ -1846,6 +1849,10 @@ class OurWaveEngine internal constructor(
                 for (t in tracks.take(limitPerSeed)) candidates.add(seedKey to t)
                 if (candidates.size >= targetCandidates) break
             }
+        }
+
+        if (candidates.isEmpty() && rateLimitError != null) {
+            recordRateLimit(rateLimitError)
         }
 
         return RadioCollectionResult(
@@ -1887,7 +1894,12 @@ class OurWaveEngine internal constructor(
 
     private fun formatRadioErrorReason(error: Throwable): String {
         val raw = error.message?.trim().orEmpty()
+        val lower = raw.lowercase()
         return when {
+            "failed to connect" in lower || "connection refused" in lower ->
+                "Не удалось подключиться к прокси или YouTube ($raw)"
+            "403" in raw && "sorry" in lower ->
+                "YouTube временно ограничил запросы с этого прокси (HTTP 403 Sorry)"
             "403" in raw -> "YouTube Music вернул HTTP 403 (ограничение сети или прокси)"
             "429" in raw -> "YouTube Music вернул HTTP 429 (слишком много запросов)"
             raw.isNotEmpty() -> raw

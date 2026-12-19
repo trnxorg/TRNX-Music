@@ -38,6 +38,11 @@ class MusicRepository(
         youTubeMusicClient.onProxyChanged()
     }
 
+    fun resetExternalSession() {
+        externalHttpClientHolder.resetClient()
+        youTubeMusicClient.onProxyChanged()
+    }
+
     suspend fun searchYouTubeTracks(query: String, limit: Int = 25): List<TrackInfo> =
         youTubeMusicClient.searchTracks(query, limit)
 

@@ -91,8 +91,16 @@ class YouTubeMusicClient(
         val activeUrlByVideoId: Map<String, String> = emptyMap(),
     )
 
+    internal enum class RadioClientKind(val label: String) {
+        WEB("WEB"),
+        WEB_REMIX("WEB_REMIX"),
+        IOS("IOS"),
+    }
+
     @kotlin.concurrent.Volatile
     private var cachedVisitorData: String? = null
+    @kotlin.concurrent.Volatile
+    private var preferredRadioClient: RadioClientKind = RadioClientKind.WEB
     private val stateMutex = Mutex()
     private val refreshMutex = Mutex()
     private val urlUserAgents = LinkedHashMap<String, String>()
@@ -109,6 +117,8 @@ class YouTubeMusicClient(
 
     fun onProxyChanged() {
         pendingResetGeneration++
+        cachedVisitorData = null
+        preferredRadioClient = RadioClientKind.WEB
         urlLookup = UrlLookupSnapshot()
     }
 
@@ -235,8 +245,9 @@ class YouTubeMusicClient(
         clientVersion: String = WEB_REMIX_CLIENT_VERSION,
         userAgent: String = WEB_USER_AGENT,
         includeReferer: Boolean = true,
+        includeVisitorData: Boolean = true,
     ): String {
-        val visitorData = cachedVisitorData?.takeIf { it.isNotBlank() }
+        val visitorData = if (includeVisitorData) cachedVisitorData?.takeIf { it.isNotBlank() } else null
         val response = getHttpClient().post(url) {
             contentType(ContentType.Application.Json)
             header(HttpHeaders.Origin, origin)
@@ -315,7 +326,7 @@ class YouTubeMusicClient(
         put("browseId", browseId)
     }
 
-    private fun buildNextPayload(videoId: String): JsonObject = buildJsonObject {
+    private fun buildNextPayload(videoId: String, includeVisitorData: Boolean = false): JsonObject = buildJsonObject {
         putJsonObject("context") {
             putJsonObject("client") {
                 put("clientName", "WEB_REMIX")
@@ -323,7 +334,9 @@ class YouTubeMusicClient(
                 // Keep radio hl=en so YouTube Music doesn't backfill obscure seeds with regional CIS charts.
                 put("hl", "en")
                 put("gl", "US")
-                cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+                if (includeVisitorData) {
+                    cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+                }
             }
         }
         put("videoId", videoId)
@@ -331,7 +344,7 @@ class YouTubeMusicClient(
         put("isAudioOnly", true)
     }
 
-    private fun buildIosNextPayload(videoId: String): JsonObject = buildJsonObject {
+    private fun buildIosNextPayload(videoId: String, includeVisitorData: Boolean = false): JsonObject = buildJsonObject {
         putJsonObject("context") {
             putJsonObject("client") {
                 put("clientName", "IOS")
@@ -342,110 +355,169 @@ class YouTubeMusicClient(
                 put("osVersion", "18.3.2.22D82")
                 put("hl", "en")
                 put("gl", "US")
-                cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+                if (includeVisitorData) {
+                    cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+                }
             }
         }
         put("videoId", videoId)
         put("playlistId", "RDAMVM$videoId")
     }
 
-    private fun buildWebNextPayload(videoId: String): JsonObject = buildJsonObject {
+    private fun buildWebNextPayload(videoId: String, includeVisitorData: Boolean = false): JsonObject = buildJsonObject {
         putJsonObject("context") {
             putJsonObject("client") {
                 put("clientName", "WEB")
                 put("clientVersion", WEB_CLIENT_VERSION)
                 put("hl", "en")
                 put("gl", "US")
-                cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+                if (includeVisitorData) {
+                    cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+                }
             }
         }
         put("videoId", videoId)
         put("playlistId", "RDAMVM$videoId")
     }
 
+    internal fun currentRadioClientOrder(): List<RadioClientKind> {
+        val preferred = preferredRadioClient
+        val rest = DEFAULT_RADIO_CLIENT_ORDER.filter { it != preferred }
+        return listOf(preferred) + rest
+    }
+
     suspend fun getRadioTracks(videoId: String, limit: Int = 25): List<FullTrackInfo> {
         val cleanVideoId = videoId.removePrefix("yt:").substringBefore(":").trim()
         if (cleanVideoId.isEmpty()) return emptyList()
-        val errors = mutableListOf<Pair<String, Exception>>()
+        applyPendingResetIfNeeded()
 
-        suspend fun tryEndpoint(
-            label: String,
-            url: String,
-            payload: JsonObject,
-            origin: String,
-            clientNumber: String,
-            clientVersion: String,
-            userAgent: String = WEB_USER_AGENT,
-            includeReferer: Boolean = true,
-        ): List<FullTrackInfo>? {
-            return try {
-                val bodyText = executeYouTubeMusicPost(
-                    url = url,
-                    payload = payload,
-                    origin = origin,
-                    clientNumber = clientNumber,
-                    clientVersion = clientVersion,
-                    userAgent = userAgent,
-                    includeReferer = includeReferer,
-                )
-                val tracks = parseRadioResponse(bodyText, seedVideoId = cleanVideoId, limit = limit)
-                if (tracks.isNotEmpty()) tracks else null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errors.add(label to e)
-                null
+        val attemptOrder = currentRadioClientOrder()
+        val initialPreferred = attemptOrder.first()
+        val errors = mutableListOf<Pair<String, String>>()
+
+        for (kind in attemptOrder) {
+            when (val result = tryRadioEndpoint(kind, cleanVideoId, limit)) {
+                is RadioAttemptResult.Success -> {
+                    preferredRadioClient = kind
+                    if (errors.isEmpty()) {
+                        CoreLogger.d(
+                            "YouTubeMusicClient",
+                            "YouTube Radio (${kind.label}) OK для $cleanVideoId: ${result.tracks.size} треков (${result.bodyLength} байт)",
+                        )
+                    } else {
+                        CoreLogger.i(
+                            "YouTubeMusicClient",
+                            "YouTube Radio fallback через ${kind.label} успешен для $cleanVideoId (${result.tracks.size} треков, ${result.bodyLength} байт; предыдущие: ${errors.joinToString("; ") { "${it.first}=${it.second}" }})",
+                        )
+                    }
+                    if (kind != initialPreferred) {
+                        CoreLogger.i(
+                            "YouTubeMusicClient",
+                            "Предпочтительный клиент YouTube Radio переключён: ${initialPreferred.label} -> ${kind.label}",
+                        )
+                    }
+                    return result.tracks
+                }
+                is RadioAttemptResult.Failure -> {
+                    errors.add(kind.label to result.message)
+                }
             }
         }
 
-        tryEndpoint(
-            label = "WEB_REMIX",
-            url = NEXT_URL,
-            payload = buildNextPayload(cleanVideoId),
-            origin = "https://music.youtube.com",
-            clientNumber = WEB_REMIX_CLIENT_NUMBER,
-            clientVersion = WEB_REMIX_CLIENT_VERSION,
-        )?.let { return it }
-
-        // Нативный iOS-клиент и www.youtube.com/next обходят web-ограничения music.youtube.com на части прокси/VPN.
-        tryEndpoint(
-            label = "IOS",
-            url = YOUTUBE_NEXT_URL,
-            payload = buildIosNextPayload(cleanVideoId),
-            origin = "https://www.youtube.com",
-            clientNumber = IOS_CLIENT_NUMBER,
-            clientVersion = IOS_CLIENT_VERSION,
-            userAgent = IOS_USER_AGENT,
-            includeReferer = false,
-        )?.let { tracks ->
-            CoreLogger.i(
-                "YouTubeMusicClient",
-                "YouTube Radio fallback через IOS успешен для $cleanVideoId (${tracks.size} треков; WEB_REMIX: ${errors.firstOrNull()?.second?.message})",
-            )
-            return tracks
-        }
-
-        tryEndpoint(
-            label = "WEB",
-            url = YOUTUBE_NEXT_URL,
-            payload = buildWebNextPayload(cleanVideoId),
-            origin = "https://www.youtube.com",
-            clientNumber = WEB_CLIENT_NUMBER,
-            clientVersion = WEB_CLIENT_VERSION,
-        )?.let { tracks ->
-            CoreLogger.i(
-                "YouTubeMusicClient",
-                "YouTube Radio fallback через WEB успешен для $cleanVideoId (${tracks.size} треков; предыдущие: ${errors.joinToString("; ") { "${it.first}=${it.second.message}" }})",
-            )
-            return tracks
-        }
-
         if (errors.isNotEmpty()) {
-            val summary = errors.joinToString("; ") { "${it.first}: ${it.second.message}" }
-            throw Exception(summary, errors.first().second)
+            val summary = errors.joinToString("; ") { "${it.first}: ${it.second}" }
+            throw Exception(summary)
         }
         return emptyList()
     }
+
+    private sealed interface RadioAttemptResult {
+        data class Success(val tracks: List<FullTrackInfo>, val bodyLength: Int) : RadioAttemptResult
+        data class Failure(val message: String) : RadioAttemptResult
+    }
+
+    private suspend fun tryRadioEndpoint(
+        kind: RadioClientKind,
+        cleanVideoId: String,
+        limit: Int,
+    ): RadioAttemptResult {
+        val (url, payload, origin, clientNumber, clientVersion, userAgent, includeReferer) = when (kind) {
+            RadioClientKind.WEB -> RadioEndpointRequest(
+                url = YOUTUBE_NEXT_URL,
+                payload = buildWebNextPayload(cleanVideoId, includeVisitorData = false),
+                origin = "https://www.youtube.com",
+                clientNumber = WEB_CLIENT_NUMBER,
+                clientVersion = WEB_CLIENT_VERSION,
+                userAgent = WEB_USER_AGENT,
+                includeReferer = true,
+            )
+            RadioClientKind.WEB_REMIX -> RadioEndpointRequest(
+                url = NEXT_URL,
+                payload = buildNextPayload(cleanVideoId, includeVisitorData = false),
+                origin = "https://music.youtube.com",
+                clientNumber = WEB_REMIX_CLIENT_NUMBER,
+                clientVersion = WEB_REMIX_CLIENT_VERSION,
+                userAgent = WEB_USER_AGENT,
+                includeReferer = true,
+            )
+            RadioClientKind.IOS -> RadioEndpointRequest(
+                url = YOUTUBE_NEXT_URL,
+                payload = buildIosNextPayload(cleanVideoId, includeVisitorData = false),
+                origin = "https://www.youtube.com",
+                clientNumber = IOS_CLIENT_NUMBER,
+                clientVersion = IOS_CLIENT_VERSION,
+                userAgent = IOS_USER_AGENT,
+                includeReferer = false,
+            )
+        }
+
+        return try {
+            val bodyText = executeYouTubeMusicPost(
+                url = url,
+                payload = payload,
+                origin = origin,
+                clientNumber = clientNumber,
+                clientVersion = clientVersion,
+                userAgent = userAgent,
+                includeReferer = includeReferer,
+                includeVisitorData = false,
+            )
+            val tracks = parseRadioResponse(bodyText, seedVideoId = cleanVideoId, limit = limit)
+            if (tracks.isNotEmpty()) {
+                RadioAttemptResult.Success(tracks = tracks, bodyLength = bodyText.length)
+            } else {
+                // Пустой HTTP 200 на /next часто означает смену/флаг сессии — сбрасываем visitorData.
+                cachedVisitorData = null
+                val keysPreview = runCatching {
+                    json.parseToJsonElement(bodyText).jsonObject.keys.take(5).joinToString(",")
+                }.getOrDefault("non-json")
+                val msg = "HTTP 200 (0 треков, ${bodyText.length} байт, keys=[$keysPreview])"
+                CoreLogger.w(
+                    "YouTubeMusicClient",
+                    "YouTube Radio (${kind.label}) вернул пустой ответ для $cleanVideoId: $msg",
+                )
+                RadioAttemptResult.Failure(msg)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message?.trim().orEmpty().ifBlank { e::class.simpleName ?: "ошибка запроса" }
+            if ("403" in msg || "sorry" in msg.lowercase()) {
+                cachedVisitorData = null
+            }
+            RadioAttemptResult.Failure(msg)
+        }
+    }
+
+    private data class RadioEndpointRequest(
+        val url: String,
+        val payload: JsonObject,
+        val origin: String,
+        val clientNumber: String,
+        val clientVersion: String,
+        val userAgent: String,
+        val includeReferer: Boolean,
+    )
 
     private fun captureVisitorData(root: JsonObject) {
         root["responseContext"]?.jsonObject
@@ -1479,6 +1551,11 @@ class YouTubeMusicClient(
             "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         private const val WEB_CLIENT_NUMBER = "1"
         private const val WEB_CLIENT_VERSION = "2.20260708.00.00"
+        private val DEFAULT_RADIO_CLIENT_ORDER = listOf(
+            RadioClientKind.WEB,
+            RadioClientKind.WEB_REMIX,
+            RadioClientKind.IOS,
+        )
         private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
         private val HTML_TITLE_REGEX = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         private val HTML_TAG_REGEX = Regex("""<[^>]+>""")

@@ -44,6 +44,10 @@ class ExternalHttpClientHolder(initialProxy: ProxySettings = ProxySettings()) {
         val normalized = newSettings.normalized()
         if (normalized == appliedProxy) return
         appliedProxy = normalized
+        resetClient()
+    }
+
+    fun resetClient() {
         val previous = currentClient
         currentClient = null
         previous?.close()

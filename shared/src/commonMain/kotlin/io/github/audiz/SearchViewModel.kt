@@ -466,6 +466,9 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         proxyTestJob = viewModelScope.launch {
             settingsManager.testProxyConnection(settings)
             if (settingsManager.proxyTestResult is io.github.audiz.network.ProxyTestResult.Success) {
+                if (settings.normalized() == repository.externalHttpClientHolder.currentProxy) {
+                    repository.resetExternalSession()
+                }
                 youTubeAvailabilityMonitor.invalidate()
                 waveManager.onNetworkOrProxyChanged()
             }
@@ -476,6 +479,13 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         youtubeRadioTestJob?.cancel()
         youtubeRadioTestJob = viewModelScope.launch {
             settingsManager.testYouTubeRadio(settings)
+            if (settingsManager.youTubeRadioTestResult is io.github.audiz.network.ProxyTestResult.Success) {
+                if (settings.normalized() == repository.externalHttpClientHolder.currentProxy) {
+                    repository.resetExternalSession()
+                }
+                youTubeAvailabilityMonitor.invalidate()
+                waveManager.onNetworkOrProxyChanged()
+            }
         }
     }
 
