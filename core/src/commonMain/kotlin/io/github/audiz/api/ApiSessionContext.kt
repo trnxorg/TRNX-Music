@@ -3,6 +3,8 @@ package io.github.audiz.api
 import io.github.audiz.YandexCookieService
 import io.github.audiz.core.NativeTrackSigner
 import io.github.audiz.core.constantTimeEquals
+import io.github.audiz.network.ProxySettings
+import io.github.audiz.network.createPlatformHttpClient
 import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.plugins.*
@@ -16,8 +18,26 @@ import kotlinx.serialization.json.*
 import kotlinx.coroutines.CancellationException
 
 class ApiSessionContext(
-    val client: HttpClient = createDefaultHttpClient()
+    initialClient: HttpClient = createDefaultHttpClient()
 ) {
+    @kotlin.concurrent.Volatile
+    var client: HttpClient = initialClient
+        private set
+
+    private var appliedProxy: ProxySettings? = null
+
+    fun updateProxy(settings: ProxySettings) {
+        val target = settings.normalized().takeIf { it.appliesToAll() }
+        if (target == appliedProxy) return
+        val previous = client
+        client = if (target != null) {
+            createPlatformHttpClient(target) { applyDefaultConfig() }
+        } else {
+            createDefaultHttpClient()
+        }
+        appliedProxy = target
+        previous.close()
+    }
     val trackSigner = NativeTrackSigner()
 
     val json: Json = Json {
@@ -96,25 +116,20 @@ class ApiSessionContext(
         }
     }
 
-    suspend fun getAccountPlusInfo(): Boolean {
-        getAuthHeader() ?: return false
+    suspend fun getAccountPlusInfo(): PlusStatus {
+        getAuthHeader() ?: return PlusStatus.SIGN_IN_REQUIRED
         return try {
             val response: HttpResponse = client.get("https://api.music.yandex.net/account/status") {
                 applyAuthHeaders()
             }
-            if (response.status == HttpStatusCode.OK) {
-                val bodyStr = response.bodyAsText()
-                val jsonObj = json.parseToJsonElement(bodyStr).jsonObject
-                val resultObj = jsonObj["result"]?.jsonObject
-                val plusObj = resultObj?.get("plus")?.jsonObject
-                val hasPlus = plusObj?.get("hasPlus")?.jsonPrimitive?.booleanOrNull ?: false
-                hasPlus
-            } else {
-                false
+            when (response.status) {
+                HttpStatusCode.OK -> parsePlusStatus(json.parseToJsonElement(response.bodyAsText()).jsonObject)
+                HttpStatusCode.Unauthorized -> PlusStatus.SIGN_IN_REQUIRED
+                else -> PlusStatus.UNAVAILABLE
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            false
+            PlusStatus.UNAVAILABLE
         }
     }
 
@@ -123,6 +138,10 @@ class ApiSessionContext(
         const val ACCEPT_LANGUAGE_RU = "ru-RU,ru;q=0.9,en;q=0.8"
 
         fun createDefaultHttpClient(): HttpClient = HttpClient {
+            applyDefaultConfig()
+        }
+
+        private fun HttpClientConfig<*>.applyDefaultConfig() {
             followRedirects = false
             expectSuccess = false
             install(ContentNegotiation) {

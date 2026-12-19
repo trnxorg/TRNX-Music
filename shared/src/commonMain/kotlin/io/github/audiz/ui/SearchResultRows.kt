@@ -260,6 +260,8 @@ internal fun SearchTrackRow(
                         playbackPositionMs = state.playbackPositionMs,
                         playbackDurationMs = state.playbackDurationMs,
                         onSeek = actions.onSeek,
+                        isPlaying = state.isPlaying,
+                        trackKey = track.id,
                     )
                 }
             }

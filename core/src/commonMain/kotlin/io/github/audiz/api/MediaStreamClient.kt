@@ -16,6 +16,12 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.CancellationException
 
+internal fun isExternalCover(url: String): Boolean {
+    val host = runCatching { io.ktor.http.Url(url).host.lowercase() }.getOrNull() ?: return false
+    return listOf("ytimg.com", "ggpht.com", "googleusercontent.com", "sndcdn.com", "dzcdn.net", "scdn.co")
+        .any { host == it || host.endsWith(".$it") }
+}
+
 /** Проверка настоящего HTTP 206 до расшифровки: смещённый чанк недопустим. */
 internal fun validateMediaRangeResponse(
     statusCode: Int,
@@ -83,6 +89,7 @@ class MediaStreamClient(
     private val context: ApiSessionContext
 ) {
     private val client get() = context.client
+    private val catalogClient get() = io.github.audiz.network.CatalogNetwork.media(client)
 
     private fun HttpRequestBuilder.applyAuthHeaders() {
         with(context) { applyAuthHeaders() }
@@ -240,10 +247,7 @@ class MediaStreamClient(
     }
 
     /**
-     * GET с ручным прохождением редиректов. Клиент сессии их НЕ следует
-     * (в логе: «HTTP 302 для диапазона …» × 4 → MediaPlayer -1004), а
-     * Invidious /latest_version, Cobalt и Pipedproxy отдают 302 → googlevideo.
-     * Range на каждом хопе сохраняем. Лимит 5 хопов против петель.
+     * Сохраняем Range при перенаправлениях CDN. Лимит в пять переходов защищает от циклов.
      */
     private suspend fun getWithRedirects(
         url: String,
@@ -251,8 +255,9 @@ class MediaStreamClient(
         endByte: Long,
         hop: Int = 0,
         userAgent: String? = null,
+        external: Boolean = true,
     ): HttpResponse {
-        val resp = client.get(url) {
+        val resp = (if (external) catalogClient else client).get(url) {
             header("Range", "bytes=$startByte-$endByte")
             header("User-Agent", userAgent ?: MEDIA_UA)
             header("Accept", "*/*")
@@ -273,7 +278,7 @@ class MediaStreamClient(
             }
             val target = resolveRedirectTarget(url, loc)
             CoreLogger.d("MediaStreamClient", "Редирект ${resp.status.value} (hop=${hop + 1})")
-            return getWithRedirects(target, startByte, endByte, hop + 1, userAgent)
+            return getWithRedirects(target, startByte, endByte, hop + 1, userAgent, external)
         }
         return resp
     }
@@ -288,7 +293,7 @@ class MediaStreamClient(
         hop: Int = 0,
         userAgent: String? = null,
     ): HttpResponse {
-        val resp = client.get(url) {
+        val resp = catalogClient.get(url) {
             header("User-Agent", userAgent ?: MEDIA_UA)
             header("Accept", "*/*")
             header("Accept-Encoding", "identity")
@@ -332,8 +337,9 @@ class MediaStreamClient(
         startByte: Long,
         endByte: Long,
         userAgent: String? = null,
+        external: Boolean = false,
     ): ByteArray {
-        val resp = getWithRedirects(directUrl, startByte, endByte, userAgent = userAgent)
+        val resp = getWithRedirects(directUrl, startByte, endByte, userAgent = userAgent, external = external)
         // 416 (Requested Range Not Satisfiable) — реальный конец файла ближе,
         // чем обещала мета: возвращаем пусто, плеер корректно увидит EOF.
         if (resp.status.value == 416) return ByteArray(0)
@@ -372,14 +378,17 @@ class MediaStreamClient(
         // 0/1 — полные браузерные заголовки (анти-403), 2/3 — минимальные
         // (на случай фильтра VPN, режущего Referer/Accept). Код ответа проверяем:
         // тело ошибки (403/5xx) больше не считается «картинкой» и не глушит ретрай.
-        repeat(4) { attempt ->
+        val external = isExternalCover(cleanUrl)
+        val attempts = if (external && alternateCdnHost(cleanUrl) == cleanUrl) 2 else 4
+        repeat(attempts) { attempt ->
             val attemptUrl = if (attempt % 2 == 1) alternateCdnHost(cleanUrl) else cleanUrl
             try {
-                val resp = client.get(attemptUrl) {
+                val images = if (external) io.github.audiz.network.CatalogNetwork.images else client
+                val resp = images.get(attemptUrl) {
                     timeout {
-                        requestTimeoutMillis = 6_000
-                        connectTimeoutMillis = 4_000
-                        socketTimeoutMillis = 6_000
+                        requestTimeoutMillis = if (external) 15_000 else 6_000
+                        connectTimeoutMillis = if (external) 10_000 else 4_000
+                        socketTimeoutMillis = requestTimeoutMillis
                     }
                     header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36")
                     if (attempt < 2) {
@@ -391,16 +400,17 @@ class MediaStreamClient(
                     val bytes = resp.bodyAsBytes()
                     if (bytes.isNotEmpty()) return bytes
                 } else {
-                    CoreLogger.d("MediaStreamClient", "Обложка: HTTP ${resp.status.value} для $attemptUrl")
+                    CoreLogger.d("MediaStreamClient", "Обложка: HTTP ${resp.status.value}")
+                    if (resp.status.value == 404 && alternateCdnHost(cleanUrl) == cleanUrl) return null
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (attempt == 3) {
-                    CoreLogger.e("MediaStreamClient", "Ошибка загрузки изображения $url: ${e.message}", e)
+                if (attempt == attempts - 1) {
+                    CoreLogger.d("MediaStreamClient", "Ошибка загрузки обложки: ${e::class.simpleName}")
                 }
             }
-            if (attempt < 3) kotlinx.coroutines.delay(if (attempt == 0) 300L else 600L)
+            if (attempt < attempts - 1) kotlinx.coroutines.delay(if (attempt == 0) 300L else 600L)
         }
         return null
     }

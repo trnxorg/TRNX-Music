@@ -10,18 +10,23 @@ data class YandexError(
 )
 
 @Serializable
-data class YandexMusicResponse(
+internal data class YandexMusicResponse(
     val invocationInfo: InvocationInfo? = null,
     val error: YandexError? = null,
     val result: SearchResult? = null
 )
 
 @Serializable
-data class SearchResult(
+internal data class SearchResult(
     val searchRequestId: String = "",
     val text: String = "",
     val results: List<TypedResult> = emptyList(),
     val bestResults: List<JsonElement> = emptyList()
+)
+
+data class SearchResults(
+    val query: String,
+    val items: List<TypedResult> = emptyList(),
 )
 
 @Serializable
@@ -116,6 +121,7 @@ data class TrackInfo(
     val coverUri: String? = null,
     val albums: List<FullAlbumInfo> = emptyList(),
     val version: String? = null,
+    val r128: TrackR128Info? = null,
 ) {
     fun toFullTrackInfo(): FullTrackInfo = FullTrackInfo(
         id = id,
@@ -123,7 +129,8 @@ data class TrackInfo(
         durationMs = durationMs,
         artists = artists.map { FullArtistInfo(id = it.id, name = it.name) },
         version = version,
-        coverUri = coverUri
+        coverUri = coverUri,
+        r128 = r128,
     )
 }
 
@@ -168,7 +175,8 @@ data class FullTrackInfo(
     val coverUri: String? = null,
     // Яндекс отдаёт "explicit" для треков с нецензурной лирикой; используется
     // как сигнал к YTM-фолбэку (FckCensor) — само по себе НЕ означает цензуру аудио
-    val contentWarning: String? = null
+    val contentWarning: String? = null,
+    val r128: TrackR128Info? = null,
 )
 
 fun isLocalTrackId(id: String?): Boolean {
@@ -195,6 +203,7 @@ fun FullTrackInfo.toTrackInfo(): TrackInfo = TrackInfo(
     coverUri = coverUri,
     albums = albums,
     version = version,
+    r128 = r128,
 )
 
 @Serializable
@@ -410,7 +419,15 @@ data class NewReleaseAlbum(
     val coverUri: String? = null,
     val year: Int? = null,
     val trackCount: Int = 0,
-    val type: String? = null
+    val type: String? = null,
+    val externalBrowseId: String? = null,
+)
+
+data class YouTubeArtistReleasesResult(
+    val artistBrowseId: String,
+    val artistName: String,
+    val releases: List<NewReleaseAlbum> = emptyList(),
+    val similarArtists: List<Pair<String, String>> = emptyList(),
 )
 
 @Serializable
@@ -468,5 +485,7 @@ data class TrackStreamMeta(
     // User-Agent, которым получен и проверен внешний поток (для googlevideo
     // важно не подменять его на UA другого Innertube-клиента).
     val userAgent: String? = null,
+    val loudnessDb: Double? = null,
+    val durationMs: Long? = null,
 )
 

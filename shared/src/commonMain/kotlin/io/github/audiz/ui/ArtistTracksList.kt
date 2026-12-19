@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -125,6 +126,7 @@ fun ArtistTracksList(
     onQueuePlaylistTrack: ((FullTrackInfo) -> Unit)? = null,
     onManagePlaylistTrackRemoval: ((FullTrackInfo) -> Unit)? = null,
     onDownloadAllTracks: (() -> Unit)? = null,
+    onDownloadSelectedTracks: ((List<FullTrackInfo>) -> Unit)? = null,
     activeDownloadProgress: PlaylistDownloadProgress? = null,
     onCancelDownload: (() -> Unit)? = null,
     onDeleteLocalPlaylist: (() -> Unit)? = null,
@@ -175,6 +177,12 @@ fun ArtistTracksList(
     val visibleTrackIndices by listState.rememberVisiblePlaylistTrackIndices()
     var showSortDialog by remember { mutableStateOf(false) }
     var lastAppliedSort by remember { mutableStateOf(sortOrder) }
+    val tracksTab = !likesTabsEnabled || likesTab == 0
+    val selection = remember(listIdentity, title, tracksTab, onDownloadSelectedTracks != null) {
+        TrackDownloadSelection()
+    }
+    val isSelectionMode = selection.active
+    BackHandler(enabled = isSelectionMode, onBack = selection::close)
     LaunchedEffect(sortOrder) {
         if (sortOrder != lastAppliedSort) {
             lastAppliedSort = sortOrder
@@ -240,10 +248,12 @@ fun ArtistTracksList(
         ) {
             TopBarIconButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Назад",
+                contentDescription = if (isSelectionMode) "Отменить выбор" else "Назад",
                 size = 40.dp,
                 outlined = true,
-                onClick = onBackClick,
+                onClick = {
+                    if (isSelectionMode) selection.close() else onBackClick()
+                },
             )
             Spacer(modifier = Modifier.width(8.dp))
             val total = if (totalTracksCount > tracks.size) totalTracksCount else tracks.size
@@ -345,7 +355,7 @@ fun ArtistTracksList(
             }
 
             val hasSortAction = onSelectSortField != null && tracks.size > 1
-            val hasDownloadAction = onDownloadAllTracks != null || onDownloadAlbum != null ||
+            val hasDownloadAction = onDownloadAllTracks != null || onDownloadSelectedTracks != null || onDownloadAlbum != null ||
                 (onOpenTorrentSearch != null && !likesTabsEnabled)
             val hasArtistAction = commonArtist != null && onArtistClick != null
             val hasWaveAction = waveArtist != null && waveArtist.id > 0L && onStartArtistWave != null
@@ -442,6 +452,29 @@ fun ArtistTracksList(
                                     }
                                 )
                             }
+                        }
+                        if (tracksTab && onDownloadSelectedTracks != null && !isDownloadingThisList) {
+                            val canSelectForDownload = activeDownloadProgress == null && tracks.any { it.canSelectForDownload() }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isSelectionMode) "Выйти из выбора треков" else "Скачать выбранные треки",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Filled.Checklist, contentDescription = null) },
+                                enabled = isSelectionMode || canSelectForDownload,
+                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                onClick = {
+                                    menuExpanded = false
+                                    if (isSelectionMode) {
+                                        selection.close()
+                                    } else {
+                                        selection.open()
+                                    }
+                                }
+                            )
                         }
 
                         if (commonArtist != null && onArtistClick != null) {
@@ -606,7 +639,9 @@ fun ArtistTracksList(
         Spacer(modifier = Modifier.height(4.dp))
 
         // Вкладки экрана «Мне нравится»: Треки / Артисты / Альбомы — «шторка» под шапкой
-        if (likesTabsEnabled) {
+        if (isSelectionMode && onDownloadSelectedTracks != null) {
+            TrackSelectionBar(selection, tracks, activeDownloadProgress == null, onDownloadSelectedTracks)
+        } else if (likesTabsEnabled) {
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
                 shape = RoundedCornerShape(14.dp),
@@ -660,7 +695,7 @@ fun ArtistTracksList(
             val narrowRows = maxWidth < 360.dp
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().trackSelectionDrag(selection, listState, tracks, firstTrackIndex),
                 contentPadding = contentPadding,
             ) {
                 if (showAlbums) {
@@ -698,6 +733,7 @@ fun ArtistTracksList(
                             PlaybackQueueManager.isSameTrack(track, playingTrackId)
                         val isCurrentTrackPlaying = isCurrentTrackActive && isPlaying && !isPaused && isPlaybackQueue
                         val isHighlighted = highlightedTrackId != null && PlaybackQueueManager.isSameTrack(track, highlightedTrackId)
+                        val isSelected = isSelectionMode && selection.contains(track)
                         val chartPos = chartPositions[track.id] ?: chartPositions[track.id.substringBefore(":")]
                         val rowIndex = firstTrackIndex + index
                         val loadThumbnail by remember(rowIndex, listState) {
@@ -709,21 +745,37 @@ fun ArtistTracksList(
                             loadThumbnail = loadThumbnail,
                             isFirst = index == 0,
                             isLast = index == tracks.lastIndex,
-                            isActive = isCurrentTrackActive || isHighlighted,
-                            isPlaying = isCurrentTrackPlaying,
+                            isActive = isCurrentTrackActive || isHighlighted || isSelected,
+                            isPlaying = isCurrentTrackPlaying && !isSelectionMode,
                             chartPosition = chartPos,
                             narrow = narrowRows,
-                            onActivate = {
-                                if (isCurrentTrackActive && isPlaybackQueue) onTogglePlayPause()
-                                else onPlayTrack(track.id, track.title, artistsString)
-                            },
+                            selecting = isSelectionMode,
+                            leadingContent = if (isSelectionMode) {
+                                {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = null,
+                                        enabled = track.canSelectForDownload(),
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                    )
+                                }
+                            } else null,
+                            onActivate = if (isSelectionMode && !track.canSelectForDownload()) null else ({
+                                if (isSelectionMode) {
+                                    selection.toggle(track)
+                                } else if (isCurrentTrackActive && isPlaybackQueue) {
+                                    onTogglePlayPause()
+                                } else {
+                                    onPlayTrack(track.id, track.title, artistsString)
+                                }
+                            }),
                             onAddToPlaylist = onAddToPlaylist?.let { add -> { add(track) } },
                             onQueue = onQueuePlaylistTrack?.let { enqueue -> { enqueue(track) } },
                             onRemove = onManagePlaylistTrackRemoval?.let { remove -> { remove(track) } },
                             extraMenuItems = torrentMenuItems?.let { items ->
                                 { dismiss -> items(track, dismiss) }
                             },
-                            onAlbumClick = onAlbumClick,
+                            onAlbumClick = if (isSelectionMode) null else onAlbumClick,
                             onDownload = onDownloadTrack?.let { dl -> { dl(track) } },
                         )
                     }

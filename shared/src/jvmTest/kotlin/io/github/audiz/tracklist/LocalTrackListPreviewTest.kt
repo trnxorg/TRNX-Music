@@ -62,7 +62,7 @@ class LocalTrackListPreviewTest {
         val errors = mutableListOf<String>()
         val coordinator = TrackListCoordinator(
             scope, repository, playback, sessionManager, playlists, LocalMediaManager(),
-            getMusicStoragePath = { directory.absolutePath }, getSearchResult = { null },
+            getMusicStoragePath = { directory.absolutePath }, hasActiveSearch = { false },
             onPlayTrack = { id: String, _: String, _: String, _: Long?, _: Boolean, _: Boolean, _: TrackPlaySource -> playRequests.add(id) },
             onSetTracksListVisible = {}, onLoadingChanged = { if (!it) finished.complete(Unit) },
             onError = { if (it != null) errors.add(it) }
@@ -197,7 +197,7 @@ class LocalTrackListPreviewTest {
                     waveTitle = "Моя волна",
                 )
             }
-            assertEquals(waveTracks, fixture.coordinator.loadedTracks.toList())
+            assertTrue(fixture.coordinator.loadedTracks.isEmpty())
             assertEquals("Моя волна", fixture.coordinator.currentScreenTitle)
             assertEquals(TracksListOrigin.MOBILE_PLAYER, fixture.coordinator.tracksListOrigin)
         } finally { fixture.close() }

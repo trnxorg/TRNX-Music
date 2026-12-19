@@ -8,9 +8,7 @@ internal enum class HomeMix(val source: SearchSource, val title: String) {
     WAVE(SearchSource.YANDEX, "Моя волна"),
     SUPER(SearchSource.YOUTUBE_MUSIC, "Мой супермикс"),
     CLOUD(SearchSource.SOUNDCLOUD, "В вашем вкусе"),
-    FLOW(SearchSource.DEEZER, "Flow"),
-    WEEKLY(SearchSource.SOUNDCLOUD, "Weekly Wave"),
-    DAILY(SearchSource.SOUNDCLOUD, "Daily Drops");
+    FLOW(SearchSource.DEEZER, "Flow");
 
     val key get() = "mix:$name"
 
@@ -18,13 +16,17 @@ internal enum class HomeMix(val source: SearchSource, val title: String) {
     fun signedIn(yandex: Boolean) = when (this) {
         WAVE -> yandex
         SUPER -> YtmCatalog.isAuthorized
-        CLOUD, WEEKLY, DAILY -> SoundCloud.client?.hasSession() == true
+        CLOUD -> SoundCloud.client?.hasSession() == true
         FLOW -> DeezerGateway.isLoggedIn
     }
 
     companion object {
-        fun cards(enabled: List<SearchSource>) = listOf(WAVE, SUPER, CLOUD, FLOW)
-            .filter { it.source in enabled }
+        fun cards(enabled: List<SearchSource>) = entries.filter { it.source in enabled }
+
+        fun isMixKey(key: String?) = key?.startsWith("mix:") == true
+
+        fun canResume(key: String?, enabled: List<SearchSource>) =
+            !isMixKey(key) || fromKey(key)?.source in enabled
 
         fun fromKey(key: String?) = entries.firstOrNull { it.key == key }
     }

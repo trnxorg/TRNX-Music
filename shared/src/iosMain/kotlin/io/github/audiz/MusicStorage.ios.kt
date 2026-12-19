@@ -12,12 +12,12 @@ import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.PersonalPlaylistItemData
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.PlaylistInfo
+import io.github.audiz.util.readIosAudioDurationMs
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.AVFoundation.*
-import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.*
 import platform.posix.memcpy
 
@@ -432,13 +432,7 @@ actual fun scanDownloadedTracks(basePath: String): List<FullTrackInfo> {
                 else -> "На диске (${ext.uppercase()})"
             }
 
-            val durationMs = try {
-                val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(fullPath), options = null)
-                val sec = CMTimeGetSeconds(asset.duration)
-                if (sec.isNaN() || sec.isInfinite()) 0L else (sec * 1000).toLong()
-            } catch (_: Throwable) {
-                0L
-            }
+            val durationMs = readIosAudioDurationMs(fullPath)
 
             foundTracks.add(
                 FullTrackInfo(
@@ -565,13 +559,7 @@ actual fun getTracksFromLocalPaths(paths: List<String>): List<FullTrackInfo> {
         }
         val isHQ = fullPath.contains("/HQ/", ignoreCase = true) || fullPath.endsWith("/HQ", ignoreCase = true)
         val albumQuality = if (isHQ) "Локальный (HQ)" else "Локальный"
-        val durationMs = try {
-            val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(fullPath), options = null)
-            val sec = CMTimeGetSeconds(asset.duration)
-            if (sec.isNaN() || sec.isInfinite()) 0L else (sec * 1000).toLong()
-        } catch (_: Throwable) {
-            0L
-        }
+        val durationMs = readIosAudioDurationMs(fullPath)
         foundTracks.add(
             FullTrackInfo(
                 id = "local:$fullPath",
@@ -618,7 +606,7 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
             if (artist.isNotBlank()) sanitizeKeepSpaces(artist) else null
         ).distinct()
 
-        for (sub in listOf("YamSync", "HQ", "LQ", "")) {
+        for (sub in listOf("YamSync", "HQ", "LQ", "YouTube", "SoundCloud", "")) {
             for (cleanArtist in artistDirNames) {
                 val artistDir = if (sub.isNotEmpty()) "$basePath/$sub/$cleanArtist" else "$basePath/$cleanArtist"
                 if (!fileManager.fileExistsAtPath(artistDir)) continue
@@ -648,7 +636,7 @@ actual fun clearAllDownloadedMusic(basePath: String): Int {
     val fileManager = NSFileManager.defaultManager
     var count = 0
     val supportedExts = setOf("m4a", "flac", "mp3", "aac", "opus", "wav", "ogg")
-    for (sub in listOf("YamSync", "HQ", "LQ")) {
+    for (sub in listOf("YamSync", "HQ", "LQ", "YouTube", "SoundCloud")) {
         val dir = "$basePath/$sub"
         if (!fileManager.fileExistsAtPath(dir)) continue
         val subpaths = fileManager.subpathsOfDirectoryAtPath(dir, error = null) as? List<String> ?: continue
@@ -669,22 +657,47 @@ actual fun getLogFilePath(): String {
     return "$docs/yamusic.log"
 }
 
+private val iosLogFileLock = Any()
+
+private fun rotateIosLogFilesIfNeeded(fileManager: NSFileManager, path: String) {
+    val sizeNumber = fileManager.attributesOfItemAtPath(path, error = null)?.get(NSFileSize) as? NSNumber ?: return
+    if (sizeNumber.longLongValue < LOG_MAX_FILE_BYTES) return
+    val oldest = "$path.$LOG_MAX_BACKUPS"
+    if (fileManager.fileExistsAtPath(oldest)) {
+        fileManager.removeItemAtPath(oldest, error = null)
+    }
+    for (index in LOG_MAX_BACKUPS - 1 downTo 1) {
+        val src = "$path.$index"
+        if (fileManager.fileExistsAtPath(src)) {
+            fileManager.moveItemAtPath(src, toPath = "$path.${index + 1}", error = null)
+        }
+    }
+    if (!fileManager.moveItemAtPath(path, toPath = "$path.1", error = null)) {
+        fileManager.removeItemAtPath(path, error = null)
+    }
+}
+
 @OptIn(BetaInteropApi::class)
 actual fun appendLogToFile(line: String) {
     try {
-        val path = getLogFilePath()
-        val fileManager = NSFileManager.defaultManager
-        if (!fileManager.fileExistsAtPath(path)) {
-            fileManager.createFileAtPath(path, contents = null, attributes = null)
+        synchronized(iosLogFileLock) {
+            val path = getLogFilePath()
+            val fileManager = NSFileManager.defaultManager
+            if (fileManager.fileExistsAtPath(path)) {
+                rotateIosLogFilesIfNeeded(fileManager, path)
+            }
+            if (!fileManager.fileExistsAtPath(path)) {
+                fileManager.createFileAtPath(path, contents = null, attributes = null)
+            }
+            val fileHandle = NSFileHandle.fileHandleForWritingAtPath(path) ?: return
+            fileHandle.seekToEndOfFile()
+            val nsStr = "$line\n" as NSString
+            val data = nsStr.dataUsingEncoding(NSUTF8StringEncoding)
+            if (data != null) {
+                fileHandle.writeData(data)
+            }
+            fileHandle.closeFile()
         }
-        val fileHandle = NSFileHandle.fileHandleForWritingAtPath(path) ?: return
-        fileHandle.seekToEndOfFile()
-        val nsStr = "$line\n" as NSString
-        val data = nsStr.dataUsingEncoding(NSUTF8StringEncoding)
-        if (data != null) {
-            fileHandle.writeData(data)
-        }
-        fileHandle.closeFile()
     } catch (_: Throwable) {}
 }
 

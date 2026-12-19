@@ -127,6 +127,7 @@ internal fun PlayerSeekBar(
     barHeight: Dp,
     touchTargetHeight: Dp,
     thumbSize: Dp = 0.dp,
+    interactive: Boolean = true,
 ) {
     if (!state.canSeek) {
         Box(Modifier.fillMaxWidth().height(touchTargetHeight), contentAlignment = Alignment.Center) {
@@ -139,8 +140,15 @@ internal fun PlayerSeekBar(
         }
         return
     }
+    val progressProvider = rememberSmoothProgress(
+        positionMs = state.currentPositionMs,
+        durationMs = state.durationMs,
+        isPlaying = state.isActivelyPlaying && !state.isPlayLoading,
+        trackKey = state.trackId,
+        overrideFraction = preview,
+    )
     ThinSlider(
-        value = preview ?: state.progress,
+        valueProvider = progressProvider,
         onValueChange = { if (state.durationMs > 0) onPreviewChange(it) },
         onValueChangeFinished = { fraction ->
             if (state.durationMs > 0) onSeek(state.positionAt(fraction))
@@ -150,6 +158,7 @@ internal fun PlayerSeekBar(
         barHeight = barHeight,
         touchTargetHeight = touchTargetHeight,
         thumbSize = thumbSize,
+        enabled = interactive,
     )
 }
 

@@ -16,8 +16,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import io.github.audiz.util.AppLogger
 import kotlinx.coroutines.CancellationException
 
@@ -198,13 +196,13 @@ actual class SystemMediaControls {
 
             val formattedUrl = CoverImageLoader.formatCoverUrl(coverUri, 600)
             if (!formattedUrl.isNullOrBlank()) {
-                val url = URL(formattedUrl)
-                val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 6000
-                conn.readTimeout = 6000
-                conn.instanceFollowRedirects = true
-                conn.inputStream.use { input ->
-                    return@withContext BitmapFactory.decodeStream(input)
+                if (formattedUrl.startsWith("file://")) {
+                    val localPath = android.net.Uri.parse(formattedUrl).path ?: return@withContext null
+                    return@withContext BitmapFactory.decodeFile(localPath)
+                }
+                val bytes = CoverImageLoader.repository?.fetchImageBytes(formattedUrl)
+                if (bytes != null && bytes.isNotEmpty()) {
+                    return@withContext BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 }
             }
         } catch (e: Exception) {

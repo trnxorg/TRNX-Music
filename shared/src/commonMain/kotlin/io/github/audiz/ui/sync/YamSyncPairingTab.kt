@@ -1,5 +1,6 @@
 package io.github.audiz.ui.sync
 
+import io.github.audiz.ui.NavigableTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -42,7 +43,11 @@ internal fun YamSyncPairingTab(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (state is YamSyncConnectionState.Connected) {
-            ConnectedBlock(state = state, onDisconnect = { syncManager.disconnect() })
+            ConnectedBlock(
+                state = state,
+                syncManager = syncManager,
+                onDisconnect = { syncManager.disconnect() },
+            )
             return@Column
         }
 
@@ -247,7 +252,7 @@ private fun JoinBlock(onConnect: (String) -> Unit) {
         Spacer(modifier = Modifier.height(8.dp))
     }
 
-    OutlinedTextField(
+    NavigableTextField(
         value = inputUri,
         onValueChange = { inputUri = it },
         placeholder = { Text("yamsync://pair…", maxLines = 1) },
@@ -283,9 +288,11 @@ private fun JoinBlock(onConnect: (String) -> Unit) {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConnectedBlock(
     state: YamSyncConnectionState.Connected,
+    syncManager: YamSyncManager,
     onDisconnect: () -> Unit
 ) {
     Row(
@@ -328,4 +335,82 @@ private fun ConnectedBlock(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center
     )
+
+    Spacer(modifier = Modifier.height(16.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(
+                imageVector = Icons.Default.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "Профиль «Нашей волны»",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (syncManager.isSyncingWaveProfile) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Разрешить обмен на время подключения", modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.material3.Switch(
+                checked = syncManager.waveProfileExchangeAllowed,
+                onCheckedChange = syncManager::allowWaveProfileExchange,
+            )
+        }
+        Text(
+            text = "Включите на обоих устройствах для обмена статистикой прослушиваний и связями между артистами.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilledTonalButton(
+                onClick = { syncManager.syncWaveProfile(YamSyncManager.WAVE_SYNC_MERGE) },
+                enabled = syncManager.waveProfileExchangeAllowed && !syncManager.isSyncingWaveProfile,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp).pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Text("Объединить", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { syncManager.syncWaveProfile(YamSyncManager.WAVE_SYNC_PUSH_ONLY) },
+                enabled = syncManager.waveProfileExchangeAllowed && !syncManager.isSyncingWaveProfile,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp).pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Text("Отправить", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { syncManager.syncWaveProfile(YamSyncManager.WAVE_SYNC_PULL_ONLY) },
+                enabled = syncManager.waveProfileExchangeAllowed && !syncManager.isSyncingWaveProfile,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp).pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Text("Забрать", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+        }
+        syncManager.waveProfileSyncMessage?.let { msg ->
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
 }

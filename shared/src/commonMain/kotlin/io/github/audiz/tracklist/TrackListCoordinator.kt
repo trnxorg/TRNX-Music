@@ -10,6 +10,7 @@ import io.github.audiz.TrackPlaySource
 import io.github.audiz.TracksListOrigin
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.getTracksFromLocalPaths
+import io.github.audiz.publicationKey
 import io.github.audiz.loadPlaylistTracksCache
 import io.github.audiz.models.*
 import io.github.audiz.player.PlaybackManager
@@ -62,7 +63,7 @@ class TrackListCoordinator(
     private val playlistManager: PlaylistManager,
     private val localMediaManager: LocalMediaManager,
     private val getMusicStoragePath: () -> String,
-    private val getSearchResult: () -> YandexMusicResponse?,
+    private val hasActiveSearch: () -> Boolean,
     private val onPlayTrack: (
         trackId: String,
         trackTitle: String,
@@ -74,7 +75,9 @@ class TrackListCoordinator(
     ) -> Unit,
     private val onSetTracksListVisible: (Boolean) -> Unit,
     private val onLoadingChanged: (Boolean) -> Unit,
-    private val onError: (String?) -> Unit
+    private val onError: (String?) -> Unit,
+    private val getLocalHistoryTracks: suspend () -> List<FullTrackInfo> = { emptyList() },
+    private val getAccessToken: () -> String = { "" },
 ) {
     private val coordinatorScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
 
@@ -224,7 +227,7 @@ class TrackListCoordinator(
      * Экран произвольного списка треков (каталог Deezer): готовый набор
      * без пагинации, кэша и обращений к Яндексу.
      */
-    fun loadCustomTracks(tracks: List<FullTrackInfo>, title: String) {
+    fun loadCustomTracks(tracks: List<FullTrackInfo>, title: String, openScreen: Boolean = true) {
         resetPagination()
         isDownloadedTracksScreen = false
         viewedUserPlaylist = null
@@ -232,8 +235,9 @@ class TrackListCoordinator(
         loadedTracks.clear()
         loadedTracks.addAll(tracks)
         allTrackIds = tracks.map { it.id }
+        if (!openScreen) currentCacheKey = null
         canLoadMore = false
-        onSetTracksListVisible(true)
+        if (openScreen) onSetTracksListVisible(true)
     }
 
     /**
@@ -316,7 +320,7 @@ class TrackListCoordinator(
         paginationJob?.cancel()
         isDownloadedTracksScreen = false
         if (openScreen) onSetTracksListVisible(true)
-        tracksListOrigin = origin ?: if (getSearchResult() != null) TracksListOrigin.SEARCH else TracksListOrigin.HOME
+        tracksListOrigin = origin ?: if (hasActiveSearch()) TracksListOrigin.SEARCH else TracksListOrigin.HOME
         viewedUserPlaylist = userPlaylist
         if (updatePlaylistContext && !isBrowsingPreview) playlistManager.currentOpenUserPlaylist = userPlaylist
         currentScreenTitle = title
@@ -341,7 +345,7 @@ class TrackListCoordinator(
                     val (ids, richTracks) = fetchIdsAndTracksBlock()
                     allTrackIds = ids
                     if (title == "Мне нравится") {
-                        playlistManager.likedTrackIds.addAll(ids.map { it.removePrefix("local:").substringBefore(":") })
+                        playlistManager.likedTrackIds.addAll(ids.map { it.publicationKey() })
                     }
                     if (richTracks.isNotEmpty()) {
                         replaceTracks(richTracks)
@@ -719,7 +723,7 @@ class TrackListCoordinator(
             title = title,
             cacheKey = cacheKey,
             restoreTrackId = restoreTrackId,
-            origin = origin ?: if (getSearchResult() != null) TracksListOrigin.SEARCH else TracksListOrigin.HOME,
+            origin = origin ?: if (hasActiveSearch()) TracksListOrigin.SEARCH else TracksListOrigin.HOME,
             fetchIdsAndTracksBlock = {
                 withContext(DispatcherIO) {
                     repository.getAlbumWithTracks(albumId)
@@ -883,12 +887,40 @@ class TrackListCoordinator(
         startPagination(
             title = "История прослушиваний",
             cacheKey = "history",
-            restoreTrackId = restoreTrackId
-        ) {
-            withContext(DispatcherIO) {
-                repository.getHistoryTrackIds()
+            restoreTrackId = restoreTrackId,
+            fetchIdsAndTracksBlock = {
+                val localTracks = getLocalHistoryTracks()
+                val yandexIds = if (getAccessToken().isNotBlank()) {
+                    try {
+                        withContext(DispatcherIO) {
+                            repository.getHistoryTrackIds()
+                        }
+                    } catch (e: Throwable) {
+                        if (e is CancellationException) throw e
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+                val localIdSet = localTracks.mapTo(HashSet(localTracks.size * 2)) { it.id.publicationKey() }
+                val extraYandexIds = yandexIds.filter { localIdSet.add(it.publicationKey()) }
+                val mergedIds = localTracks.map { it.id } + extraYandexIds
+                val initialYandexCount = (pageSize - localTracks.size).coerceAtLeast(0)
+                val initialYandexTracks = if (initialYandexCount > 0 && extraYandexIds.isNotEmpty()) {
+                    try {
+                        withContext(DispatcherIO) {
+                            repository.getTracksDetails(extraYandexIds.take(initialYandexCount)).result
+                        }
+                    } catch (e: Throwable) {
+                        if (e is CancellationException) throw e
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+                mergedIds to (localTracks + initialYandexTracks)
             }
-        }
+        )
     }
 
     fun openLocalPlaylist(
@@ -1390,8 +1422,9 @@ class TrackListCoordinator(
         waveTitle: String? = null
     ) {
         if (isWaveMode && waveTracks.isNotEmpty()) {
+            // Очередь Волны отображается напрямую из waveTracks через displayedTracks;
+            // не копируем её в loadedTracks, чтобы при выходе из Волны не остался статичный клон.
             loadedTracks.clear()
-            loadedTracks.addAll(waveTracks)
             chartTrackPositions = emptyMap()
             currentScreenTitle = if (!waveTitle.isNullOrBlank()) {
                 waveTitle

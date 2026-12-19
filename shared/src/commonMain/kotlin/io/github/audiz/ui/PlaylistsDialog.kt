@@ -21,28 +21,71 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import io.github.audiz.SearchViewModel
-import io.github.audiz.TracksListOrigin
+import io.github.audiz.models.CustomMediaSource
+import io.github.audiz.models.FolderListing
+import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.PlaylistInfo
+import io.github.audiz.playlist.PlaylistDownloadProgress
 import io.github.audiz.ui.playlists.*
 import org.trnx.music.handheld.HandheldDialogInput
 import org.trnx.music.handheld.handheldFocusGroup
 
+data class PlaylistsDialogUiState(
+    val activeBrowsedFolderSource: CustomMediaSource?,
+    val activeBrowsedFolderPath: String?,
+    val customMediaSources: List<CustomMediaSource>,
+    val localPlaylists: List<LocalPlaylist>,
+    val localMediaStatusMessage: String?,
+    val isMobileUi: Boolean,
+    val isAuthorized: Boolean,
+    val isUserPlaylistsLoading: Boolean,
+    val userPlaylists: List<PlaylistInfo>,
+    val activePlaylistDownloadProgress: PlaylistDownloadProgress?,
+    val playerTrackId: String?,
+    val playerIsPlaying: Boolean,
+    val playerIsPaused: Boolean,
+)
+
+data class PlaylistsDialogActions(
+    val onResetBrowsedFolder: () -> Unit,
+    val onUpdateBrowsedFolder: (CustomMediaSource?, String?) -> Unit,
+    val onBrowseFolder: suspend (path: String, rootPath: String) -> FolderListing,
+    val onPlayFolder: (folderPath: String, folderName: String, source: CustomMediaSource, isRecursive: Boolean) -> Unit,
+    val onTogglePlayPause: () -> Unit,
+    val onPlaySingleLocalTrack: (track: FullTrackInfo, folderTracks: List<FullTrackInfo>, folderName: String, folderPath: String, source: CustomMediaSource) -> Unit,
+    val onAddToUpNext: (FullTrackInfo) -> Unit,
+    val onAddCustomSource: (path: String, customName: String?) -> CustomMediaSource?,
+    val onRemoveCustomSource: (String) -> Unit,
+    val onOpenCustomSource: (CustomMediaSource) -> Unit,
+    val onCountAvailableTracks: suspend (List<String>) -> Int,
+    val onExportLocalPlaylist: (String) -> Unit,
+    val onOpenLocalPlaylist: (LocalPlaylist) -> Unit,
+    val onCreateLocalPlaylist: (title: String, description: String) -> Unit,
+    val onRenameLocalPlaylist: (playlistId: String, newTitle: String) -> Unit,
+    val onApplyLocalPlaylistRemoval: (playlistId: String, deletePlaylist: Boolean, deleteDownloadedTracks: Boolean) -> Unit,
+    val onOpenYandexPlaylist: (PlaylistInfo) -> Unit,
+    val onDownloadYandexPlaylist: (PlaylistInfo) -> Unit,
+    val onCancelPlaylistDownload: () -> Unit,
+    val onRenameYandexPlaylist: (PlaylistInfo, String, (Boolean) -> Unit) -> Unit,
+)
+
 @Composable
 fun PlaylistsDialog(
-    viewModel: SearchViewModel,
+    state: PlaylistsDialogUiState,
+    actions: PlaylistsDialogActions,
     onDismiss: () -> Unit,
     onOpenSync: (() -> Unit)? = null,
     selectedTab: Int,
-    onTabSelected: (Int) -> Unit
+    onTabSelected: (Int) -> Unit,
+    favoriteTab: @Composable (Int) -> Unit,
 ) {
     val tabs = listOf("💾 Локальные", "☁️ Яндекс", "❤️ Исполнители", "❤️ Альбомы")
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var showAddSourceDialog by remember { mutableStateOf(false) }
-    var browsingFolderSource by remember(viewModel.activeBrowsedFolderSource) {
-        mutableStateOf(viewModel.activeBrowsedFolderSource)
+    var browsingFolderSource by remember(state.activeBrowsedFolderSource) {
+        mutableStateOf(state.activeBrowsedFolderSource)
     }
 
     var playlistToRename by remember { mutableStateOf<LocalPlaylist?>(null) }
@@ -51,8 +94,7 @@ fun PlaylistsDialog(
 
     val backToLibrary = {
         browsingFolderSource = null
-        viewModel.activeBrowsedFolderSource = null
-        viewModel.activeBrowsedFolderPath = null
+        actions.onUpdateBrowsedFolder(null, null)
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -91,7 +133,7 @@ fun PlaylistsDialog(
                         ) {
                             IconButton(
                                 onClick = {
-                                    viewModel.resetBrowsedFolder()
+                                    actions.onResetBrowsedFolder()
                                     onDismiss()
                                 },
                                 modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand)
@@ -208,18 +250,32 @@ fun PlaylistsDialog(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (browsingFolderSource != null) {
                         LocalFolderBrowserView(
-                            viewModel = viewModel,
                             source = browsingFolderSource!!,
+                            initialPath = state.activeBrowsedFolderPath,
+                            playerTrackId = state.playerTrackId,
+                            playerIsPlaying = state.playerIsPlaying,
+                            playerIsPaused = state.playerIsPaused,
+                            onBrowseStateChanged = { src, path -> actions.onUpdateBrowsedFolder(src, path) },
+                            onBrowseFolder = actions.onBrowseFolder,
+                            onPlayFolder = actions.onPlayFolder,
+                            onTogglePlayPause = actions.onTogglePlayPause,
+                            onPlaySingleLocalTrack = actions.onPlaySingleLocalTrack,
+                            onAddToUpNext = actions.onAddToUpNext,
                             onBack = backToLibrary,
                             onDismiss = onDismiss
                         )
                     } else {
                         when (selectedTab) {
                             0 -> LocalPlaylistsTab(
-                                viewModel = viewModel,
+                                customMediaSources = state.customMediaSources,
+                                localPlaylists = state.localPlaylists,
+                                isMobileUi = state.isMobileUi,
+                                onRemoveCustomSource = actions.onRemoveCustomSource,
+                                onCountAvailableTracks = actions.onCountAvailableTracks,
+                                onExportLocalPlaylist = actions.onExportLocalPlaylist,
                                 onAddSourceClick = { showAddSourceDialog = true },
                                 onOpenSource = {
-                                    viewModel.openCustomSource(it)
+                                    actions.onOpenCustomSource(it)
                                     onDismiss()
                                 },
                                 onBrowseFolder = { browsingFolderSource = it },
@@ -227,39 +283,26 @@ fun PlaylistsDialog(
                                 onRenameClick = { playlistToRename = it },
                                 onDeleteClick = { playlistToDelete = it },
                                 onOpenPlaylist = {
-                                    viewModel.openLocalPlaylist(it)
-                                    viewModel.tracksListOrigin = TracksListOrigin.MEDIA_LIBRARY
+                                    actions.onOpenLocalPlaylist(it)
                                     onDismiss()
                                 },
                                 onOpenSync = onOpenSync,
                                 onDismiss = onDismiss
                             )
                             1 -> YandexUserPlaylistsTab(
-                                viewModel = viewModel,
+                                isAuthorized = state.isAuthorized,
+                                isLoading = state.isUserPlaylistsLoading,
+                                playlists = state.userPlaylists,
+                                downloadProgress = state.activePlaylistDownloadProgress,
+                                onDownloadPlaylist = actions.onDownloadYandexPlaylist,
+                                onCancelDownload = actions.onCancelPlaylistDownload,
                                 onOpenPlaylist = {
-                                    viewModel.loadPlaylist(it)
-                                    viewModel.tracksListOrigin = TracksListOrigin.MEDIA_LIBRARY
+                                    actions.onOpenYandexPlaylist(it)
                                     onDismiss()
                                 },
                                 onRenameClick = { yandexPlaylistToRename = it }
                             )
-                            // Любимые исполнители/альбомы (Яндекс Музыка)
-                            2 -> FavoritesArtistsTab(
-                                viewModel = viewModel,
-                                onOpenArtist = { artistId, artistName ->
-                                    viewModel.loadArtistTracks(artistId, artistName)
-                                    viewModel.tracksListOrigin = TracksListOrigin.MEDIA_LIBRARY
-                                    onDismiss()
-                                }
-                            )
-                            3 -> FavoritesAlbumsTab(
-                                viewModel = viewModel,
-                                onOpenAlbum = { albumId, albumTitle ->
-                                    viewModel.loadAlbumTracks(albumId, albumTitle)
-                                    viewModel.tracksListOrigin = TracksListOrigin.MEDIA_LIBRARY
-                                    onDismiss()
-                                }
-                            )
+                            2, 3 -> favoriteTab(selectedTab)
                         }
                     }
                 }
@@ -269,7 +312,8 @@ fun PlaylistsDialog(
 
     if (showAddSourceDialog) {
         AddSourceDialog(
-            viewModel = viewModel,
+            statusMessage = state.localMediaStatusMessage,
+            onAddSource = actions.onAddCustomSource,
             onDismiss = { showAddSourceDialog = false }
         )
     }
@@ -278,7 +322,7 @@ fun PlaylistsDialog(
         CreatePlaylistDialog(
             onDismiss = { showCreateDialog = false },
             onCreate = { title, desc ->
-                viewModel.createLocalPlaylist(title, desc)
+                actions.onCreateLocalPlaylist(title, desc)
                 showCreateDialog = false
             }
         )
@@ -289,7 +333,7 @@ fun PlaylistsDialog(
             playlist = pl,
             onDismiss = { playlistToRename = null },
             onConfirm = { newTitle ->
-                viewModel.renameLocalPlaylist(pl.id, newTitle)
+                actions.onRenameLocalPlaylist(pl.id, newTitle)
                 playlistToRename = null
             }
         )
@@ -300,11 +344,7 @@ fun PlaylistsDialog(
             playlist = target,
             onDismiss = { playlistToDelete = null },
             onConfirm = { deletePlaylist, deleteAllTracks ->
-                viewModel.applyLocalPlaylistRemoval(
-                    playlistId = target.id,
-                    deletePlaylist = deletePlaylist,
-                    deleteDownloadedTracks = deleteAllTracks
-                )
+                actions.onApplyLocalPlaylistRemoval(target.id, deletePlaylist, deleteAllTracks)
                 playlistToDelete = null
             }
         )
@@ -315,7 +355,7 @@ fun PlaylistsDialog(
             playlist = pl,
             onDismiss = { yandexPlaylistToRename = null },
             onConfirm = { newTitle ->
-                viewModel.renameYandexPlaylist(pl, newTitle) { success ->
+                actions.onRenameYandexPlaylist(pl, newTitle) { success ->
                     if (success) {
                         yandexPlaylistToRename = null
                     }

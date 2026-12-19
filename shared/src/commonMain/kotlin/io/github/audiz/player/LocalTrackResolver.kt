@@ -72,12 +72,8 @@ class LocalTrackResolver(val getMusicStoragePath: () -> String) {
             savedSuffix.find(title)?.groupValues?.get(1)
 
         // File tags and library queries use the same title.
-        fun formatTrackTitle(title: String, version: String? = null): String {
-            val name = title.trim()
-            val suffix = version?.trim()?.takeIf(String::isNotBlank) ?: return name
-            if (name.contains("($suffix)", ignoreCase = true) || name.endsWith(" $suffix", ignoreCase = true)) return name
-            return "$name ($suffix)"
-        }
+        fun formatTrackTitle(title: String, version: String? = null): String =
+            io.github.audiz.likes.formatTrackTitle(title, version)
 
         private val versionLock = Any()
 

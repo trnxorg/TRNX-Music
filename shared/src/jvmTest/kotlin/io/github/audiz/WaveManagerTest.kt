@@ -9,6 +9,12 @@ import io.github.audiz.player.PlaybackQueueManager
 import io.github.audiz.player.PlaybackQueueSource
 import io.github.audiz.player.UpNextQueue
 import io.github.audiz.wave.WaveManager
+import io.github.audiz.wave.OurWaveEngine
+import io.github.audiz.wave.OurWaveSeeds
+import io.github.audiz.models.LastPlaybackSession
+import io.github.audiz.models.LastPlaybackType
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.encodeToString
@@ -28,6 +34,112 @@ class WaveManagerTest {
         durationMs = 180000L,
         artists = listOf(FullArtistInfo(id = 1, name = "Artist"))
     )
+
+    private fun CoroutineScope.ourWave(files: suspend () -> List<FullTrackInfo>): WaveManager = WaveManager(
+        scope = this,
+        repository = MusicRepository(),
+        getAccessToken = { "" },
+        ourWaveEngineProvider = {
+            OurWaveEngine(
+                getLikes = { emptyList() }, getHistory = { emptyList() }, getArtistScores = { _, _ -> emptyMap() },
+                radio = { throw AssertionError("Unexpected network request") }, getDownloadedTracks = files,
+                isTrackDisliked = { false }, shouldSkipTrack = { false }, isRecentRepeat = { false },
+                nowMs = { 0L },
+            )
+        },
+    )
+
+    @Test
+    fun restoringOurWaveDoesNotStartRadioOrScanDisk() = runBlocking {
+        val manager = ourWave { throw AssertionError("Unexpected scan") }
+        val song = createDummyTrack("local:/Music/a.flac", "On disk")
+        manager.restoreSession(LastPlaybackSession(
+            type = LastPlaybackType.WAVE, waveTitle = "Офлайн",
+            waveSeeds = listOf(OurWaveSeeds.OFFLINE), lastTrackId = song.id, lastTrackInfo = song,
+        ))
+        manager.loadInitialWave(autoPlay = false)
+        assertTrue(manager.isOurWaveActive)
+        assertEquals(song, manager.currentWaveTrack)
+        assertFalse(manager.isWaveLoading)
+    }
+
+    @Test
+    fun restoringDisabledAiKeepsCurrentTrackWithoutResumingThePrompt() = runBlocking {
+        val manager = ourWave { throw AssertionError("Unexpected scan") }
+        val song = createDummyTrack("ytm:0123456789a", "Online")
+        manager.restoreSession(LastPlaybackSession(
+            type = LastPlaybackType.WAVE, waveTitle = "Disco",
+            waveSeeds = listOf(OurWaveSeeds.aiSeed("42")), lastTrackId = song.id, lastTrackInfo = song,
+        ))
+        manager.startAiPromptWave("Disco")
+        assertNull(manager.activeAiWaveContext)
+        assertEquals(listOf(OurWaveSeeds.PERSONAL), manager.currentWaveSeeds)
+        assertEquals(song, manager.currentWaveTrack)
+        assertFalse(manager.isWaveLoading)
+    }
+
+    @Test
+    fun offlinePrefetchKeepsThePlayingSourceUntilTransition() = runBlocking {
+        val online = createDummyTrack("ytm:0123456789a", "Online")
+        val offline = createDummyTrack("local:/Music/B.flac", "On disk")
+        val manager = coroutineScope {
+            ourWave { listOf(offline) }.also {
+                it.restoreSession(LastPlaybackSession(
+                    type = LastPlaybackType.WAVE, waveTitle = "Для меня",
+                    waveSeeds = listOf(OurWaveSeeds.PERSONAL), lastTrackId = online.id, lastTrackInfo = online,
+                ))
+                it.playWaveTrack(0)
+            }
+        }
+        assertEquals(listOf(online.id, offline.id), manager.waveTracks.map { it.id })
+        assertFalse(manager.isWaveFallback)
+        manager.playWaveTrackDirect(offline)
+        assertTrue(manager.isWaveFallback)
+        manager.playWaveTrackDirect(online)
+        assertFalse(manager.isWaveFallback)
+    }
+
+    @Test
+    fun emptyOfflineLibraryDoesNotReplaceCurrentWaveOrItsThemes() = runBlocking {
+        val song = createDummyTrack("102", "Playing")
+        val manager = coroutineScope {
+            ourWave { emptyList() }.also {
+                it.installInitialTracks(listOf(song))
+                it.startThematicWave("Офлайн", listOf(OurWaveSeeds.OFFLINE))
+            }
+        }
+        assertFalse(manager.isOurWaveActive)
+        assertEquals(song, manager.currentWaveTrack)
+        assertTrue(manager.recentThematicWaves.none { OurWaveSeeds.isOurWaveSeeds(it.seeds) })
+    }
+
+    @Test
+    fun explicitOfflineSelectionWorksWithoutYandexSession() = runBlocking {
+        val song = createDummyTrack("local:/Music/track.flac", "On disk")
+        var count = 0
+        val manager = coroutineScope {
+            ourWave { count++; listOf(song) }.also {
+                it.loadInitialWave(autoPlay = true)
+                assertEquals(0, count)
+                it.startThematicWave("Офлайн", listOf(OurWaveSeeds.OFFLINE))
+            }
+        }
+        assertEquals(1, count)
+        assertEquals(song, manager.currentWaveTrack)
+        assertTrue(manager.isOurWaveActive)
+        assertTrue(manager.recentThematicWaves.none { OurWaveSeeds.isOurWaveSeeds(it.seeds) })
+    }
+
+    @Test
+    fun failedWaveTrackAdvancesWithoutReportingACompletedPlay() {
+        val wave = WaveManager(CoroutineScope(Dispatchers.Unconfined), MusicRepository(), { "" })
+        val list = (1..7).map { createDummyTrack("$it", "Track $it") }
+        wave.installInitialTracks(list)
+        wave.playWaveTrack(0)
+        wave.onWaveTrackFailed(0L)
+        assertEquals(list[1], wave.currentWaveTrack)
+        assertTrue(wave.getWavePlaybackHistory().isEmpty())
+    }
 
     @Test
     fun waveFinishesAReplayedTrackBeforeReturningToHistoryAndFilteringRecommendations() {
@@ -444,6 +556,53 @@ class WaveManagerTest {
         assertEquals(4, chips.map { it.seeds }.distinct().size)
         assertTrue(chips.any { it.seeds == listOf("diversity:discover") })
         assertTrue(chips.any { it.seeds == listOf("artist:42") })
+    }
+
+    @Test
+    fun testRemoveTrackFromQueueStaysInWaveModeAndAdvancesPastRecentRepeat() {
+        val recentIds = setOf("yt:recent_carnival")
+        val manager = WaveManager(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            repository = MusicRepository(),
+            getAccessToken = { "" },
+            isRecentRepeat = { it.id in recentIds },
+        )
+        manager.installInitialTracks(
+            listOf(
+                FullTrackInfo(id = "yt:old0", title = "Old Track"),
+                FullTrackInfo(id = "yt:current", title = "Can't Escape"),
+                FullTrackInfo(id = "yt:recent_carnival", title = "Carnival"),
+                FullTrackInfo(id = "yt:fresh_next", title = "Fresh Next"),
+            )
+        )
+        manager.playWaveTrack(1)
+
+        manager.removeTrackFromQueue("yt:current", playNextIfCurrent = true)
+
+        assertTrue(manager.isWaveMode)
+        assertEquals(listOf("yt:old0", "yt:recent_carnival", "yt:fresh_next"), manager.waveTracks.map { it.id })
+        assertEquals(2, manager.waveCurrentIndex)
+        assertEquals("yt:fresh_next", manager.currentWaveTrack?.id)
+    }
+
+    @Test
+    fun testOnTrackIdResolvedBindsRealIdForHighlightingAndMatching() {
+        val manager = WaveManager(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            repository = MusicRepository(),
+            getAccessToken = { "" },
+        )
+        val deezerTrack = FullTrackInfo(id = "dz:987654", title = "Fade to Grey")
+        manager.installInitialTracks(listOf(deezerTrack))
+        manager.playWaveTrack(0)
+
+        manager.onTrackIdResolved("dz:987654", "12345678")
+
+        val updated = manager.waveTracks.first()
+        assertEquals("dz:987654", updated.id)
+        assertEquals("12345678", updated.realId)
+        assertTrue(io.github.audiz.player.PlaybackQueueManager.isSameTrack(updated, "12345678"))
+        assertTrue(io.github.audiz.player.PlaybackQueueManager.isSameTrack(manager.currentWaveTrack!!, "12345678"))
     }
 }
 

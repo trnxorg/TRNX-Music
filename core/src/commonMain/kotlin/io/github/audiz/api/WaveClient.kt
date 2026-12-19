@@ -12,7 +12,7 @@ import io.github.audiz.core.CoreLogger
 
 class WaveClient(
     private val context: ApiSessionContext,
-    val ynisonService: YnisonService = YnisonService(context.client)
+    val ynisonService: YnisonService = YnisonService { context.client }
 ) {
     private val client get() = context.client
     private val rotorHosts = listOf("api.music.yandex.ru", "api.music.yandex.net")

@@ -59,12 +59,55 @@ class PlaybackManager(
     private val onError: (String) -> Unit = {},
     private val onTrackMetadataChanged: ((FullTrackInfo) -> Unit)? = null,
     private val onPlaybackConfirmed: ((String) -> Unit)? = null,
+    private val onPlaybackOutcome: ((trackId: String, listenedMs: Long, durationMs: Long, completed: Boolean) -> Unit)? = null,
 ) {
     private val selectionListener: (String, String?) -> Unit = ::restartSelectedTrack
+    private data class StreamInitFailure(
+        val trackId: String,
+        val errorMessage: String?,
+        val recordedAt: TimeMark,
+    )
+
     private val streamReadFailureEvents = Channel<String>(Channel.CONFLATED)
     internal val streamReadFailures = streamReadFailureEvents.receiveAsFlow()
     private var lastStreamWarningTrackId: String? = null
     private var lastStreamWarningAt: TimeMark? = null
+    @Volatile private var lastStreamInitFailure: StreamInitFailure? = null
+    private var confirmedPlayTrackId: String? = null
+    private var confirmedListenedMs: Long = 0L
+    private var lastListenTickMs: Long = 0L
+    private var confirmedPlayDurationMs: Long = 0L
+    internal var saveListenedTrack: ((String, String, String, Long) -> Unit)? = null
+    internal var saveAfterListening: () -> Boolean = { false }
+    private val listenSave = ListenSaveGate()
+
+    private fun checkListenedSave(id: String, listened: Long, total: Long) {
+        if (trackId != id || currentPlayingFilePath != null || !saveAfterListening()) return
+        if (!listenSave.claim(id, listened, total)) return
+        saveListenedTrack?.invoke(id, trackTitle, artistName, total)
+    }
+    private var wavePreLockNotifiedTrackId: String? = null
+    private var awaitingStreamStart: String? = null
+
+    fun currentTrackListenedMs(): Long {
+        if (confirmedPlayTrackId == null || confirmedPlayTrackId != trackId) return 0L
+        val pending = if (isPlaying && !isPaused && lastListenTickMs > 0L) {
+            (currentTimeMillis() - lastListenTickMs).coerceIn(0L, 2_000L)
+        } else 0L
+        return confirmedListenedMs + pending
+    }
+
+    private fun flushPlaybackOutcome(completed: Boolean) {
+        val finishedId = confirmedPlayTrackId ?: return
+        val listened = if (trackId == finishedId) currentTrackListenedMs() else confirmedListenedMs
+        val total = if (confirmedPlayDurationMs > 0L || trackId != finishedId) confirmedPlayDurationMs else durationMs
+        checkListenedSave(finishedId, listened, total)
+        confirmedPlayTrackId = null
+        confirmedListenedMs = 0L
+        lastListenTickMs = 0L
+        confirmedPlayDurationMs = 0L
+        onPlaybackOutcome?.invoke(finishedId, listened, total, completed)
+    }
 
     val upNextQueue = UpNextQueue()
     private var restoringUpNext = false
@@ -165,9 +208,13 @@ class PlaybackManager(
      * [finished] = false означает, что трек не доигран (ошибка), и о завершении Волне не сообщаем.
      */
     internal fun advanceAfterTrackEnd(prevId: String? = trackId, crossfadeMs: Long, finished: Boolean = true) {
+        if (prevId != null && prevId == confirmedPlayTrackId) {
+            flushPlaybackOutcome(completed = finished)
+        }
         val bridge = waveBridge
         if (bridge?.isWaveMode == true && !navigator.hasUpNextTransition) {
-            bridge.onWaveTrackFinished(crossfadeMs)
+            if (finished) bridge.onWaveTrackFinished(crossfadeMs)
+            else bridge.onWaveTrackFailed(crossfadeMs)
             return
         }
         if (finished && bridge?.isWaveMode == true && !isPlayingUpNextTrack) {
@@ -250,6 +297,7 @@ class PlaybackManager(
     val audioPlayer = AudioPlayer()
     val systemMediaControls = SystemMediaControls()
     var isTrackLiked: ((String?) -> Boolean)? = null
+    internal var trackLoudnessStore: TrackLoudnessStore? = null
 
     var isPlaying by mutableStateOf(false)
         private set
@@ -285,6 +333,39 @@ class PlaybackManager(
     var crossfadeSeconds by mutableStateOf(
         loadAppConfig(AppConfigKeys.PLAYER_CROSSFADE_SECONDS)?.toIntOrNull() ?: if (androidPlayer) 0 else 3
     )
+
+    var isYouTubeVolumeNormalizationEnabled by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YOUTUBE_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull()
+            ?: loadAppConfig(AppConfigKeys.PLAYER_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull()
+            ?: true
+    )
+        private set
+    var isYandexVolumeNormalizationEnabled by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YANDEX_VOLUME_NORMALIZATION)?.toBooleanStrictOrNull() ?: false
+    )
+        private set
+    var youtubeLoudnessOffsetDb by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB)?.toFloatOrNull()
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(
+                VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat(),
+                VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
+            )
+            ?: VolumeNormalization.DEFAULT_YOUTUBE_OFFSET_DB.toFloat()
+    )
+        private set
+    var yandexLoudnessOffsetDb by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PLAYER_YANDEX_LOUDNESS_OFFSET_DB)?.toFloatOrNull()
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(
+                VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat(),
+                VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
+            )
+            ?: VolumeNormalization.DEFAULT_YANDEX_OFFSET_DB.toFloat()
+    )
+        private set
+    private val streamLoudnessDbCache = LinkedHashMap<String, Double>()
+    private val streamDurationMsCache = LinkedHashMap<String, Long>()
 
     val isShuffleEnabled: Boolean get() = queueManager.isShuffleEnabled
 
@@ -369,7 +450,6 @@ class PlaybackManager(
             // trackId может уже указывать на другой трек.
             val startedId = trackId
             scope.launch {
-                startedId?.let { onPlaybackConfirmed?.invoke(it) }
                 // Плеер реально переключился на новый трек: с этого момента
                 // позиция принадлежит ему, а EOF предыдущего плеера глушится
                 // нативно (attachCompletion: mediaPlayer === player). Флаг
@@ -378,7 +458,31 @@ class PlaybackManager(
                 // и снимал бы флаг задолго до реального старта нового.
                 if (startedId != null && trackId == startedId) {
                     playbackStartConfirmedTrackId = startedId
+                    if (awaitingStreamStart == startedId) {
+                        awaitingStreamStart = null
+                        schedulePreload()
+                    }
                     hasTriggeredAutoAdvance = false
+
+                    val isNewTrackStart = confirmedPlayTrackId != startedId
+                    if (isNewTrackStart) {
+                        if (confirmedPlayTrackId != null) {
+                            flushPlaybackOutcome(completed = false)
+                        }
+                        val now = currentTimeMillis()
+                        confirmedPlayTrackId = startedId
+                        listenSave.start(startedId)
+                        confirmedListenedMs = 0L
+                        wavePreLockNotifiedTrackId = null
+                        lastListenTickMs = now
+                        confirmedPlayDurationMs = durationMs
+                        onPlaybackConfirmed?.invoke(startedId)
+                    } else {
+                        lastListenTickMs = currentTimeMillis()
+                        if (durationMs > confirmedPlayDurationMs) {
+                            confirmedPlayDurationMs = durationMs
+                        }
+                    }
                 }
                 transitionLead.onPlaybackStarted()
                 isNextLoading = false
@@ -393,9 +497,8 @@ class PlaybackManager(
         }
 
         audioPlayer.setOnErrorListener { errorMsg ->
-            scope.launch {
-                handlePlaybackError(errorMsg)
-            }
+            val request = attempts.generation
+            scope.launch { handlePlaybackError(errorMsg, request) }
         }
 
         audioPlayer.setOnInterruptionListener { shouldPause, canResume ->
@@ -427,10 +530,30 @@ class PlaybackManager(
                         currentPlayingFilePath = filePath
                         currentPlayingSizeBytes = getFileSize(filePath).takeIf { it > 0 }
                     }
+                    scope.launch {
+                        val savedInfo = findTrackInfo(savedTrackId)
+                        val savedArtist = savedInfo?.artists?.joinToString(", ") { it.name }.orEmpty()
+                            .ifBlank { if (trackId == savedTrackId) artistName else "" }
+                        val savedTitle = savedInfo?.title.orEmpty()
+                            .ifBlank { if (trackId == savedTrackId) trackTitle else "" }
+                        trackLoudnessStore?.recordSavedTrack(
+                            filePath = filePath,
+                            artist = savedArtist,
+                            title = savedTitle,
+                            loudnessDb = streamLoudnessDbCache[savedTrackId],
+                            r128 = savedInfo?.originalLoudness(savedTrackId),
+                        )
+                    }
                     onTrackSavedToDisk?.invoke()
                 },
                 onStreamReadFailed = { failedTrackId ->
                     scope.launch { reportStreamReadFailure(failedTrackId) }
+                },
+                onStreamInitFailed = { failedTrackId, errorMessage ->
+                    recordStreamInitFailure(failedTrackId, errorMessage)
+                },
+                onStreamMetaResolved = { resolvedTrackId, meta ->
+                    handleStreamMetaResolved(resolvedTrackId, meta)
                 }
             )
         } catch (e: Throwable) {
@@ -459,6 +582,10 @@ class PlaybackManager(
         val current = trackId ?: return
         if (trackTitle.isBlank() || !YtmFallback.scopeAffects(key, current)) return
         preloader.clearAudio()
+        // Selection has already changed. Time from the previous recording cannot count towards its replacement.
+        listenSave.cancel()
+        flushPlaybackOutcome(completed = false)
+        streamLoudnessDbCache.remove(current)
         YtmFallback.invalidate(current, keepVideo = value)
         playTrack(
             targetTrackId = current,
@@ -471,7 +598,7 @@ class PlaybackManager(
     }
 
     /** Попытки повторного резолва подменённого трека (чтобы не зациклиться). */
-    private val replacementRetryAttempts = HashMap<String, Int>()
+    private val attempts = PlaybackAttempts()
     private val maxManualSourceRetries = 3
     private val maxAutoReresolveRetries = 2
 
@@ -510,17 +637,13 @@ class PlaybackManager(
         val manual = isForeignCatalog || runCatching {
             YtmFallback.hasManualUncensorOverride(id)
         }.getOrDefault(false)
-        val attempts = replacementRetryAttempts[id] ?: 0
-        val maxAttempts = if (manual) maxManualSourceRetries else maxAutoReresolveRetries
+        val youtubeStream = androidPlayer && YtmFallback.isYoutubeAudio(id)
+        val maxAttempts = if (youtubeStream) 1 else if (manual) maxManualSourceRetries else maxAutoReresolveRetries
 
-        if (attempts < maxAttempts) {
-            replacementRetryAttempts[id] = attempts + 1
+        if (attempts.retry(maxAttempts)) {
             val resumePositionMs = (resumePositionOverrideMs ?: positionMs).coerceAtLeast(0L)
-            YtmFallback.invalidate(id)
-            io.github.audiz.util.AppLogger.d(
-                "PlaybackManager",
-                "Перезапрос источника без цензуры для '$title' (попытка ${attempts + 1}/$maxAttempts)"
-            )
+            // A renewed stream in another format is valid after a reopen. Preserve it for this retry.
+            if (!youtubeStream) YtmFallback.invalidate(id)
             playTrack(
                 targetTrackId = id,
                 targetTrackTitle = title,
@@ -529,6 +652,7 @@ class PlaybackManager(
                 source = TrackPlaySource.PLAY,
                 queueSelection = true,
                 resumePositionMs = resumePositionMs,
+                retryingSource = true,
             )
             return true
         }
@@ -537,13 +661,11 @@ class PlaybackManager(
             // Ручной источник или заведомо цензурный трек: НЕ играем оригинал
             // (это цензура) и НЕ перескакиваем на следующий трек — только
             // сообщение об ошибке.
-            replacementRetryAttempts.remove(id)
             onError("Выбранная версия недоступна. Попробуйте позже или выберите другую.")
             return true
         }
 
         // A missing community recording may fall back to Yandex. A manual selection never changes.
-        replacementRetryAttempts.remove(id)
         YtmFallback.bypassOnce(id)
         io.github.audiz.fckcensor.FckCensorSpoofer.bypassOnce(id)
         YtmFallback.invalidate(id)
@@ -556,6 +678,29 @@ class PlaybackManager(
             queueSelection = true,
         )
         return true
+    }
+
+    private fun resetStreamWarnings() {
+        awaitingStreamStart = null
+        lastStreamInitFailure = null
+        lastStreamWarningTrackId = null
+        lastStreamWarningAt = null
+    }
+
+    internal fun recordStreamInitFailure(failedTrackId: String, errorMessage: String?) {
+        if (failedTrackId != trackId || currentPlayingFilePath != null) return
+        lastStreamInitFailure = StreamInitFailure(
+            trackId = failedTrackId,
+            errorMessage = errorMessage,
+            recordedAt = TimeSource.Monotonic.markNow(),
+        )
+    }
+
+    internal fun hasLocalFile(track: FullTrackInfo): Boolean {
+        if (track.id.startsWith("local:")) return true
+        val artist = track.artists.joinToString { it.name }.trim()
+        val title = track.title.trim()
+        return localTrackResolver.findLocalTrackFile(track.id, artist, title, getSelectedQuality()) != null
     }
 
     private fun reportStreamReadFailure(failedTrackId: String) {
@@ -578,6 +723,163 @@ class PlaybackManager(
         val clamped = seconds.coerceIn(0, 12)
         crossfadeSeconds = clamped
         saveAppConfig(AppConfigKeys.PLAYER_CROSSFADE_SECONDS, clamped.toString())
+    }
+
+    fun toggleYouTubeVolumeNormalization(enabled: Boolean) {
+        isYouTubeVolumeNormalizationEnabled = enabled
+        saveAppConfig(AppConfigKeys.PLAYER_YOUTUBE_VOLUME_NORMALIZATION, enabled.toString())
+        reapplyCurrentTrackNormalization()
+    }
+
+    fun toggleYandexVolumeNormalization(enabled: Boolean) {
+        isYandexVolumeNormalizationEnabled = enabled
+        saveAppConfig(AppConfigKeys.PLAYER_YANDEX_VOLUME_NORMALIZATION, enabled.toString())
+        reapplyCurrentTrackNormalization()
+    }
+
+    fun updateYouTubeLoudnessOffsetDb(offsetDb: Float) {
+        val rounded = sanitizeLoudnessOffsetDb(offsetDb)
+        youtubeLoudnessOffsetDb = rounded
+        saveAppConfig(AppConfigKeys.PLAYER_YOUTUBE_LOUDNESS_OFFSET_DB, rounded.toString())
+        if (isYouTubeVolumeNormalizationEnabled) {
+            reapplyCurrentTrackNormalization()
+        }
+    }
+
+    fun updateYandexLoudnessOffsetDb(offsetDb: Float) {
+        val rounded = sanitizeLoudnessOffsetDb(offsetDb)
+        yandexLoudnessOffsetDb = rounded
+        saveAppConfig(AppConfigKeys.PLAYER_YANDEX_LOUDNESS_OFFSET_DB, rounded.toString())
+        if (isYandexVolumeNormalizationEnabled) {
+            reapplyCurrentTrackNormalization()
+        }
+    }
+
+    private fun sanitizeLoudnessOffsetDb(offsetDb: Float): Float {
+        val clamped = offsetDb.coerceIn(
+            VolumeNormalization.MIN_LOUDNESS_OFFSET_DB.toFloat(),
+            VolumeNormalization.MAX_LOUDNESS_OFFSET_DB.toFloat(),
+        )
+        return kotlin.math.round(clamped * 2f) / 2f
+    }
+
+    private fun reapplyCurrentTrackNormalization() {
+        val currentId = trackId
+        if (currentId != null) {
+            applyTrackNormalizationGain(currentId)
+        } else {
+            audioPlayer.setTrackGain(VolumeNormalization.NEUTRAL_GAIN, resetAll = true)
+        }
+    }
+
+    private fun rememberLoudnessDb(targetTrackId: String, loudnessDb: Double?) {
+        if (loudnessDb == null || !loudnessDb.isFinite()) return
+        if (streamLoudnessDbCache.size >= 128 && targetTrackId !in streamLoudnessDbCache) {
+            val oldest = streamLoudnessDbCache.keys.firstOrNull()
+            if (oldest != null) streamLoudnessDbCache.remove(oldest)
+        }
+        streamLoudnessDbCache[targetTrackId] = loudnessDb
+    }
+
+    private fun rememberDurationMs(targetTrackId: String, durationMs: Long?) {
+        if (durationMs == null || durationMs <= 0L) return
+        val key = downloadKey(targetTrackId) ?: return
+        if (streamDurationMsCache.size >= 128 && key !in streamDurationMsCache) {
+            val oldest = streamDurationMsCache.keys.firstOrNull()
+            if (oldest != null) streamDurationMsCache.remove(oldest)
+        }
+        streamDurationMsCache[key] = durationMs
+    }
+
+    internal fun resolveKnownDurationMs(vararg trackIds: String): Long {
+        for (id in trackIds) {
+            streamDurationMsCache[downloadKey(id)]?.takeIf { it > 0L }?.let { return it }
+            findTrackInfo(id)?.durationMs?.takeIf { it > 0L }?.let { return it }
+        }
+        return 0L
+    }
+
+    internal fun handleStreamMetaResolved(resolvedTrackId: String, meta: io.github.audiz.models.TrackStreamMeta) {
+        val selection = downloadKey(resolvedTrackId)
+        val loudnessDb = meta.loudnessDb
+        val metaDurationMs = meta.durationMs?.takeIf { it > 0L }
+        if ((loudnessDb != null && loudnessDb.isFinite()) || metaDurationMs != null) {
+            scope.launch {
+                if (selection != downloadKey(resolvedTrackId)) return@launch
+                streamLoudnessDbCache.remove(resolvedTrackId)
+                if (loudnessDb != null && loudnessDb.isFinite()) {
+                    rememberLoudnessDb(resolvedTrackId, loudnessDb)
+                    if (trackId == resolvedTrackId && currentPlayingFilePath == null) {
+                        applyTrackNormalizationGain(resolvedTrackId, loudnessDb)
+                    }
+                }
+                if (metaDurationMs != null) {
+                    rememberDurationMs(resolvedTrackId, metaDurationMs)
+                    if (trackId == resolvedTrackId && currentPlayingFilePath == null) {
+                        if (durationMs != metaDurationMs) {
+                            durationMs = metaDurationMs
+                            if (confirmedPlayTrackId == resolvedTrackId) {
+                                confirmedPlayDurationMs = metaDurationMs
+                            }
+                            findTrackInfo(resolvedTrackId)?.copy(durationMs = metaDurationMs)
+                                ?.let { onTrackMetadataChanged?.invoke(it) }
+                            systemMediaControls.updateMetadata(
+                                title = trackTitle,
+                                artist = artistName,
+                                album = "",
+                                durationMs = durationMs,
+                                trackId = trackId,
+                                coverUri = coverUri,
+                                isLiked = isTrackLiked?.invoke(trackId) == true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyTrackNormalizationGain(targetTrackId: String, loudnessDbOverride: Double? = null) {
+        if (!isYouTubeVolumeNormalizationEnabled && !isYandexVolumeNormalizationEnabled) {
+            audioPlayer.setTrackGain(VolumeNormalization.NEUTRAL_GAIN, resetAll = true)
+            return
+        }
+        val filePath = currentPlayingFilePath?.takeIf { trackId == targetTrackId }
+            ?: targetTrackId.removePrefix("local:").takeIf { targetTrackId.startsWith("local:") }
+        val loudnessDb = loudnessDbOverride ?: if (filePath != null) {
+            // Different masters often share artist and title.
+            trackLoudnessStore?.findLoudnessDb(filePath)
+        } else streamLoudnessDbCache[targetTrackId]
+        val isYoutube = YtmFallback.isYoutubeAudio(targetTrackId) || loudnessDb != null ||
+            filePath?.replace('\\', '/')?.contains("/YouTube/", ignoreCase = true) == true
+        val isYandex = targetTrackId.substringBefore(':').toLongOrNull() != null ||
+            filePath?.replace('\\', '/')?.contains("/Yandex/", ignoreCase = true) == true ||
+            findTrackInfo(targetTrackId)?.originalLoudness(targetTrackId) != null
+        audioPlayer.setTrackGain(VolumeNormalization.resolveTrackGain(
+            youtubeEnabled = isYouTubeVolumeNormalizationEnabled,
+            yandexEnabled = isYandex && isYandexVolumeNormalizationEnabled,
+            loudnessDb = loudnessDb,
+            r128 = findTrackInfo(targetTrackId)?.originalLoudness(targetTrackId),
+            youtubeOffsetDb = youtubeLoudnessOffsetDb.toDouble(),
+            yandexOffsetDb = yandexLoudnessOffsetDb.toDouble(),
+            isYouTubeTrack = isYoutube,
+        ))
+    }
+
+    private inline fun startPlayerWithNormalization(
+        targetTrackId: String,
+        crossfadeMs: Long,
+        loudnessDbOverride: Double? = null,
+        start: () -> Unit,
+    ) {
+        rememberLoudnessDb(targetTrackId, loudnessDbOverride)
+        if (androidPlayer || crossfadeMs > 0L) {
+            start()
+            applyTrackNormalizationGain(targetTrackId, loudnessDbOverride)
+        } else {
+            applyTrackNormalizationGain(targetTrackId, loudnessDbOverride)
+            start()
+        }
     }
 
     fun toggleShuffle() {
@@ -613,12 +915,15 @@ class PlaybackManager(
     }
 
     fun stopPlayback() {
+        attempts.begin()
         wasInterruptedBySystem = false
         hasTriggeredAutoAdvance = false
         playbackStartConfirmedTrackId = null
         lastPrevClickTimestamp = 0L
+        flushPlaybackOutcome(completed = false)
         playTrackJob?.cancel()
         playTrackJob = null
+        resetStreamWarnings()
         isNextLoading = false
         isPrevLoading = false
         isPlayLoading = false
@@ -746,6 +1051,8 @@ class PlaybackManager(
         if (isPlaying || isPaused || isPlayLoading || isNextLoading || isPrevLoading ||
             playTrackJob?.isActive == true
         ) return
+        attempts.begin()
+        resetStreamWarnings()
         val track = if (restoringUpNext) upNextQueue.state.current?.track ?: initial else initial
         if (!restoringUpNext) upNextQueue.restoreOriginalTrack(initial)
         trackId = track.id
@@ -822,7 +1129,12 @@ class PlaybackManager(
         crossfadeMs: Long = 0L,
         queueSelection: Boolean = false,
         resumePositionMs: Long = 0L,
+        retryingSource: Boolean = false,
     ) {
+        attempts.begin(retryingSource)
+        if (confirmedPlayTrackId != null && (confirmedPlayTrackId != targetTrackId || isManualSelection)) {
+            flushPlaybackOutcome(completed = false)
+        }
         // FckCensor: регистрируем контекст для YTM-фолбэка
         try { YtmFallback.registerTrack(targetTrackId, findTrackInfo(targetTrackId)) } catch (_: Exception) {}
         // С этого момента и до onPlaybackStarted плеер может ещё играть
@@ -830,7 +1142,6 @@ class PlaybackManager(
         playbackStartConfirmedTrackId = null
         if (isManualSelection) {
             clearUpNextForSelection()
-            replacementRetryAttempts.remove(targetTrackId)
         }
         restoringUpNext = false
         if (!isManualSelection && !queueSelection) {
@@ -857,9 +1168,12 @@ class PlaybackManager(
             0L
         }
         lastPrevClickTimestamp = 0L
-        // Resolving a file or stream can suspend. Until trackId changes the current
-        // track can still be liked, so keep its own artwork during that interval.
-        val requestedCover = targetCoverUri ?: findTrackInfo(targetTrackId)?.coverUri
+        val cleanArtist = targetArtistName.trim()
+        val cleanTitle = targetTrackTitle.trim()
+        val targetInfo = findTrackInfo(targetTrackId)
+        val resolvedAlbumId = targetAlbumId ?: targetInfo?.albums?.firstOrNull()?.id
+        val knownDuration = resolveKnownDurationMs(targetTrackId)
+        val requestedCover = targetCoverUri ?: targetInfo?.coverUri
         if (isManualSelection) {
             val currentId = trackId
             if (currentId != null && currentId != targetTrackId) {
@@ -867,8 +1181,22 @@ class PlaybackManager(
                 queueManager.clearForwardHistory()
             }
         }
+        // Обновляем отображаемый трек сразу, чтобы быстрые свайпы и клики планировались уже от него, не дожидаясь IO.
+        trackId = targetTrackId
+        coverUri = requestedCover
+        albumId = resolvedAlbumId
+        trackTitle = cleanTitle
+        artistName = cleanArtist
+        positionMs = 0L
+        durationMs = knownDuration
+        currentPlayingFilePath = null
+        currentPlayingSizeBytes = null
+        playbackSource = null
+        bitrate = null
+        bitrateEstimated = false
 
         playTrackJob?.cancel()
+        resetStreamWarnings()
         preloader.cancel()
         io.github.audiz.dsp.AudioVisualizer.resetTrackAudibility()
         preloader.keepOnlyFor(targetTrackId)
@@ -876,17 +1204,10 @@ class PlaybackManager(
 
         var thisJob: Job? = null
         thisJob = scope.launch {
-            val cleanArtist = targetArtistName.trim()
-            val cleanTitle = targetTrackTitle.trim()
             val selectedQuality = getSelectedQuality()
             var isStreamingStarted = false
             try {
-                val resolvedAlbumId = targetAlbumId ?: findTrackInfo(targetTrackId)?.albums?.firstOrNull()?.id
-
                 val preloaded = preloadedAudio
-                bitrate = null
-                bitrateEstimated = false
-                playbackSource = null
                 val existingFilePath = withContext(DispatcherIO) {
                     preloaded?.filePath?.takeIf {
                         preloaded.trackId == targetTrackId && preloaded.quality == selectedQuality && localFileExists(it)
@@ -904,18 +1225,20 @@ class PlaybackManager(
                     trackTitle = cleanTitle
                     artistName = cleanArtist
                     currentPlayingFilePath = existingFilePath
+                    playbackSource = "На диске"
                     currentPlayingSizeBytes = withContext(DispatcherIO) { getFileSize(existingFilePath).takeIf { it > 0 } }
                     isCurrentTrackHQ = selectedQuality == "2" &&
                         (existingFilePath.endsWith(".flac", true) || existingFilePath.contains("/HQ/", true))
-                    val knownDuration = findTrackInfo(targetTrackId)?.durationMs?.takeIf { it > 0 } ?: 0L
+                    val knownDuration = resolveKnownDurationMs(targetTrackId)
                     positionMs = resumePositionMs.coerceAtLeast(0L)
                     durationMs = knownDuration
-                    audioPlayer.playFromFile(existingFilePath, effectiveCrossfade)
+                    startPlayerWithNormalization(targetTrackId, effectiveCrossfade) {
+                        audioPlayer.playFromFile(existingFilePath, effectiveCrossfade)
+                    }
                     if (durationMs <= 0L) {
                         val playerDur = audioPlayer.getDurationMs()
                         if (playerDur > 0L) {
-                    currentPlayingFilePath = existingFilePath
-                    playbackSource = "На диске"
+                            durationMs = playerDur
                         } else {
                             try {
                                 val localInfo = withContext(DispatcherIO) {
@@ -969,7 +1292,7 @@ class PlaybackManager(
                     albumId = resolvedAlbumId
                     trackTitle = cleanTitle
                     artistName = cleanArtist
-                    val knownDuration = findTrackInfo(targetTrackId)?.durationMs?.takeIf { it > 0 } ?: 0L
+                    val knownDuration = resolveKnownDurationMs(targetTrackId)
                     positionMs = resumePositionMs.coerceAtLeast(0L)
                     durationMs = knownDuration
                     isCurrentTrackHQ = (selectedQuality == "2")
@@ -978,7 +1301,10 @@ class PlaybackManager(
 
                     val streamUrl = streamAddress(targetTrackId, selectedQuality, cleanTitle, cleanArtist)
                     isStreamingStarted = true
-                    audioPlayer.playFromUrl(streamUrl, effectiveCrossfade)
+                    deferPreloadUntilStreamStarts(targetTrackId)
+                    startPlayerWithNormalization(targetTrackId, effectiveCrossfade) {
+                        audioPlayer.playFromUrl(streamUrl, effectiveCrossfade)
+                    }
 
                     isPlaying = true
                     isPaused = false
@@ -999,8 +1325,6 @@ class PlaybackManager(
                     onTrackStarted?.invoke(targetTrackId, cleanTitle, cleanArtist, coverUri, isWave, source)
                     if (resumePositionMs > 0L) seekTo(resumePositionMs)
                     startProgressPolling()
-                    preloader.clearAudio()
-                    planNextAndPreload()
                     return@launch
                 }
 
@@ -1070,9 +1394,11 @@ class PlaybackManager(
         targetArtistName: String,
         source: TrackPlaySource = TrackPlaySource.PLAY
     ) {
+        attempts.begin(retry = true)
         wasInterruptedBySystem = false
         playbackStartConfirmedTrackId = null
         playTrackJob?.cancel()
+        resetStreamWarnings()
         setLoadingFor(source)
         var thisJob: Job? = null
         thisJob = scope.launch {
@@ -1087,7 +1413,7 @@ class PlaybackManager(
                     version = findTrackInfo(targetTrackId)?.version,
                 )
                 val info = findTrackInfo(targetTrackId)
-                val knownDuration = info?.durationMs?.takeIf { it > 0 } ?: 0L
+                val knownDuration = resolveKnownDurationMs(targetTrackId)
                 val requestedCover = info?.coverUri ?: coverUri.takeIf { trackId == targetTrackId }
 
                 if (existingFilePath != null) {
@@ -1106,7 +1432,9 @@ class PlaybackManager(
                     bitrate = null
                     bitrateEstimated = false
                     playbackSource = "На диске"
-                    audioPlayer.playFromFile(existingFilePath)
+                    startPlayerWithNormalization(targetTrackId, 0L) {
+                        audioPlayer.playFromFile(existingFilePath)
+                    }
                     isPlaying = true
                     isPaused = false
                     releasePlaybackWakeLock()
@@ -1130,7 +1458,10 @@ class PlaybackManager(
                     currentPlayingSizeBytes = null
 
                     val streamUrl = streamAddress(targetTrackId, "1", cleanTitle, cleanArtist, standard = true)
-                    audioPlayer.playFromUrl(streamUrl)
+                    deferPreloadUntilStreamStarts(targetTrackId)
+                    startPlayerWithNormalization(targetTrackId, 0L) {
+                        audioPlayer.playFromUrl(streamUrl)
+                    }
 
                     val resolvedCoverUri = findTrackInfo(targetTrackId)?.coverUri ?: requestedCover
                     coverUri = resolvedCoverUri
@@ -1154,8 +1485,6 @@ class PlaybackManager(
                     systemMediaControls.updatePlaybackState(true, false, 0L)
                     onTrackStarted?.invoke(targetTrackId, cleanTitle, cleanArtist, resolvedCoverUri, isWave, source)
                     startProgressPolling()
-                    preloader.clearAudio()
-                    planNextAndPreload()
                     return@launch
                 }
 
@@ -1206,8 +1535,6 @@ class PlaybackManager(
         checksWithoutPlaying >= 240 && !fallbackDownloading // 60 секунд; прямой fallback не прерываем
 
     private fun startProgressPolling() {
-        // Трек успешно запустился — сбрасываем счётчик повторов резолва
-        trackId?.let { replacementRetryAttempts.remove(it) }
         progressJob?.cancel()
         trackStartSystemTime = currentTimeMillis()
         progressJob = scope.launch {
@@ -1217,6 +1544,7 @@ class PlaybackManager(
             while (true) {
                 delay(250)
                 val isAudioPlaying = audioPlayer.isPlaying()
+                if (!isAudioPlaying || isPaused || isSeeking) lastListenTickMs = 0L
                 // Переходное окно: слышно ещё ПРЕДЫДУЩИЙ трек (новый готовится),
                 // поэтому позиция/длительность плеера относятся не к этому треку.
                 val startConfirmed = playbackStartConfirmedTrackId != null &&
@@ -1253,6 +1581,26 @@ class PlaybackManager(
                     systemMediaControls.updatePlaybackState(true, false, positionMs)
 
                     val totalDur = if (durationMs > 0) durationMs else audioDur
+                    if (trackId != null && trackId == confirmedPlayTrackId) {
+                        val nowTick = currentTimeMillis()
+                        if (isPlaying && !isPaused && lastListenTickMs > 0L) {
+                            confirmedListenedMs += (nowTick - lastListenTickMs).coerceIn(0L, 2_000L)
+                        }
+                        lastListenTickMs = nowTick
+                        if (totalDur > confirmedPlayDurationMs) confirmedPlayDurationMs = totalDur
+                        confirmedPlayTrackId?.let { checkListenedSave(it, confirmedListenedMs, confirmedPlayDurationMs) }
+                        val activeId = trackId
+                        if (activeId != null &&
+                            wavePreLockNotifiedTrackId != activeId &&
+                            waveBridge?.isWaveMode == true &&
+                            !isPlayingUpNextTrack &&
+                            confirmedPlayDurationMs >= 30_000L &&
+                            confirmedListenedMs >= (confirmedPlayDurationMs * 0.65).toLong()
+                        ) {
+                            wavePreLockNotifiedTrackId = activeId
+                            waveBridge?.onWaveTrackListenMilestone(activeId, confirmedListenedMs, confirmedPlayDurationMs)
+                        }
+                    }
                     val playedSinceStartMs = currentTimeMillis() - trackStartSystemTime
 
                     if ((bitrate == null || bitrateEstimated) && audioDur > 0) {
@@ -1355,14 +1703,33 @@ class PlaybackManager(
     private var isFallbackDownloading = false
     private var hasAttemptedLqFallback = false
 
-    private suspend fun handlePlaybackError(errorMsg: String) {
+    internal suspend fun handlePlaybackError(errorMsg: String, request: Long = attempts.generation) {
+        if (!attempts.claimError(request)) return
+        try {
+            recoverPlayback(errorMsg, request)
+        } finally {
+            attempts.finishError(request)
+        }
+    }
+
+    private suspend fun recoverPlayback(errorMsg: String, request: Long) {
         println("PlaybackManager: ⚠️ Ошибка воспроизведения: $errorMsg (trackId=$trackId, currentPlayingFilePath=$currentPlayingFilePath)")
         val currentId = trackId
         val currentTitle = trackTitle
         val currentArtist = artistName
         val failurePositionMs = positionMs.coerceAtLeast(0L)
 
-        if (currentId != null && SoundCloud.selected(currentId) == null &&
+        val initFailure = lastStreamInitFailure?.takeIf {
+            it.trackId == currentId && currentPlayingFilePath == null && it.recordedAt.elapsedNow() < 15.seconds
+        }
+        // A failed URL lookup cannot be recovered by downloading the same missing stream.
+        val youtubeInitFailed = initFailure != null && currentId != null &&
+            YtmFallback.isYoutubeAudio(currentId)
+        if (youtubeInitFailed && currentId != null) LocalStreamProxy.invalidateSession(currentId)
+        val youtubeStream = androidPlayer && currentId != null && currentPlayingFilePath == null &&
+            YtmFallback.isYoutubeAudio(currentId) && LocalStreamProxy.isRunning()
+        // Reopen YouTube at the current position. A full mix can be hours long.
+        if (!youtubeInitFailed && !youtubeStream && currentId != null && SoundCloud.selected(currentId) == null &&
             !currentId.startsWith("local:") && currentPlayingFilePath == null && !isFallbackDownloading) {
             println("PlaybackManager: 🔄 Потоковое воспроизведение не удалось. Переключаемся на прямое скачивание для трека $currentTitle ($currentId)...")
             isFallbackDownloading = true
@@ -1381,8 +1748,9 @@ class PlaybackManager(
                 val cleanTitle = currentTitle.trim()
                 val cleanArtist = currentArtist.trim()
                 val download = preparePlaybackDownload(currentId, cleanTitle, cleanArtist, selectedQuality)
-                if (trackId != currentId) return
+                if (request != attempts.generation || trackId != currentId) return
                 playDownloaded(download, cleanTitle, cleanArtist, failurePositionMs, 0L)
+                if (request != attempts.generation || trackId != currentId) return
 
                 isPlaying = true
                 isPaused = false
@@ -1409,11 +1777,14 @@ class PlaybackManager(
             } catch (e: Exception) {
                 println("PlaybackManager: ❌ Прямое скачивание после ошибки стриминга завершилось ошибкой: ${e.message}")
             } finally {
-                isFallbackDownloading = false
+                if (request == attempts.generation) isFallbackDownloading = false
             }
         }
 
-        if (isCurrentTrackHQ && currentId != null && !currentId.startsWith("local:") && !hasAttemptedLqFallback) {
+        if (request != attempts.generation || trackId != currentId) return
+        if (!youtubeInitFailed && !youtubeStream && isCurrentTrackHQ && currentId != null &&
+            !currentId.startsWith("local:") && !io.github.audiz.external.isExternalTrackId(currentId) &&
+            !hasAttemptedLqFallback) {
             hasAttemptedLqFallback = true
             isCurrentTrackHQ = false
             println("PlaybackManager: ♻️ Ошибка воспроизведения HQ -> страховочный fallback на LQ для $currentTitle ($currentId)")
@@ -1427,11 +1798,17 @@ class PlaybackManager(
         isPlaying = false
         isPaused = false
         releasePlaybackWakeLock()
-        val fullError = if (looksLikeNetworkText(errorMsg)) NETWORK_ERROR_MESSAGE else "Ошибка воспроизведения: $errorMsg"
+        if (!youtubeInitFailed && youtubeStream && currentId != null && retryOriginalInsteadOfSkip(currentId, currentTitle, failurePositionMs)) return
+        val fullError = when {
+            youtubeInitFailed && isYouTubeBotCheckText(initFailure?.errorMessage) -> YOUTUBE_BOT_CHECK_ERROR_MESSAGE
+            looksLikeNetworkText(errorMsg) || looksLikeNetworkText(initFailure?.errorMessage) -> NETWORK_ERROR_MESSAGE
+            else -> "Ошибка воспроизведения: $errorMsg"
+        }
         io.github.audiz.util.AppLogger.e("PlaybackManager", fullError)
         onError(fullError)
+        if (request != attempts.generation || trackId != currentId) return
         val failedId = trackId
-        if (failedId != null && retryOriginalInsteadOfSkip(failedId, trackTitle)) return
+        if (!youtubeInitFailed && failedId != null && retryOriginalInsteadOfSkip(failedId, trackTitle)) return
         failedId?.let { skipFailedUpNext(it) }
     }
 
@@ -1443,6 +1820,10 @@ class PlaybackManager(
         val prevArtist = artistName
         val failurePositionMs = positionMs.coerceAtLeast(0L)
         val wasAutoTriggered = hasTriggeredAutoAdvance
+        val interrupted = isNaturalCompletion && !wasAutoTriggered && currentPlayingFilePath == null &&
+            lastStreamWarningTrackId == prevId &&
+            isPrematureStreamEnd(failurePositionMs, durationMs, lastStreamWarningAt?.elapsedNow()?.inWholeMilliseconds)
+        val finished = isNaturalCompletion && !interrupted
         // Флаг взводится немедленно: иначе дублирующее событие (OnCompletion
         // плеера + near-end срабатывание progress-poll в том же тике) проходит
         // проверку на стороне вызова до старта корутины, и оба обработчика
@@ -1455,6 +1836,9 @@ class PlaybackManager(
             // трек (например, поздний EOF предыдущего трека, пришедший после
             // автоперехода) — повторный переход выполнять нельзя.
             if (prevId == null || trackId != prevId) return@launch
+            if (finished && prevId == confirmedPlayTrackId) {
+                checkListenedSave(prevId, currentTrackListenedMs(), confirmedPlayDurationMs)
+            }
 
             acquirePlaybackWakeLock()
 
@@ -1462,10 +1846,13 @@ class PlaybackManager(
             isPlaying = false
             trackId = null
             playbackStartConfirmedTrackId = null
-            positionMs = if (isNaturalCompletion) durationMs else failurePositionMs
+            positionMs = if (finished) durationMs else failurePositionMs
 
             run {
-                if (isNaturalCompletion) {
+                if (interrupted) {
+                    LocalStreamProxy.invalidateSession(prevId)
+                    advanceAfterTrackEnd(prevId, 0L, finished = false)
+                } else if (finished) {
                     if (LocalStreamProxy.isRunning()) {
                         LocalStreamProxy.onTrackCompleted(prevId, if (isCurrentTrackHQ) "2" else "1")
                     }
@@ -1476,6 +1863,8 @@ class PlaybackManager(
                     }
                     advanceAfterTrackEnd(prevId, naturalCrossfadeMs)
                 } else {
+                    if (androidPlayer && YtmFallback.isYoutubeAudio(prevId) &&
+                        retryOriginalInsteadOfSkip(prevId, prevTitle, failurePositionMs)) return@launch
                     if (upNextQueue.state.current?.inserted == true) {
                         onError("Не удалось воспроизвести трек очереди: $prevTitle")
                         if (retryOriginalInsteadOfSkip(prevId, prevTitle, failurePositionMs)) return@launch
@@ -1485,7 +1874,7 @@ class PlaybackManager(
                     println("⚠️ Трек упал или не смог запуститься.")
                     if (prevId.startsWith("local:")) {
                         onError("Ошибка: не удалось воспроизвести локальный файл.")
-                        playNextTrack(prevId, source = TrackPlaySource.PLAY, crossfadeMs = 0L)
+                        advanceAfterTrackEnd(prevId, 0L, finished = false)
                     } else if (isCurrentTrackHQ) {
                         println("♻️ Fallback: Пытаемся скачать и воспроизвести LQ версию...")
                         isCurrentTrackHQ = false
@@ -1518,15 +1907,22 @@ class PlaybackManager(
     }
 
     internal fun commitSwipe(plan: PlayerSwipePlan): Boolean {
-        if (isNextLoading || isPrevLoading || isPlayLoading || planSwipe(plan.previous) != plan) return false
+        if (trackId != plan.currentId) return false
+        val currentPlan = planSwipe(plan.previous) ?: return false
+        val target = when {
+            currentPlan == plan -> plan.target
+            // Фоновая догрузка Волны может обновить хвост очереди во время 180ms слайда — не откатываем свайп.
+            plan.target is NavigationTarget.Wave && currentPlan.target is NavigationTarget.Wave -> currentPlan.target
+            else -> return false
+        }
         lastPrevClickTimestamp = 0L
         return try {
             if (plan.previous) {
                 setLoadingFor(TrackPlaySource.PREV)
-                playPreviousTarget(navigator.resolvePrevious(plan.currentId, plan.target), TrackPlaySource.PREV)
+                playPreviousTarget(navigator.resolvePrevious(plan.currentId, target), TrackPlaySource.PREV)
             } else {
                 setLoadingFor(TrackPlaySource.NEXT)
-                playNextTarget(navigator.resolveNext(plan.currentId, plan.target), TrackPlaySource.NEXT, 0L)
+                playNextTarget(navigator.resolveNext(plan.currentId, target), TrackPlaySource.NEXT, 0L)
             }
             true
         } catch (error: CancellationException) {
@@ -1673,6 +2069,14 @@ class PlaybackManager(
 
     fun schedulePreload() = preloader.schedule(plannedNextTrack)
 
+    // Plan once even for shuffle. A failed stream must not kick off another audio request.
+    private fun deferPreloadUntilStreamStarts(id: String) {
+        preloader.clearAudio()
+        queueManager.plannedNextTrack = calculateNextTrackCandidate()
+        io.github.audiz.ui.CoverImageLoader.prefetch(queueManager.plannedNextTrack?.coverUri)
+        awaitingStreamStart = id
+    }
+
     private fun planNextAndPreload() {
         queueManager.plannedNextTrack = calculateNextTrackCandidate()
         schedulePreload()
@@ -1707,14 +2111,22 @@ class PlaybackManager(
             applyDownloadedAudioInfo(checkNotNull(audio), id, quality, position)
             if (!isRecordToDisk() || localTrackResolver.getMusicStoragePath().isBlank()) {
                 currentPlayingFilePath = null
-                audioPlayer.playFromBytes(audio.result, crossfade)
+                startPlayerWithNormalization(id, crossfade, audio.loudnessDb) {
+                    audioPlayer.playFromBytes(audio.result, crossfade)
+                }
                 return
             }
-            audioWriter.save(id, title, artist, audio, coverUri)
+            audioWriter.save(id, title, artist, audio, coverUri).also { saved ->
+                trackLoudnessStore?.recordSavedTrack(
+                    saved, artist, title, audio.loudnessDb, findTrackInfo(id)?.originalLoudness(id),
+                )
+            }
         }
         onTrackSavedToDisk?.invoke()
         currentPlayingFilePath = path
-        audioPlayer.playFromFile(path, crossfade)
+        startPlayerWithNormalization(id, crossfade, audio?.loudnessDb) {
+            audioPlayer.playFromFile(path, crossfade)
+        }
     }
 
     internal fun applyDownloadedAudioInfo(
@@ -1742,7 +2154,9 @@ class PlaybackManager(
         val candidate = calculateNextTrackCandidate()
         if (candidate?.id != plannedNextTrack?.id) {
             plannedNextTrack = candidate
-            schedulePreload()
+            if (isPlaying && (currentPlayingFilePath != null || confirmedPlayTrackId == trackId)) {
+                schedulePreload()
+            }
         }
     }
 
@@ -1750,6 +2164,7 @@ class PlaybackManager(
         if (io.github.audiz.FckOverridesPersistence.onSelection === selectionListener) {
             io.github.audiz.FckOverridesPersistence.onSelection = null
         }
+        attempts.begin()
         repository.onPlaybackStreamMeta = null
         preloader.reset()
         plannedNextTrack = null
@@ -1761,7 +2176,18 @@ class PlaybackManager(
     }
 }
 
+internal fun isPrematureStreamEnd(positionMs: Long, durationMs: Long, warningAgeMs: Long?): Boolean =
+    warningAgeMs != null && warningAgeMs in 0L until 20_000L &&
+        durationMs > 15_000L && positionMs < durationMs - 12_000L
+
 internal const val NETWORK_ERROR_MESSAGE = "Нет соединения с интернетом — не удалось загрузить трек"
+internal const val YOUTUBE_BOT_CHECK_ERROR_MESSAGE =
+    "YouTube запросил подтверждение. Попробуйте позже или смените сеть."
+
+private fun isYouTubeBotCheckText(text: String?): Boolean {
+    val t = text?.lowercase() ?: return false
+    return "login_required" in t || "не бот" in t || "not a bot" in t
+}
 
 private val networkErrorMarkers = listOf(
     "unresolvedaddress", "unknownhost", "connectexception", "sockettimeout", "timeout", "timed out",

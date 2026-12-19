@@ -1,5 +1,8 @@
 package io.github.audiz.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ManageSearch
+import org.trnx.music.handheld.HandheldTrackActions
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -170,6 +173,18 @@ internal fun SpotifyResults(query: String, clear: () -> Unit) {
                             }
                         }
                         val active = SpotifyEntry.player?.trackId == row.uri
+                        val song = remember(row) { row.versionTrack() }
+                        val versions = LocalShowVersions.current
+                        if (song != null) {
+                            val held = remember(row.uri) { mutableStateOf(false) }
+                            HandheldTrackActions(focused, held)
+                            LaunchedEffect(held.value) {
+                                if (held.value) {
+                                    held.value = false
+                                    versions(song)
+                                }
+                            }
+                        }
                         val colors = MaterialTheme.colorScheme
                         Surface(
                             modifier = Modifier.focusRequester(focus).onFocusChanged {
@@ -208,6 +223,11 @@ internal fun SpotifyResults(query: String, clear: () -> Unit) {
                                         color = colors.onSurfaceVariant)
                                 }
                                 if (selecting == row.uri) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                else if (song != null) {
+                                    IconButton(onClick = { versions(song) }, modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.Filled.ManageSearch, "Другие версии", Modifier.size(21.dp))
+                                    }
+                                }
                             }
                         }
                     }

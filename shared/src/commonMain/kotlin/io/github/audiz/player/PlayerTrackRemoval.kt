@@ -10,16 +10,25 @@ internal data class PlayerTrackRemoval(
     val localPlaylistIds: Set<String>,
     val yandexPlaylists: List<PlaylistInfo>,
     val recommendationTrackId: String?,
-    val isHiddenFromRecommendations: Boolean
+    val isHiddenFromRecommendations: Boolean,
+    val isLiked: Boolean = false,
+    val canChangeRecommendations: Boolean = recommendationTrackId != null,
+    val primaryArtistName: String? = null,
+    val isArtistHiddenFromRecommendations: Boolean = false,
 ) {
     val playlistCount: Int get() = localPlaylistIds.size + yandexPlaylists.size
 
     fun defaultSelection(): TrackRemovalSelection {
         val hasPlaylists = playlistCount > 0
+        val isLocalOnly = recommendationTrackId == null &&
+            filePath != null &&
+            !io.github.audiz.external.isExternalTrackId(track.id)
         return TrackRemovalSelection(
             removeFromPlaylists = hasPlaylists,
-            deleteFile = filePath != null && (hasPlaylists || recommendationTrackId == null),
-            changeRecommendations = recommendationTrackId != null && !hasPlaylists
+            deleteFile = filePath != null && (hasPlaylists || isLocalOnly),
+            changeRecommendations = canChangeRecommendations && !hasPlaylists && !isLocalOnly,
+            changeArtistRecommendations = false,
+            removeLike = false,
         )
     }
 }
@@ -28,7 +37,10 @@ internal data class PlayerTrackRemoval(
 internal data class TrackRemovalSelection(
     val removeFromPlaylists: Boolean = false,
     val deleteFile: Boolean = false,
-    val changeRecommendations: Boolean = false
+    val changeRecommendations: Boolean = false,
+    val changeArtistRecommendations: Boolean = false,
+    val removeLike: Boolean = false,
 ) {
-    val hasActions: Boolean get() = removeFromPlaylists || deleteFile || changeRecommendations
+    val hasActions: Boolean
+        get() = removeFromPlaylists || deleteFile || changeRecommendations || changeArtistRecommendations || removeLike
 }

@@ -137,6 +137,22 @@ class ExternalLikesTest {
     }
 
     @Test
+    fun spotifyUrisRemainDistinctFromEachOtherAndOtherServices() {
+        val first = "spotify:track:0123456789ABCDEFGHIJKL"
+        val second = "spotify:track:0123456789ABCDEFGHIJKM"
+        val keys = listOf(first, second, "ytm:abCDEfG1245", "sc:123", "dz:123")
+        val songs = keys.map { song(it).copy(title = "Same song") }
+        assertEquals(keys, combineFavorites(songs, songs).map { it.id })
+        for (id in listOf(first, second)) {
+            assertEquals(TrackLikeSource.SPOTIFY, trackLikeSource(id))
+            assertEquals(id, song(id).favoriteId())
+            assertEquals(id, "local:$id".publicationKey())
+            assertNull(song(id).yandexPlaylistId())
+        }
+        assertNull(trackLikeSource("spotify:album:0123456789ABCDEFGHIJKL"))
+    }
+
+    @Test
     fun pinnedAudioFollowsAliasesButNotOtherReleases() {
         val keys = io.github.audiz.fckcensor.YtmFallback
         val id = "ytm:abCDEfG1245"

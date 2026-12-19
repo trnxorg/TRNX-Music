@@ -24,7 +24,7 @@ class SearchClient(
         query: String,
         pageSize: Int = 36,
         types: String = "album,artist,playlist,track,wave,podcast,podcast_episode,clip,concert"
-    ): YandexMusicResponse {
+    ): SearchResults {
         val response = client.get(ApiUrls.SEARCH_URL) {
             applyAuthHeaders()
 
@@ -89,8 +89,10 @@ class SearchClient(
         } else {
             parsed.result.results
         }
-        val finalResult = parsed.result.copy(results = allResults)
-        return parsed.copy(result = finalResult)
+        return SearchResults(
+            query = parsed.result.text.ifBlank { query },
+            items = allResults,
+        )
     }
 
     /**
@@ -300,12 +302,16 @@ class SearchClient(
     }
 
     suspend fun getTracksDetails(trackIds: List<String>): YandexTracksDetailsResponse {
+        val yandexIds = trackIds.filterNot {
+            io.github.audiz.models.isLocalTrackId(it) || io.github.audiz.external.isExternalTrackId(it)
+        }
+        if (yandexIds.isEmpty()) return YandexTracksDetailsResponse(result = emptyList())
         val response = client.post(ApiUrls.TRACKS_URL) {
             applyAuthHeaders()
 
             setBody(MultiPartFormDataContent(
                 formData {
-                    trackIds.forEach { id ->
+                    yandexIds.forEach { id ->
                         append("trackIds", id)
                     }
                     append("removeDuplicates", "false")

@@ -20,7 +20,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -215,7 +214,7 @@ internal fun DeezerAccountBlock() {
                 if (!manual) arl = ""
             }) { Text(if (manual) "Скрыть ручной вход" else "Ручной вход") }
             if (manual) {
-                OutlinedTextField(
+                NavigableTextField(
                     value = arl,
                     onValueChange = { arl = it; error = null },
                     label = { Text("ARL-токен") },
@@ -285,6 +284,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
         saveAppConfig(AppConfigKeys.YTM_ACCESS_TOKEN, "")
         saveAppConfig(AppConfigKeys.YTM_REFRESH_TOKEN, "")
         saveAppConfig(AppConfigKeys.YTM_TOKEN_EXPIRES_AT, "")
+        io.github.audiz.fckcensor.ytmBackground.reset()
         authorized = false
         onLogout()
         deviceUserCode = null
@@ -338,6 +338,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
                             ((currentTimeMillis() / 1000L + r.tokens.expiresInSec) * 1000L).toString(),
                         )
                         deviceUserCode = null
+                        io.github.audiz.fckcensor.ytmBackground.reset()
                         authorized = YtmCatalog.isAuthorized
                         break
                     }
@@ -356,6 +357,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
             target = WebLoginTarget.YOUTUBE_MUSIC,
             onResult = { capturedCookies ->
                 saveAppConfig(AppConfigKeys.YTM_COOKIE, capturedCookies)
+                io.github.audiz.fckcensor.ytmBackground.reset()
                 authorized = YtmCatalog.isAuthorized
                 showWebLogin = false
                 error = null
@@ -455,7 +457,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
                     if (!manual) cookie = ""
                 }) { Text(if (manual) "Скрыть ручной вход" else "Ручной вход") }
                 if (manual) {
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = cookie,
                         onValueChange = { cookie = it; error = null },
                         label = { Text("Cookie music.youtube.com (или SAPISID=…)") },
@@ -484,6 +486,7 @@ internal fun YtmAccountBlock(onLogout: () -> Unit) {
                             } else {
                                 saveAppConfig(AppConfigKeys.YTM_COOKIE, normalized)
                                 cookie = ""
+                                io.github.audiz.fckcensor.ytmBackground.reset()
                                 authorized = YtmCatalog.isAuthorized
                             }
                         },

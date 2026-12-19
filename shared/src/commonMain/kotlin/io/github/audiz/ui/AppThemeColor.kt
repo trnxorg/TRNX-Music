@@ -291,6 +291,28 @@ private fun lerpHsv(from: Color, to: Color, t: Float): Color {
     )
 }
 
+internal fun Color.shiftAccentHue(degrees: Float = -90f): Color {
+    val (h, s, v) = toHsv()
+    if (s < 0.08f) {
+        return Color.hsv(
+            hue = 38f,
+            saturation = 0.45f,
+            value = v.coerceIn(0.45f, 0.88f),
+            alpha = alpha,
+        )
+    }
+    val shiftedHue = ((h + degrees) % 360f).let { raw ->
+        val wrapped = if (raw < 0f) raw + 360f else raw
+        if (wrapped >= 360f) 0f else wrapped
+    }
+    return Color.hsv(
+        hue = shiftedHue,
+        saturation = (s * 0.85f).coerceIn(0.32f, 0.82f),
+        value = v.coerceIn(0.42f, 0.94f),
+        alpha = alpha,
+    )
+}
+
 private fun AppAccentColor.mixToneColor(base: Color, target: Color, tone: Float): Color {
     if (!tone.isFinite() || abs(tone) < 1e-4f) return base
     val fraction = toneMixFraction(tone)

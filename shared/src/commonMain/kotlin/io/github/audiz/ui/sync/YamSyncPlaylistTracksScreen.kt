@@ -1,5 +1,6 @@
 package io.github.audiz.ui.sync
 
+import io.github.audiz.ui.NavigableInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -126,14 +127,18 @@ internal fun YamSyncPlaylistTracksScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                NavigableInput(Modifier.fillMaxWidth()) { navigation, interactions, readOnly ->
+                    BasicTextField(
+                        interactionSource = interactions,
+                        readOnly = readOnly,
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = navigation,
+                    )
+                }
             }
             if (query.isNotEmpty()) {
                 IconButton(

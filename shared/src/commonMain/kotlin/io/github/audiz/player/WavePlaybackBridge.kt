@@ -18,8 +18,13 @@ interface WavePlaybackBridge {
 
     fun onWaveTrackFinished(crossfadeMs: Long = 0L)
 
+    fun onWaveTrackFailed(crossfadeMs: Long) = playNextWaveTrack(crossfadeMs, TrackPlaySource.PLAY)
+
     /** Учёт завершения текущего трека Волны без перехода (следующим играет трек из очереди «Далее») */
     fun reportWaveTrackFinished(trackId: String?) {}
+
+    /** Вызывается при достижении порога уверенного прослушивания (65%), чтобы заранее зафиксировать вайб и пересобрать хвост. */
+    fun onWaveTrackListenMilestone(trackId: String, listenedMs: Long, durationMs: Long) {}
 
     fun loadInitialWave(autoPlay: Boolean = false, source: TrackPlaySource = TrackPlaySource.PLAY)
 
@@ -35,4 +40,6 @@ interface WavePlaybackBridge {
     fun getWavePlaybackHistory(): List<FullTrackInfo> = emptyList()
 
     fun isRecentWaveRepeat(track: FullTrackInfo): Boolean = false
+
+    fun onTrackIdResolved(originalTrackId: String, resolvedTrackId: String) {}
 }

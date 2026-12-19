@@ -4,6 +4,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
@@ -32,7 +33,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -293,7 +293,7 @@ fun TorrentSearchScreen(
                             "Действительность сессии и права аккаунта проверятся при поиске.",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = ruTrackerCookieDraft,
                         onValueChange = {
                             ruTrackerCookieDraft = it
@@ -314,7 +314,7 @@ fun TorrentSearchScreen(
                             "Для обычной bb_session поле можно оставить пустым.",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    OutlinedTextField(
+                    NavigableTextField(
                         value = ruTrackerUserAgentDraft,
                         onValueChange = {
                             ruTrackerUserAgentDraft = it

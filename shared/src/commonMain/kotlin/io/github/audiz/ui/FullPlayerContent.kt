@@ -239,6 +239,7 @@ internal fun FullPlayerTimeline(
     barHeight: Dp = 6.dp,
     touchTargetHeight: Dp = 36.dp,
     thumbSize: Dp = 0.dp,
+    interactive: Boolean = true,
 ) {
     var seekPreview by remember(state.trackId) { mutableStateOf<Float?>(null) }
     val currentMs = seekPreview?.let(state::positionAt) ?: state.currentPositionMs
@@ -254,6 +255,7 @@ internal fun FullPlayerTimeline(
             barHeight = barHeight,
             touchTargetHeight = touchTargetHeight,
             thumbSize = thumbSize,
+            interactive = interactive,
         )
 
         Box(

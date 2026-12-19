@@ -2,6 +2,8 @@ package io.github.audiz.player
 
 import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.trackLikeSource
+import io.github.audiz.wave.WaveEngineSource
+import io.github.audiz.wave.resolveTrackSourceShortLabel
 
 data class PlayerUiState(
     val trackTitle: String = "Выберите трек",
@@ -29,6 +31,8 @@ data class PlayerUiState(
     val isEqualizerActive: Boolean = false,
     val hasTrackCandidate: Boolean = false,
     val isWave: Boolean = false,
+    val waveSource: WaveEngineSource = WaveEngineSource.YANDEX,
+    val isWaveFallback: Boolean = false,
     val waveTitle: String? = null,
     val waveCompactTitle: String? = null,
     val waveTags: List<String> = emptyList(),
@@ -57,8 +61,16 @@ data class PlayerUiState(
     val isThematicWave: Boolean
         get() = isWave && !waveTitle.isNullOrBlank() && !waveTitle.equals("Моя Волна", ignoreCase = true)
 
+    val waveSourceLabel: String?
+        get() = waveSource.badgeLabel.takeIf { isWave }
+
+    val trackSourceLabel: String?
+        get() = resolveTrackSourceShortLabel(trackId, isLocalTrack)
+
     val contextLabel: String
         get() = when {
+            isWave && isWaveFallback -> if (waveSource == WaveEngineSource.OUR_OFFLINE) "Наша волна · Офлайн"
+                else "Наша волна · ${waveSource.badgeLabel}"
             isThematicWave -> waveCompactTitle?.takeIf { it.isNotBlank() } ?: waveTitle.orEmpty()
             isWave -> "Моя Волна"
             else -> "Сейчас играет"

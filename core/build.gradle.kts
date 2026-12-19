@@ -15,9 +15,9 @@ val localProps = Properties().apply {
     }
 }
 
-// Версия приложения: тег релиза из CI (APP_VERSION, вида v1.2.3) либо appVersion из gradle.properties
+// Версия приложения: тег релиза из CI (APP_VERSION, вида v1.2.3 или v1.2.3-beta) либо appVersion из gradle.properties
 val appVersion: String = providers.environmentVariable("APP_VERSION").orNull
-    ?.removePrefix("v")?.takeIf { Regex("""\d+(\.\d+){1,2}""").matches(it) }
+    ?.removePrefix("v")?.substringBefore("-")?.takeIf { Regex("""\d+(\.\d+){1,2}""").matches(it) }
     ?: providers.gradleProperty("appVersion").get()
 
 val generateSecurityConfig = tasks.register("generateSecurityConfig") {
@@ -114,6 +114,15 @@ kotlin {
                 implementation("io.ktor:ktor-client-mock:3.0.0")
             }
         }
+        val jvmAndAndroidMain by creating {
+            dependsOn(commonMain.get())
+            dependencies {
+                implementation("io.ktor:ktor-client-okhttp:3.0.0")
+                implementation("com.squareup.okhttp3:okhttp:4.12.0")
+            }
+        }
+        jvmMain.get().dependsOn(jvmAndAndroidMain)
+        androidMain.get().dependsOn(jvmAndAndroidMain)
 
         jvmMain.dependencies {
             implementation("io.ktor:ktor-client-cio:3.0.0")
@@ -122,7 +131,6 @@ kotlin {
 
         val androidMain by getting {
             dependencies {
-                implementation("io.ktor:ktor-client-okhttp:3.0.0")
                 implementation("net.java.dev.jna:jna:5.16.0")
             }
         }

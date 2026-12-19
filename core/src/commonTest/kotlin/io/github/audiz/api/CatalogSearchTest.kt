@@ -7,12 +7,30 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.fail
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CatalogSearchTest {
+    @Test
+    fun externalTracksAndLocalFilesAreNeverPostedToYandex() = runBlocking {
+        var requests = 0
+        val http = HttpClient(MockEngine {
+            requests++
+            fail("unexpected network request")
+        })
+        try {
+            val ids = listOf("yt:abCDEfG1245", "ytm:abCDEfG1246", "sc:1", "dz:2",
+                "spotify:track:0123456789ABCDEFGHIJKL", "local:/Music/file.mp3", "C:/Music/file.mp3")
+            assertTrue(SearchClient(ApiSessionContext(http)).getTracksDetails(ids).result.orEmpty().isEmpty())
+            assertEquals(0, requests)
+        } finally {
+            http.close()
+        }
+    }
+
     @Test
     fun guestSearchUsesOneRequestForAllCategories() = runBlocking {
         var requests = 0

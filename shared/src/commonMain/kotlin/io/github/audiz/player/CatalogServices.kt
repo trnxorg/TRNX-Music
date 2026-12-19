@@ -7,7 +7,8 @@ import io.github.audiz.api.MusicRepository
 import io.github.audiz.currentTimeMillis
 import io.github.audiz.fckcensor.DeezerGateway
 import io.github.audiz.fckcensor.FckCensorStore
-import io.github.audiz.fckcensor.UncensorSources
+import io.github.audiz.fckcensor.YoutubeEngines
+import io.github.audiz.fckcensor.YoutubePlayback
 import io.github.audiz.fckcensor.YmLibertyStore
 import io.github.audiz.fckcensor.YtmCatalog
 import io.github.audiz.fckcensor.YtmDeviceAuth
@@ -24,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 internal fun startCatalogServices(scope: CoroutineScope, repository: MusicRepository) {
+    YoutubeEngines.playback = YoutubePlayback.fromSetting(loadAppConfig(AppConfigKeys.YOUTUBE_PLAYBACK))
     installYouTubeAccount()
     DeezerLikesStore.init()
     YtmLikesStore.init()
@@ -46,8 +48,6 @@ internal fun startCatalogServices(scope: CoroutineScope, repository: MusicReposi
             }
         }
     }
-    if (SearchSource.YOUTUBE_MUSIC in MusicServices.current || SearchSource.YOUTUBE_VIDEO in MusicServices.current)
-        UncensorSources.startListRefresh(scope)
     startCommunityDatabases(scope, repository)
 }
 

@@ -132,16 +132,17 @@ fun DesktopPlayerBar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (state.isThematicWave) {
-                                Icon(
-                                    imageVector = Icons.Filled.Waves,
-                                    contentDescription = "Моя Волна",
-                                    tint = primary,
-                                    modifier = Modifier.size(13.dp)
+                            if (state.isWave) {
+                                WaveSourcePill(
+                                    source = state.waveSource,
+                                    emphasized = true,
+                                    compact = true,
+                                    isFallback = state.isWaveFallback,
                                 )
                             }
                             Text(
                                 text = state.contextLabel,
+                                modifier = Modifier.weight(1f, fill = false),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (state.isWave) primary else tint,
                                 maxLines = 1,
@@ -175,7 +176,7 @@ fun DesktopPlayerBar(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Normal
                                 ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

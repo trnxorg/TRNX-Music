@@ -1,5 +1,7 @@
 package io.github.audiz.stream
 
+import io.github.audiz.api.refreshTrackStreamMeta
+import io.github.audiz.api.readAudioRange
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -7,6 +9,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import io.github.audiz.api.MusicRepository
+import io.github.audiz.fckcensor.YtmFallback
 import io.github.audiz.api.MediaRangeException
 import io.github.audiz.models.TrackStreamMeta
 import io.github.audiz.util.AppLogger
@@ -35,6 +38,44 @@ internal fun TrackStreamMeta.sameAudioLayout(other: TrackStreamMeta): Boolean =
         totalSizeBytes == other.totalSizeBytes && encrypted == other.encrypted &&
         dzBlowfish == other.dzBlowfish && aesKey.contentEquals(other.aesKey)
 
+/** Called under chunkFetchLock. A failed link must not be re-used on each Media3 reopen. */
+internal class StreamRenewal {
+    private var terminal: IOException? = null
+
+    suspend fun read(
+        current: TrackStreamMeta,
+        youtube: Boolean,
+        fetch: suspend (TrackStreamMeta) -> ByteArray,
+        renew: suspend (TrackStreamMeta) -> TrackStreamMeta,
+        onRenewed: (TrackStreamMeta) -> Unit,
+        onRejectedRenewal: (TrackStreamMeta) -> Unit = {},
+    ): ByteArray {
+        terminal?.let { throw it }
+        return try {
+            fetch(current)
+        } catch (e: MediaRangeException) {
+            if (e.status != 401 && e.status != 403 && e.status != 410) throw e
+            try {
+                val fresh = renew(current)
+                // A different format requires reopening the player, never splicing bytes into this file.
+                if (!current.sameAudioLayout(fresh)) throw IOException("Изменился формат аудио", e)
+                if (youtube && current.directUrl == fresh.directUrl) throw IOException("Повторная ссылка недоступна", e)
+                try {
+                    fetch(fresh).also { onRenewed(fresh) }
+                } catch (rejected: MediaRangeException) {
+                    if (youtube && rejected.status in listOf(401, 403, 410)) onRejectedRenewal(fresh)
+                    throw rejected
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (youtube) terminal = IOException("Не удалось обновить ссылку YouTube", failure)
+                throw failure
+            }
+        }
+    }
+}
+
 /**
  * Потоковая сессия чтения аудиофайла чанками (256 КБ) с кэшированием и предзагрузкой.
  * Живёт на время воспроизведения трека и переживает повторные open/close при перемотке
@@ -46,10 +87,14 @@ internal class HttpStreamSession(
     private val quality: String,
     private val onClosed: (AndroidStreamSession) -> Unit,
     private val onStreamReadFailed: () -> Unit,
+    private val onStreamInitFailed: ((String?) -> Unit)? = null,
     private val onMetaLoaded: ((TrackStreamMeta) -> Unit)? = null
 ) : AndroidStreamSession {
     override val totalSize: Long get() = getOrFetchMeta().totalSizeBytes
     private val isClosed = AtomicBoolean(false)
+    private val youtube = YtmFallback.isYoutubeAudio(trackId)
+    private val renewal = StreamRenewal()
+    @Volatile private var metadataError: IOException? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     @Volatile private var meta: TrackStreamMeta? = null
@@ -68,8 +113,9 @@ internal class HttpStreamSession(
             meta?.let { return it }
             if (isClosed.get()) throw IOException("Stream session closed")
 
+            metadataError?.let { throw it }
             return try {
-                runBlocking(Dispatchers.IO) {
+                runBlocking(scope.coroutineContext) {
                     val fetched = repository.getTrackStreamMeta(trackId, quality)
                     if (isClosed.get()) throw IOException("Stream session closed")
                     check(fetched.totalSizeBytes > 0) { "Неизвестен размер аудиопотока" }
@@ -81,7 +127,11 @@ internal class HttpStreamSession(
                 throw IOException("Metadata request cancelled", e)
             } catch (e: Exception) {
                 AppLogger.e("AndroidStreamSession", "Ошибка получения метаданных для $trackId: ${e.message}", e)
-                throw IOException("Не удалось получить метаданные потока: ${e.message}", e)
+                val error = IOException("Не удалось получить метаданные потока: ${e.message}", e)
+                // ExoPlayer reopens its data source on error. Resolve at most once per failed session.
+                if (youtube) metadataError = error
+                if (!isClosed.get()) onStreamInitFailed?.invoke(e.message)
+                throw error
             }
         }
     }
@@ -122,7 +172,7 @@ internal class HttpStreamSession(
         val nextChunkIndex = chunkIndex + 1L
         val nextStart = nextChunkIndex * chunkSize
         if (nextStart < totalSize && !chunkCache.containsKey(nextChunkIndex) && !prefetchJobs.containsKey(nextChunkIndex)) {
-            prefetchNextChunk(m, nextChunkIndex)
+            prefetchNextChunk(meta ?: m, nextChunkIndex)
         }
 
         return toCopy
@@ -160,18 +210,19 @@ internal class HttpStreamSession(
             if (isClosed.get()) return null
 
             try {
-                runBlocking(Dispatchers.IO) {
+                runBlocking(scope.coroutineContext) {
                     val startByte = chunkIndex * chunkSize
                     val endByte = minOf(startByte + chunkSize - 1L, m.totalSizeBytes - 1L)
-                    val prepared = try {
-                        repository.readAudioRange(m, startByte, endByte)
-                    } catch (e: MediaRangeException) {
-                        if (isClosed.get() || e.status !in listOf(401, 403, 410)) throw e
-                        val fresh = repository.refreshTrackStreamMeta(trackId, quality)
-                        if (!m.sameAudioLayout(fresh) || isClosed.get()) throw IOException("Изменился источник аудио", e)
-                        meta = fresh
-                        repository.readAudioRange(fresh, startByte, endByte)
-                    }
+                    val prepared = renewal.read(
+                        meta ?: m, youtube,
+                        fetch = { repository.readAudioRange(it, startByte, endByte) },
+                        renew = { failed ->
+                            if (isClosed.get()) throw IOException("Stream session closed")
+                            repository.refreshTrackStreamMeta(trackId, quality, failed)
+                        },
+                        onRenewed = { meta = it },
+                        onRejectedRenewal = { YtmFallback.reportRejectedYoutubeUrl(trackId, it) },
+                    )
                     if (!isClosed.get()) chunkCache[chunkIndex] = prepared
                     prepared
                 }

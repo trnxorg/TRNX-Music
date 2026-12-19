@@ -16,17 +16,22 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.audiz.SearchViewModel
 import io.github.audiz.models.PlaylistInfo
+import io.github.audiz.playlist.PlaylistDownloadProgress
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun YandexUserPlaylistsTab(
-    viewModel: SearchViewModel,
+    isAuthorized: Boolean,
+    isLoading: Boolean,
+    playlists: List<PlaylistInfo>,
+    downloadProgress: PlaylistDownloadProgress?,
+    onDownloadPlaylist: (PlaylistInfo) -> Unit,
+    onCancelDownload: () -> Unit,
     onOpenPlaylist: (PlaylistInfo) -> Unit,
-    onRenameClick: (PlaylistInfo) -> Unit = {}
+    onRenameClick: (PlaylistInfo) -> Unit = {},
 ) {
-    if (viewModel.currentAccessToken.isBlank()) {
+    if (!isAuthorized) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
                 text = "🔑 Для доступа к плейлистам из Яндекс Музыки авторизуйтесь в Настройках ⚙️",
@@ -37,14 +42,14 @@ internal fun YandexUserPlaylistsTab(
         return
     }
 
-    if (viewModel.isUserPlaylistsLoading && viewModel.userPlaylists.isEmpty()) {
+    if (isLoading && playlists.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(strokeWidth = 3.dp)
         }
         return
     }
 
-    if (viewModel.userPlaylists.isEmpty()) {
+    if (playlists.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
                 text = "В вашем аккаунте Яндекс Музыки пока нет созданных плейлистов.",
@@ -59,10 +64,9 @@ internal fun YandexUserPlaylistsTab(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        itemsIndexed(viewModel.userPlaylists, key = { index, playlist -> "yandex_pl_${playlist.kind ?: playlist.uid}_$index" }) { index, playlist ->
+        itemsIndexed(playlists, key = { index, playlist -> "yandex_pl_${playlist.kind ?: playlist.uid}_$index" }) { index, playlist ->
             val kind = playlist.kind
             val playlistKey = playlist.kind?.toString() ?: playlist.playlistUuid ?: playlist.title
-            val downloadProgress = viewModel.activePlaylistDownloadProgress
             val isThisDownloading = downloadProgress != null && downloadProgress.playlistId == playlistKey
             val isAnyDownloading = downloadProgress != null
 
@@ -121,7 +125,7 @@ internal fun YandexUserPlaylistsTab(
                                 }
                             } else {
                                 IconButton(
-                                    onClick = { viewModel.downloadYandexPlaylistToLocal(playlist) },
+                                    onClick = { onDownloadPlaylist(playlist) },
                                     enabled = !isAnyDownloading,
                                     modifier = Modifier.size(28.dp).then(
                                         if (!isAnyDownloading) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier
@@ -178,7 +182,7 @@ internal fun YandexUserPlaylistsTab(
                                     )
 
                                     IconButton(
-                                        onClick = { viewModel.cancelPlaylistDownload() },
+                                        onClick = onCancelDownload,
                                         modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand)
                                     ) {
                                         Icon(

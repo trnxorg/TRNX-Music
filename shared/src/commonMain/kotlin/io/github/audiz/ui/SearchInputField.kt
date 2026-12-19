@@ -189,6 +189,7 @@ internal fun SearchInputField(
                                 source == SearchSource.YOUTUBE_MUSIC -> "YouTube Music"
                                 source == SearchSource.SOUNDCLOUD -> "SoundCloud"
                                 source == SearchSource.SPOTIFY -> "Spotify"
+                                source == SearchSource.LOCAL -> "На устройстве"
                                 else -> "Поиск музыки"
                             },
                         maxLines = 1,

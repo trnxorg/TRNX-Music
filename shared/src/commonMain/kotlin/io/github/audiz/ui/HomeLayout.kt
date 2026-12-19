@@ -1,17 +1,18 @@
 package io.github.audiz.ui
 
-import io.github.audiz.SearchViewModel
+import io.github.audiz.models.ChartCollection
+import io.github.audiz.models.PersonalPlaylistItemData
+import io.github.audiz.models.PlaylistInfo
 
 /** Блоки главного экрана, которые можно скрывать и переупорядочивать в настройках. */
 enum class HomeSection(val key: String, val title: String, val description: String) {
     WAVE("wave", "Рекомендации", "Моя волна и подборки подключённых сервисов"),
     QUICK_ACCESS("quick", "Быстрый доступ", "Скачанное, Любимые, Подборки и чарты"),
-    FRESH_TRACKS("fresh", "Свежие треки", "Первые три трека из выбранного плейлиста"),
+    FRESH_TRACKS("fresh", "Свежие треки", "Новинки или треки выбранного плейлиста"),
     LIBRARY("library", "Медиатека, История, Устройства", "Дополнительные разделы"),
     CONTINUE("continue", "Продолжить", "Возврат к последнему плейлисту"),
     LOCAL_LIBRARY("local", "Папки и плейлисты", "Локальные папки и плейлисты"),
-    NEW_RELEASES("releases", "Новые релизы", "Свежие альбомы Яндекс Музыки"),
-    SOUNDCLOUD("drops", "Подборки SoundCloud", "Weekly Wave и Daily Drops");
+    NEW_RELEASES("releases", "Новые релизы", "Альбомы и синглы Яндекса и YouTube Music");
 
     companion object {
         fun fromKey(key: String): HomeSection? = entries.firstOrNull { it.key == key }
@@ -95,7 +96,12 @@ private const val GROUP_CHARTS = "Чарты"
 private const val GROUP_EDITORIAL = "Плейлисты редакции"
 private const val GROUP_USER = "Мои плейлисты"
 
-fun SearchViewModel.homeFreshSources(): List<HomeFreshSource> {
+fun buildHomeFreshSources(
+    editorialPlaylists: List<PlaylistInfo>,
+    editorialCharts: List<ChartCollection>,
+    personalPlaylists: List<PersonalPlaylistItemData>,
+    userPlaylists: List<PlaylistInfo>,
+): List<HomeFreshSource> {
     val result = ArrayList<HomeFreshSource>()
     editorialPlaylists.forEach { p ->
         result += HomeFreshSource(

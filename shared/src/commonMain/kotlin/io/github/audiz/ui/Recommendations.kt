@@ -3,7 +3,13 @@ package io.github.audiz.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Equalizer
+import io.github.audiz.wave.OurWaveSeeds
+import io.github.audiz.models.ThematicWavePreset
+import io.github.audiz.search.MusicServices
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -37,6 +43,7 @@ import org.trnx.music.handheld.handheldTrackMenu
 internal fun RecommendationGrid(
     viewModel: SearchViewModel,
     cards: List<HomeMix>,
+    onOpenThemes: () -> Unit,
     onAccount: (SearchSource) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -59,6 +66,25 @@ internal fun RecommendationGrid(
                         }
                         LazyColumn(Modifier.fillMaxSize().handheldFocusGroup(active = true),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (picker.mix == HomeMix.CLOUD && (picker.error != null || rec.loading == HomeMix.CLOUD)) {
+                                item {
+                                    if (rec.loading == HomeMix.CLOUD) {
+                                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    }
+                                    picker.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (picker.error != null && picker.mix.signedIn(false)) {
+                                            TextButton(onClick = { rec.load(picker.mix, picker.preview, choose = true) }) {
+                                                Text("Повторить")
+                                            }
+                                        }
+                                        TextButton(onClick = {
+                                            close()
+                                            onAccount(SearchSource.SOUNDCLOUD)
+                                        }) { Text("Аккаунт SoundCloud") }
+                                    }
+                                }
+                            }
                             if (picker.showDefault) {
                                 item {
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -91,10 +117,94 @@ internal fun RecommendationGrid(
         }
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OurWaveRow(viewModel)
         cards.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { mix ->
-                    key(mix) { MixCard(viewModel, mix, onAccount, Modifier.weight(1f)) }
+                    key(mix) { MixCard(viewModel, mix, onAccount, onOpenThemes, Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OurWaveRow(vm: SearchViewModel) {
+    val presets = OurWaveSeeds.PRESETS.filter {
+        if (OurWaveSeeds.OFFLINE in it.seeds) SearchSource.LOCAL in MusicServices.current
+        else SearchSource.YOUTUBE_MUSIC in MusicServices.current ||
+            (SearchSource.DEEZER in MusicServices.current && io.github.audiz.fckcensor.DeezerGateway.isLoggedIn) ||
+            (vm.waveSoundCloudEnabled && SearchSource.SOUNDCLOUD in MusicServices.enabled)
+    }
+    val aiReady = vm.isAiWaveReady
+    if (presets.isEmpty() && !aiReady) return
+    if (aiReady) {
+        var showAi by remember { mutableStateOf(false) }
+        if (showAi) AiWaveDialog(vm) { showAi = false }
+        OurWaveMenu(vm, presets) { showAi = true }
+    } else {
+        OurWaveMenu(vm, presets, null)
+    }
+}
+
+@Composable
+private fun OurWaveMenu(vm: SearchViewModel, presets: List<ThematicWavePreset>, openAi: (() -> Unit)?) {
+    var expanded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val close = { expanded = false }
+    val selected = presets.firstOrNull { it.seeds == vm.currentWaveSeeds }
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                .clip(shape).background(if (focused) colors.primaryContainer else colors.surfaceContainer)
+                .then(if (focused) Modifier.border(2.dp, colors.primary, shape) else Modifier)
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(role = Role.Button, onClickLabel = "Выбрать режим") { expanded = true }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if ((openAi != null && vm.isAiPlanningWave) || vm.waveManager.isStartingOurWave || (vm.isWaveLoading && vm.waveManager.isOurWaveActive))
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Filled.Equalizer, null, Modifier.size(18.dp), tint = colors.primary)
+            Text("Наша волна", Modifier.weight(1f), fontSize = 14.sp, lineHeight = 18.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (vm.waveManager.isWaveFallback) {
+                WaveSourcePill(vm.waveManager.activeWaveSource, isFallback = true)
+            } else {
+                val aiSelected = openAi != null && OurWaveSeeds.isAiWaveSeeds(vm.currentWaveSeeds)
+                val label = if (aiSelected) "ИИ-волна" else (selected ?: presets.firstOrNull())?.title ?: "ИИ-волна"
+                Text(label, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(20.dp))
+        }
+        if (expanded) {
+            DropdownMenu(expanded = true, onDismissRequest = close, modifier = Modifier.handheldTrackMenu(close)) {
+                if (openAi != null) {
+                    DropdownMenuItem(
+                        text = { Text("ИИ-волна", fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Filled.Equalizer, null, tint = colors.primary) },
+                        enabled = !vm.isWaveLoading,
+                        onClick = { close(); openAi() },
+                    )
+                }
+                presets.forEach { preset ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(preset.title, fontWeight = FontWeight.SemiBold)
+                                preset.subTitle?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Filled.PlayArrow, null, tint = colors.primary) },
+                        enabled = !vm.isWaveLoading,
+                        onClick = {
+                            close()
+                            vm.selectWaveTheme(preset)
+                        },
+                    )
                 }
             }
         }
@@ -104,7 +214,7 @@ internal fun RecommendationGrid(
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun MixCard(
-    vm: SearchViewModel, mix: HomeMix, onAccount: (SearchSource) -> Unit, modifier: Modifier,
+    vm: SearchViewModel, mix: HomeMix, onAccount: (SearchSource) -> Unit, onOpenThemes: () -> Unit, modifier: Modifier,
 ) {
     val wave = mix == HomeMix.WAVE
     val menu = remember { mutableStateOf(false) }
@@ -112,8 +222,8 @@ private fun MixCard(
     HandheldTrackActions(focused, menu)
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
-    val busy = if (wave) vm.isWaveLoading else vm.recommendations.loading == mix
-    val theme = if (wave && vm.currentWaveSeeds.isNotEmpty()) vm.currentWaveDisplay?.compactTitle else null
+    val busy = if (wave) vm.isWaveLoading && !vm.waveManager.isOurWaveActive && !vm.waveManager.isStartingOurWave else vm.recommendations.loading == mix
+    val theme = if (wave && !vm.waveManager.isOurWaveActive && vm.currentWaveSeeds.isNotEmpty()) vm.currentWaveDisplay?.compactTitle else null
     val title = vm.recommendations.title(mix)
     fun select(choice: HomeMix, preview: Boolean = false, choose: Boolean = false) {
         menu.value = false
@@ -151,7 +261,10 @@ private fun MixCard(
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (menu.value && wave) {
-            WaveThemesDialog(vm, onDismiss = { menu.value = false })
+            LaunchedEffect(Unit) {
+                menu.value = false
+                onOpenThemes()
+            }
         } else if (menu.value && (mix == HomeMix.CLOUD || mix == HomeMix.SUPER)) {
             LaunchedEffect(mix) { select(mix, choose = true) }
         } else if (menu.value) {
@@ -159,58 +272,6 @@ private fun MixCard(
             DropdownMenu(expanded = true, onDismissRequest = close, modifier = Modifier.handheldTrackMenu(close)) {
                 DropdownMenuItem(text = { Text("Треки · $title") }, onClick = { select(mix, preview = true) })
                 DropdownMenuItem(text = { Text("Аккаунт") }, onClick = { close(); onAccount(mix.source) })
-            }
-        }
-    }
-}
-
-@Composable
-internal fun SoundCloudShelf(vm: SearchViewModel, onAccount: (SearchSource) -> Unit, modifier: Modifier = Modifier) {
-    val rec = vm.recommendations
-    val current = rec.shelfMix
-    val tracks = rec.shelfTracks
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(SearchSource.SOUNDCLOUD.monoLogo), null, Modifier.size(18.dp))
-            Text("SoundCloud", Modifier.weight(1f).padding(start = 6.dp),
-                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            if (current != null) {
-                TextButton(onClick = { vm.showMix(current, tracks, null) }) { Text("Все") }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(HomeMix.WEEKLY, HomeMix.DAILY).forEach { mix ->
-                val busy = rec.loading == mix
-                OutlinedButton(
-                    onClick = {
-                        when {
-                            !mix.signedIn(false) -> onAccount(mix.source)
-                            current == mix -> vm.showMix(mix, tracks, null)
-                            else -> rec.load(mix, preview = true, shelf = true)
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (current == mix) MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainer,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                ) {
-                    if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Text(mix.title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        if (current != null) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val compact = maxWidth >= 460.dp
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    tracks.take(3).forEach { track ->
-                        HomeReleaseMiniCard(track.title, track.artists.joinToString { it.name }, track.coverUri,
-                            compact, { vm.showMix(current, tracks, track) }, Modifier.weight(1f))
-                    }
-                }
             }
         }
     }

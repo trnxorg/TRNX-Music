@@ -52,6 +52,8 @@ class JavaFxAudioBackend(
     @Volatile private var isPlayingState: Boolean = false
     @Volatile private var isPausedState: Boolean = false
     @Volatile private var currentVolume: Float = 1f
+    @Volatile private var activeTrackGain: Float = 1f
+    @Volatile private var fadingTrackGain: Float = 1f
 
     @Volatile private var pauseStartTimeNano: Long = 0L
     @Volatile private var pauseOffsetMs: Long = 0L
@@ -87,8 +89,9 @@ class JavaFxAudioBackend(
                 if (canCrossfade) {
                     player.volume = 0.0
                     fadingFxPlayer = outgoing
+                    fadingTrackGain = activeTrackGain
                 } else {
-                    player.volume = volumeToGain(currentVolume).toDouble()
+                    player.volume = (volumeToGain(currentVolume) * activeTrackGain).coerceIn(0f, 1f).toDouble()
                     try {
                         outgoing?.stop()
                         outgoing?.dispose()
@@ -182,8 +185,8 @@ class JavaFxAudioBackend(
                 val outFactor = kotlin.math.cos(t * (kotlin.math.PI / 2)).toFloat().coerceIn(0f, 1f)
                 val inFactor = kotlin.math.sin(t * (kotlin.math.PI / 2)).toFloat().coerceIn(0f, 1f)
 
-                val outGain = volumeToGain(currentVolume * outFactor).toDouble()
-                val inGain = volumeToGain(currentVolume * inFactor).toDouble()
+                val outGain = (volumeToGain(currentVolume * outFactor) * fadingTrackGain).coerceIn(0f, 1f).toDouble()
+                val inGain = (volumeToGain(currentVolume * inFactor) * activeTrackGain).coerceIn(0f, 1f).toDouble()
 
                 runOnFxThread {
                     try { fadingFxPlayer?.volume = outGain } catch (_: Exception) {}
@@ -197,7 +200,7 @@ class JavaFxAudioBackend(
                     fadingFxPlayer?.dispose()
                 } catch (e: Exception) { if (e is CancellationException) throw e }
                 fadingFxPlayer = null
-                newPlayer.volume = volumeToGain(currentVolume).toDouble()
+                newPlayer.volume = (volumeToGain(currentVolume) * activeTrackGain).coerceIn(0f, 1f).toDouble()
             }
         }
     }
@@ -343,11 +346,23 @@ class JavaFxAudioBackend(
 
     override fun setVolume(volume: Float) {
         currentVolume = volume.coerceIn(0f, 1f)
-        val gain = volumeToGain(currentVolume)
+        val gain = (volumeToGain(currentVolume) * activeTrackGain).coerceIn(0f, 1f).toDouble()
         if (crossfadeJob?.isActive != true) {
             runOnFxThread {
                 try {
-                    fxPlayer?.volume = gain.toDouble()
+                    fxPlayer?.volume = gain
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    override fun setTrackGain(gain: Float) {
+        activeTrackGain = gain.coerceIn(0.1f, 3.0f)
+        val totalGain = (volumeToGain(currentVolume) * activeTrackGain).coerceIn(0f, 1f).toDouble()
+        if (crossfadeJob?.isActive != true) {
+            runOnFxThread {
+                try {
+                    fxPlayer?.volume = totalGain
                 } catch (_: Exception) {}
             }
         }

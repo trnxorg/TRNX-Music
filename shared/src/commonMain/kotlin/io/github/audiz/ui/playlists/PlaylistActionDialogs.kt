@@ -1,5 +1,6 @@
 package io.github.audiz.ui.playlists
 
+import io.github.audiz.ui.NavigableTextField
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,18 +19,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.audiz.SearchViewModel
 import io.github.audiz.getPlatformPresetDirectories
 import io.github.audiz.isPlatformPickerSupported
 import io.github.audiz.launchAudioOrPlaylistFilePicker
 import io.github.audiz.launchDirectoryPicker
+import io.github.audiz.models.CustomMediaSource
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.PlaylistInfo
 
 @Composable
 internal fun AddSourceDialog(
-    viewModel: SearchViewModel,
-    onDismiss: () -> Unit
+    statusMessage: String?,
+    onAddSource: (path: String, customName: String?) -> CustomMediaSource?,
+    onDismiss: () -> Unit,
 ) {
     var sourcePathInput by remember { mutableStateOf("") }
     var sourceCustomName by remember { mutableStateOf("") }
@@ -137,7 +139,7 @@ internal fun AddSourceDialog(
                     }
                 }
 
-                OutlinedTextField(
+                NavigableTextField(
                     value = sourcePathInput,
                     onValueChange = {
                         sourcePathInput = it
@@ -163,7 +165,7 @@ internal fun AddSourceDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
+                NavigableTextField(
                     value = sourceCustomName,
                     onValueChange = { sourceCustomName = it },
                     label = { Text("Название источника (необязательно)") },
@@ -172,7 +174,7 @@ internal fun AddSourceDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                val error = sourceError ?: viewModel.localMediaStatusMessage
+                val error = sourceError ?: statusMessage
                 if (!error.isNullOrBlank() && (error.startsWith("❌") || error.startsWith("⚠️"))) {
                     Text(
                         text = error,
@@ -187,14 +189,14 @@ internal fun AddSourceDialog(
                 onClick = {
                     val path = sourcePathInput.trim()
                     if (path.isNotBlank()) {
-                        val added = viewModel.addCustomSource(
-                            path = path,
-                            customName = sourceCustomName.trim().ifBlank { null }
+                        val added = onAddSource(
+                            path,
+                            sourceCustomName.trim().ifBlank { null }
                         )
                         if (added != null) {
                             onDismiss()
                         } else {
-                            sourceError = viewModel.localMediaStatusMessage ?: "Не удалось добавить источник"
+                            sourceError = statusMessage ?: "Не удалось добавить источник"
                         }
                     }
                 },
@@ -224,7 +226,7 @@ internal fun CreatePlaylistDialog(
         title = { Text("Новый локальный плейлист") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                NavigableTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Название") },
@@ -232,7 +234,7 @@ internal fun CreatePlaylistDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                NavigableTextField(
                     value = desc,
                     onValueChange = { desc = it },
                     label = { Text("Описание (необязательно)") },
@@ -274,7 +276,7 @@ internal fun RenameLocalPlaylistDialog(
         onDismissRequest = onDismiss,
         title = { Text("Переименовать плейлист") },
         text = {
-            OutlinedTextField(
+            NavigableTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("Новое название") },
@@ -428,7 +430,7 @@ internal fun RenameYandexPlaylistDialog(
         title = { Text("Переименовать плейлист Яндекс") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                NavigableTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Новое название") },

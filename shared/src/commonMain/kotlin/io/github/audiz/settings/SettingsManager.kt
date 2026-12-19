@@ -2,12 +2,25 @@ package io.github.audiz.settings
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.audiz.AppConfigKeys
+import io.github.audiz.DispatcherIO
 import io.github.audiz.YandexCookieService
+import io.github.audiz.ai.AiProviderConfig
+import io.github.audiz.ai.AiProviderTestResult
+import io.github.audiz.ai.AiWaveSettings
+import io.github.audiz.ai.LlmClient
 import io.github.audiz.api.MusicRepository
+import io.github.audiz.api.PlusStatus
 import io.github.audiz.dsp.AudioVisualizer
+import io.github.audiz.network.ProxyConnectionTester
+import io.github.audiz.network.ProxySettings
+import io.github.audiz.network.ProxyTestResult
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import io.github.audiz.ui.HomeLayout
 import io.github.audiz.ui.TrackTitleMarqueeMode
 import io.github.audiz.ui.defaultAppTheme
@@ -21,6 +34,8 @@ import io.github.audiz.loadSavedSessionToken
 import io.github.audiz.saveAppConfig
 import io.github.audiz.saveMusicStoragePath
 import io.github.audiz.saveSessionToken
+
+private val settingsJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 class SettingsManager(
     private val repository: MusicRepository,
@@ -40,17 +55,17 @@ class SettingsManager(
     var authStatusMessage by mutableStateOf<String?>(null)
     var storageStatusMessage by mutableStateOf<String?>(null)
 
-    // 👑 Статус подписки Яндекс Плюс: null (проверяется/неизвестно), true (активна), false (не активна)
-    var hasPlusSubscription by mutableStateOf<Boolean?>(null)
+    var plusStatus by mutableStateOf<PlusStatus?>(null)
         private set
+    private var plusRequest = 0
 
     suspend fun checkPlusSubscription() {
-        if (currentAccessToken.isBlank()) {
-            hasPlusSubscription = null
-            return
-        }
-        val plus = repository.getAccountPlusInfo()
-        hasPlusSubscription = plus
+        val request = ++plusRequest
+        val token = currentAccessToken
+        plusStatus = null
+        if (token.isBlank()) return
+        val result = repository.getAccountPlusInfo()
+        if (request == plusRequest && currentAccessToken == token) plusStatus = result
     }
 
     // 🎚️ Качество скачивания ("1" = low, "2" = high)
@@ -155,6 +170,16 @@ class SettingsManager(
     )
         private set
 
+    var isMobilePlayerExpanded by mutableStateOf(
+        loadAppConfig(AppConfigKeys.MOBILE_PLAYER_EXPANDED) == "true"
+    )
+        private set
+
+    var lastAddToPlaylistTab by mutableIntStateOf(
+        loadAppConfig(AppConfigKeys.LAST_ADD_TO_PLAYLIST_TAB)?.toIntOrNull() ?: 0
+    )
+        private set
+
     init {
         val savedSession = loadSavedSessionToken()
         if (!savedSession.isNullOrBlank()) {
@@ -231,6 +256,7 @@ class SettingsManager(
         }
         saveSessionToken(cleanToken)
         repository.updateAccessToken(cleanToken)
+        plusStatus = null
         currentAccessToken = cleanToken
         authStatusMessage = "✅ Токен успешно сохранен и применен!"
         onComplete?.invoke(true)
@@ -305,5 +331,164 @@ class SettingsManager(
     fun saveHomeFreshSource(key: String?) {
         homeFreshSourceKey = key
         saveAppConfig(AppConfigKeys.HOME_FRESH_SOURCE, key.orEmpty())
+    }
+
+    fun saveMobilePlayerExpanded(expanded: Boolean) {
+        isMobilePlayerExpanded = expanded
+        saveAppConfig(AppConfigKeys.MOBILE_PLAYER_EXPANDED, expanded.toString())
+    }
+
+    fun saveLastAddToPlaylistTab(index: Int) {
+        lastAddToPlaylistTab = index
+        saveAppConfig(AppConfigKeys.LAST_ADD_TO_PLAYLIST_TAB, index.toString())
+    }
+
+    var proxySettings by mutableStateOf(loadProxySettings())
+        private set
+
+    var isTestingProxy by mutableStateOf(false)
+        private set
+
+    var proxyTestResult by mutableStateOf<ProxyTestResult?>(null)
+        private set
+
+    var isTestingYouTubeRadio by mutableStateOf(false)
+        private set
+
+    var youTubeRadioTestResult by mutableStateOf<ProxyTestResult?>(null)
+        private set
+
+    init {
+        repository.updateProxy(proxySettings)
+    }
+
+    fun saveProxySettings(settings: ProxySettings) {
+        val normalized = settings.normalized()
+        proxySettings = normalized
+        proxyTestResult = null
+        youTubeRadioTestResult = null
+        saveAppConfig(AppConfigKeys.PROXY_SETTINGS, settingsJson.encodeToString(normalized))
+        repository.updateProxy(normalized)
+        io.github.audiz.stream.LocalStreamProxy.invalidateAllSessions()
+    }
+
+    suspend fun testProxyConnection(settings: ProxySettings) {
+        isTestingProxy = true
+        proxyTestResult = null
+        try {
+            proxyTestResult = withContext(DispatcherIO) {
+                ProxyConnectionTester.test(settings)
+            }
+        } finally {
+            isTestingProxy = false
+        }
+    }
+
+    suspend fun testYouTubeRadio(settings: ProxySettings) {
+        isTestingYouTubeRadio = true
+        youTubeRadioTestResult = null
+        try {
+            youTubeRadioTestResult = withContext(DispatcherIO) {
+                io.github.audiz.fckcensor.testYouTubeRadioConnection(settings)
+            }
+        } finally {
+            isTestingYouTubeRadio = false
+        }
+    }
+
+    private fun loadProxySettings(): ProxySettings {
+        val raw = loadAppConfig(AppConfigKeys.PROXY_SETTINGS) ?: return ProxySettings()
+        return runCatching { settingsJson.decodeFromString<ProxySettings>(raw) }
+            .getOrDefault(ProxySettings())
+    }
+
+    var aiWaveSettings by mutableStateOf(loadAiWaveSettings())
+        private set
+
+    var testingAiProviderId by mutableStateOf<String?>(null)
+        private set
+
+    var aiProviderTestResults by mutableStateOf<Map<String, AiProviderTestResult>>(emptyMap())
+        private set
+
+    fun saveAiWaveSettings(settings: AiWaveSettings) {
+        val normalized = settings.copy(providers = settings.providers.map { it.normalized() })
+        aiWaveSettings = normalized
+        saveAppConfig(AppConfigKeys.AI_WAVE_SETTINGS, settingsJson.encodeToString(normalized))
+    }
+
+    fun toggleAiWaveEnabled(enabled: Boolean) {
+        if (aiWaveSettings.enabled == enabled) return
+        saveAiWaveSettings(aiWaveSettings.copy(enabled = enabled))
+    }
+
+    fun toggleAiBatchSanitizer(enabled: Boolean) {
+        if (aiWaveSettings.enableBatchSanitizer == enabled) return
+        saveAiWaveSettings(aiWaveSettings.copy(enableBatchSanitizer = enabled))
+    }
+
+    fun toggleAiSkipRecovery(enabled: Boolean) {
+        if (aiWaveSettings.enableSkipRecovery == enabled) return
+        saveAiWaveSettings(aiWaveSettings.copy(enableSkipRecovery = enabled))
+    }
+
+    fun toggleAiDailyWaves(enabled: Boolean) {
+        if (aiWaveSettings.enableDailyWaves == enabled) return
+        saveAiWaveSettings(aiWaveSettings.copy(enableDailyWaves = enabled))
+    }
+
+    fun upsertAiProvider(provider: AiProviderConfig) {
+        val clean = provider.normalized()
+        val list = aiWaveSettings.providers.toMutableList()
+        val existingIdx = list.indexOfFirst { it.id == clean.id }
+        if (existingIdx >= 0) {
+            list[existingIdx] = clean
+        } else {
+            list.add(clean)
+        }
+        aiProviderTestResults = aiProviderTestResults - clean.id
+        saveAiWaveSettings(aiWaveSettings.copy(providers = list))
+    }
+
+    fun removeAiProvider(providerId: String) {
+        val updated = aiWaveSettings.providers.filterNot { it.id == providerId }
+        aiProviderTestResults = aiProviderTestResults - providerId
+        saveAiWaveSettings(aiWaveSettings.copy(providers = updated))
+    }
+
+    fun toggleAiProviderEnabled(providerId: String, enabled: Boolean) {
+        val updated = aiWaveSettings.providers.map { p ->
+            if (p.id == providerId) p.copy(enabled = enabled) else p
+        }
+        saveAiWaveSettings(aiWaveSettings.copy(providers = updated))
+    }
+
+    fun moveAiProvider(providerId: String, delta: Int) {
+        val list = aiWaveSettings.providers.toMutableList()
+        val index = list.indexOfFirst { it.id == providerId }
+        if (index < 0) return
+        val target = (index + delta).coerceIn(0, list.lastIndex)
+        if (target == index) return
+        val item = list.removeAt(index)
+        list.add(target, item)
+        saveAiWaveSettings(aiWaveSettings.copy(providers = list))
+    }
+
+    suspend fun testAiProviderConnection(provider: AiProviderConfig, client: LlmClient) {
+        testingAiProviderId = provider.id
+        try {
+            val result = withContext(DispatcherIO) { client.testConnection(provider) }
+            aiProviderTestResults = aiProviderTestResults + (provider.id to result)
+        } finally {
+            if (testingAiProviderId == provider.id) {
+                testingAiProviderId = null
+            }
+        }
+    }
+
+    private fun loadAiWaveSettings(): AiWaveSettings {
+        val raw = loadAppConfig(AppConfigKeys.AI_WAVE_SETTINGS) ?: return AiWaveSettings()
+        return runCatching { settingsJson.decodeFromString<AiWaveSettings>(raw) }
+            .getOrDefault(AiWaveSettings())
     }
 }

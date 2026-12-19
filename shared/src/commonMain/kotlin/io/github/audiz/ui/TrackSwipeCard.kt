@@ -28,8 +28,8 @@ internal fun rememberTrackSwipeCover(
 ): State<ImageBitmap?> = key(track?.id, track?.coverUri) {
     produceState<ImageBitmap?>(null) {
         if (track != null) {
-            val localCover = findLocalFile(track)?.let { CoverImageLoader.loadTrackThumbnail("local:$it", 400) }
-            value = localCover ?: track.coverUri?.let { CoverImageLoader.loadTrackThumbnail(it, 400) }
+            val localCover = findLocalFile(track)?.let { CoverImageLoader.loadTrackThumbnail("local:$it", 600) }
+            value = localCover ?: track.coverUri?.let { CoverImageLoader.loadTrackThumbnail(it, 600) }
         }
     }
 }

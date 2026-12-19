@@ -44,3 +44,6 @@ actual fun getDeviceName(): String {
 
 actual fun generateRandomSessionToken(): String =
     java.util.UUID.randomUUID().toString().replace("-", "").take(10).lowercase()
+
+actual fun localTimezoneOffsetMs(): Long =
+    java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()

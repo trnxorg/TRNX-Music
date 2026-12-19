@@ -185,3 +185,6 @@ actual fun getFileSize(filePath: String): Long {
     val file = File(filePath)
     return if (file.exists()) file.length() else 0L
 }
+
+actual fun localTimezoneOffsetMs(): Long =
+    java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()

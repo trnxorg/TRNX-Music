@@ -49,6 +49,17 @@ internal data class ServiceSelection(
     }
 }
 
+// Torrent search opens a separate screen. Keep it between the online catalogues and local files.
+internal inline fun List<SearchSource>.forEachSearchRow(
+    showTorrents: Boolean,
+    torrentRow: () -> Unit,
+    sourceRow: (SearchSource) -> Unit,
+) {
+    for (source in this) if (source != SearchSource.LOCAL) sourceRow(source)
+    if (showTorrents) torrentRow()
+    if (SearchSource.LOCAL in this) sourceRow(SearchSource.LOCAL)
+}
+
 internal object MusicServices {
     val available get() = SearchSource.entries.filter { it.available }
     var current by mutableStateOf(ServiceSelection.decode(loadAppConfig(AppConfigKeys.DISABLED_SERVICES), available))

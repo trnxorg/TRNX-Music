@@ -12,6 +12,40 @@ import java.net.URL
 import kotlin.test.*
 
 class YamSyncTest {
+    @Test
+    fun replacingAnIndexedTrackDropsItsOldKeys() {
+        val old = YamSyncTrack("Bluebird.opus", "Singer", "Bluebird", checksum = "old")
+        val fresh = YamSyncTrack("Elsewhere.flac", "Band", "Elsewhere", checksum = "new")
+        val index = YamSyncDiffEngine.TrackLookupIndex(listOf(old))
+        assertFalse(index.hasMatch(fresh)) // Build the token index too.
+        index.replace(0, fresh)
+        assertFalse(index.hasMatch(old))
+        assertFalse(index.hasMatch(old.copy(checksum = "")))
+        assertEquals(fresh, index.findFirstMatch(fresh))
+    }
+
+    @Test
+    fun scanOnlyReusedForSameLibrary() {
+        val temp = kotlin.io.path.createTempDirectory("yam-manifest").toFile()
+        try {
+            var path = temp.resolve("a").apply { mkdir() }.absolutePath
+            val manager = YamSyncManager(
+                scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()),
+                getMusicStoragePath = { path },
+                onPlaylistsUpdated = {},
+            )
+            val first = manager.getOrBuildLocalManifest()
+            assertSame(first, manager.getOrBuildLocalManifest())
+            path = temp.resolve("b").apply { mkdir() }.absolutePath
+            val next = manager.getOrBuildLocalManifest()
+            assertNotSame(first, next)
+            manager.invalidateLocalManifestAndRefresh()
+            assertNotSame(next, manager.getOrBuildLocalManifest())
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
+
 
     @Test
     fun testYamSyncUriEncodingAndParsing() {
@@ -515,5 +549,73 @@ class YamSyncTest {
             tempDir.deleteRecursively()
         }
     }
-}
 
+    @Test
+    fun testSourceFolderDetectionAndWhitelistResolution() {
+        assertEquals("YouTube", YamSyncManager.detectSourceFolder("/music/YouTube/Enigma/Enigma — Mea Culpa.m4a"))
+        assertEquals("SoundCloud", YamSyncManager.detectSourceFolder("C:\\Music\\SoundCloud\\Artist\\Track.mp3"))
+        assertEquals("HQ", YamSyncManager.detectSourceFolder("/music/HQ/Artist/Track.flac"))
+        assertEquals("LQ", YamSyncManager.detectSourceFolder("/music/LQ/Artist/Track.m4a"))
+        assertNull(YamSyncManager.detectSourceFolder("/music/YamSync/Artist/Track.m4a"))
+
+        for (folder in listOf("YouTube Music", "Яндекс Музыка", "Deezer")) {
+            assertEquals(folder, YamSyncManager.detectSourceFolder("/music/$folder/Artist/Track.m4a"))
+            assertEquals(folder, YamSyncManager.resolveTargetSyncFolder(folder))
+        }
+        assertEquals("YouTube", YamSyncManager.resolveTargetSyncFolder("youtube"))
+        assertEquals("SoundCloud", YamSyncManager.resolveTargetSyncFolder("SoundCloud"))
+        assertEquals("HQ", YamSyncManager.resolveTargetSyncFolder("HQ"))
+        assertEquals("LQ", YamSyncManager.resolveTargetSyncFolder("LQ"))
+        assertEquals("YamSync", YamSyncManager.resolveTargetSyncFolder(null))
+        assertEquals("YamSync", YamSyncManager.resolveTargetSyncFolder("../etc"))
+
+        val local = YamSyncTrack(fileName = "Track.m4a", artist = "Enigma", title = "Mea Culpa", durationMs = 200_000L)
+        val remote = YamSyncTrack(fileName = "Track.m4a", artist = "Enigma", title = "Mea Culpa", sourceFolder = "YouTube", loudnessDb = -11.2)
+        val picked = YamSyncDiffEngine.pickBestTrackRepresentation(local, remote)
+        assertEquals("YouTube", picked.sourceFolder)
+        assertEquals(-11.2, picked.loudnessDb)
+    }
+
+    @Test
+    fun waveProfileIsPrivateByDefaultAndOnlySharesCatalogIds() = kotlinx.coroutines.runBlocking {
+        val manager = YamSyncManager(this, { "" }, {})
+        assertFalse(manager.waveProfileExchangeAllowed)
+        manager.allowWaveProfileExchange(true)
+        assertFalse(manager.waveProfileExchangeAllowed)
+        for (mode in listOf("pull_only", "replace_remote", "merge", "unknown")) {
+            assertNull(manager.handleIncomingWaveProfile(YamSyncWaveProfilePayload(mode = mode)))
+        }
+        assertFalse(YamSyncManager.shareableWaveTrack("local:/Music/Track.flac", "artist::track"))
+        assertFalse(YamSyncManager.shareableWaveTrack("sc:123", "/Music/Track.flac"))
+        assertTrue(YamSyncManager.shareableWaveTrack("ytm:0123456789a", "artist::track"))
+    }
+
+    @Test
+    fun pairedFileTransferDoesNotGrantAccessToListeningHistory() = kotlinx.coroutines.runBlocking {
+        val manager = YamSyncManager(this, { "" }, {})
+        val device = YamSyncDevice("host", "Host", "Desktop", ip = "127.0.0.1", port = 0)
+        val server = YamSyncServer(
+            initialPort = 0, token = "profile_test", localDevice = device,
+            getManifest = { YamSyncManifest(device = device) }, resolveFilePath = { _, _ -> null },
+            onMergeReceived = {}, onClientConnected = {}, onWaveProfileExchange = manager::handleIncomingWaveProfile,
+        )
+        val port = server.start()
+        try {
+            val conn = URL("http://127.0.0.1:$port/yamsync/v1/wave-profile").openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 2_000
+                conn.readTimeout = 2_000
+                conn.setRequestProperty("X-YamSync-Token", "profile_test")
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.outputStream.use { it.write("""{"mode":"pull_only"}""".toByteArray()) }
+                assertEquals(403, conn.responseCode)
+            } finally {
+                conn.disconnect()
+            }
+        } finally {
+            server.stop()
+        }
+    }
+}

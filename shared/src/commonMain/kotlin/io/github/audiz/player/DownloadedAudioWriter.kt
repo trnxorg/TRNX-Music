@@ -1,5 +1,6 @@
 package io.github.audiz.player
 
+import io.github.audiz.api.youtubeDownload
 import io.github.audiz.DispatcherIO
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.fckcensor.YoutubeDownload
@@ -70,20 +71,26 @@ internal class DownloadedAudioWriter(
         key: String?,
         expectedDurationMs: Long,
         exportPath: ((String) -> String)? = null,
+        onSavedLoudness: ((String, Double?) -> Unit)? = null,
     ): String = withContext(DispatcherIO) {
         val label = if (key == null) tags.title else "${tags.title} [$key]"
         val directory = sanitizeDirName(tags.artist.ifBlank { "Unknown Artist" })
         require(directory != "." && directory != "..")
         val base = basePath(trackId)
         val beforeWrite = LocalTrackResolver.globalCacheVersion
+        var loudnessDb: Double? = null
         val saved = request.save { source ->
+            loudnessDb = source.loudnessDb
             val extension = if (source.extension == "webm") "opus" else source.extension
             val path = exportPath?.invoke(extension) ?: "$base/$directory/${fileName(tags.artist, label, extension)}"
             writeYoutubeFile(path, source, tags, expectedDurationMs) {
                 check(key == downloadKey(trackId)) { "Версия изменилась. Повторите загрузку" }
             }
         }
-        if (exportPath == null) localTrackResolver.rememberSaved(saved.path, beforeWrite)
+        if (exportPath == null) {
+            localTrackResolver.rememberSaved(saved.path, beforeWrite)
+            onSavedLoudness?.invoke(saved.path, loudnessDb)
+        }
         saved.path
     }
 

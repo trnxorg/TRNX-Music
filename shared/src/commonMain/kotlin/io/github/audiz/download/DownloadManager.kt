@@ -1,5 +1,6 @@
 package io.github.audiz.download
 
+import io.github.audiz.api.youtubeDownload
 import io.github.audiz.soundcloud.CloudSave
 import io.github.audiz.soundcloud.SoundCloud
 import io.github.audiz.models.isLocal
@@ -32,7 +33,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.flow.MutableStateFlow
+import io.github.audiz.player.TrackLoudnessStore
+import io.github.audiz.player.originalLoudness
 import io.github.audiz.util.AppLogger
 
 /** Не даёт полной фоновой предзагрузке конкурировать за память с пакетным скачиванием альбома. */
@@ -65,8 +69,9 @@ internal fun downloadFailure(error: Throwable): TrackDownloadFailure {
         (status == null && isRetryableDownloadFailure(raw)))
 }
 
-private fun canUseBatchLink(id: String): Boolean =
-    SoundCloud.id(id) == null && YtmFallback.getOverride(id) == null && !YtmFallback.isKnownCensoredTrack(id)
+internal fun canUseBatchLink(id: String): Boolean =
+    id.substringBefore(':').toLongOrNull()?.let { it > 0L } == true &&
+        YtmFallback.getOverride(id) == null && !YtmFallback.isKnownCensoredTrack(id)
 
 /** Повтор имеет смысл только для временных сетевых ошибок, а не для прав, токенов и невалидного аудио. */
 internal fun isRetryableDownloadFailure(message: String): Boolean {
@@ -125,6 +130,7 @@ class DownloadManager(
     private val getPlayingTrackCoverUrl: (() -> String?)? = null,
     private val onStorageStatusMessage: (String) -> Unit = onStatusMessage
 ) {
+    internal var trackLoudnessStore: TrackLoudnessStore? = null
     /**
      * Вторичный конструктор для 100% обратной совместимости.
      */
@@ -183,6 +189,11 @@ class DownloadManager(
     var isRecordToDiskActive by mutableStateOf(loadAppConfig(io.github.audiz.AppConfigKeys.RECORD_TO_DISK)?.toBooleanStrictOrNull() ?: false)
         private set
 
+    var isRecordOnlyListenedActive by mutableStateOf(
+        loadAppConfig(io.github.audiz.AppConfigKeys.RECORD_TO_DISK_ONLY_LISTENED)?.toBooleanStrictOrNull() ?: false
+    )
+        private set
+
     fun incrementDownloadVersion() {
         localTrackResolver.invalidateCache()
         downloadVersion++
@@ -193,10 +204,33 @@ class DownloadManager(
         saveAppConfig(io.github.audiz.AppConfigKeys.RECORD_TO_DISK, active.toString())
         AppLogger.d("DownloadManager", "Record to disk установлен в: $active")
 
-        // Если включили сохранение во время воспроизведения несохраненного трека — сохраняем его на диск
+        // Если включили сохранение всех треков во время воспроизведения несохраненного трека — сохраняем его на диск
         val playingId = getPlayingTrackId()
-        if (active && getPlayingFilePath() == null && playingId != null) {
+        if (active && !isRecordOnlyListenedActive && getPlayingFilePath() == null && playingId != null) {
             downloadTrack(playingId, getPlayingTrackTitle(), getPlayingArtistName())
+        }
+    }
+
+    fun toggleRecordOnlyListened(active: Boolean = !isRecordOnlyListenedActive) {
+        isRecordOnlyListenedActive = active
+        saveAppConfig(io.github.audiz.AppConfigKeys.RECORD_TO_DISK_ONLY_LISTENED, active.toString())
+    }
+
+    val recordImmediately: Boolean get() = isRecordToDiskActive && !isRecordOnlyListenedActive
+    val recordAfterListening: Boolean get() = isRecordToDiskActive && isRecordOnlyListenedActive
+
+    /** Same validation, tags and destination as a manual download. Never block playback or a new track. */
+    internal fun saveListenedTrack(id: String, title: String, artist: String, duration: Long) {
+        if (!recordAfterListening || getMusicStoragePath().isBlank()) return
+        if (getPlayingTrackId() != id || getPlayingFilePath() != null || isLocalTrackId(id) ||
+            id.startsWith("spotify:") || io.github.audiz.fckcensor.TorrentRegistry.isTorrentTrackId(id) ||
+            io.github.audiz.fckcensor.TorrentRegistry.has(id)) return
+        val key = downloadKey(id)
+        val cover = getPlayingTrackCoverUrl?.invoke()
+        scope.launch {
+            if (key != downloadKey(id) || !recordAfterListening) return@launch
+            val result = ensureTrackFile(id, title, artist, coverUri = cover, expectedDurationMs = duration)
+            if (result is TrackDownloadFailure) onStatusMessage("Не удалось сохранить «$title» — ${result.message}")
         }
     }
 
@@ -421,6 +455,7 @@ class DownloadManager(
                 }
 
                 if (success) {
+                    trackLoudnessStore?.removeTrack(localPath, cleanArtist, cleanTitle)
                     LocalTrackResolver.invalidateAllCaches()
                     downloadVersion++
                     onTrackDeleted?.invoke(trackId, isPlayingCurrent, removePlaylistEntries)
@@ -489,6 +524,9 @@ class DownloadManager(
         artistName: String, trackTitle: String, trackId: String? = null, version: String? = null,
     ): String? = localTrackResolver.getDownloadedTrackPath(artistName, trackTitle, version, trackId, getSelectedQuality())
 
+    // A manual download and the 80% threshold can race. Recheck the file inside the same lock.
+    private val saveLocks = Array(32) { Mutex() }
+
     suspend fun ensureTrackFile(
         trackId: String,
         trackTitle: String,
@@ -505,9 +543,13 @@ class DownloadManager(
         requireTrackId: Boolean = false,
         cloudSave: CloudSave = CloudSave.AUTO,
     ): TrackDownloadResult {
+        val key = downloadKey(trackId)
+        val lock = saveLocks[trackId.hashCode().mod(saveLocks.size)]
+        lock.lock()
         return try {
+            if (key != downloadKey(trackId)) return TrackDownloadFailure("Версия изменилась. Повторите загрузку")
+            if (trackId.startsWith("spotify:")) return TrackDownloadFailure("Spotify не поддерживает скачивание")
             val quality = getSelectedQuality()
-            val key = downloadKey(trackId)
             val info = findTrackInfo?.invoke(trackId)
             val duration = expectedDurationMs.takeIf { it > 0 } ?: info?.durationMs ?: 0L
             val cleanArtist = artistName.trim()
@@ -533,7 +575,9 @@ class DownloadManager(
             val savedPath = if (cloudId != null) {
                 writer.saveSoundCloud(trackId, cloudId, tags, key, cloudSave)
             } else if (youtube != null) {
-                writer.saveYoutube(trackId, youtube, tags, key, duration)
+                writer.saveYoutube(trackId, youtube, tags, key, duration, onSavedLoudness = { path, db ->
+                    trackLoudnessStore?.recordSavedTrack(path, cleanArtist, cleanTitle, db)
+                })
             } else {
                 val audioData = if (batchInfo != null && canUseBatchLink(trackId)) {
                     repository.downloadTrackAudioFromInfo(batchInfo)
@@ -544,10 +588,14 @@ class DownloadManager(
                 if (key != downloadKey(trackId)) return TrackDownloadFailure("Версия изменилась. Повторите загрузку")
                 withContext(DispatcherIO) {
                     writer.savePrepared(trackId, cleanArtist, cleanTitle, tagged.extension, tagged.bytes, key, duration)
+                }.also { path ->
+                    trackLoudnessStore?.recordSavedTrack(
+                        path, cleanArtist, cleanTitle, audioData.loudnessDb, info?.originalLoudness(trackId),
+                    )
                 }
             }
             if (notifyDownloadChanged) downloadVersion++
-            if (getPlayingTrackId() == trackId) onUpdatePlayingFilePath(savedPath)
+            if (getPlayingTrackId() == trackId && key == downloadKey(trackId)) onUpdatePlayingFilePath(savedPath)
             SavedTrack(savedPath, alreadyPresent = false)
         } catch (e: CancellationException) {
             throw e
@@ -555,6 +603,8 @@ class DownloadManager(
             TrackDownloadFailure("Недостаточно памяти для обработки файла")
         } catch (e: Exception) {
             downloadFailure(e)
+        } finally {
+            lock.unlock()
         }
     }
 

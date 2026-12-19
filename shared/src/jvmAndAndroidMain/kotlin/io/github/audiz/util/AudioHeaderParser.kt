@@ -570,78 +570,28 @@ object AudioHeaderParser {
         return (file.length() * 8L * 1000L) / 850000L
     }
 
+    private class RandomAccessFileMp4Source(
+        private val raf: RandomAccessFile,
+    ) : Mp4ByteSource {
+        override val length: Long = raf.length()
+
+        override fun readAt(offset: Long, buffer: ByteArray, count: Int): Int {
+            raf.seek(offset)
+            var total = 0
+            while (total < count) {
+                val r = raf.read(buffer, total, count - total)
+                if (r <= 0) break
+                total += r
+            }
+            return total
+        }
+    }
+
     fun getExactM4aDurationMs(file: File): Long {
         if (!file.exists() || file.length() < 16) return 0L
         return try {
             RandomAccessFile(file, "r").use { raf ->
-                var pos = 0L
-                val fileLen = raf.length()
-                while (pos + 8 <= fileLen) {
-                    raf.seek(pos)
-                    val sizeRaw = raf.readInt().toLong() and 0xFFFFFFFFL
-                    val type = ByteArray(4)
-                    raf.readFully(type)
-                    val typeStr = String(type, Charsets.US_ASCII)
-
-                    val (boxSize, headerSize) = when (sizeRaw) {
-                        1L -> {
-                            if (pos + 16 > fileLen) break
-                            val extSize = raf.readLong()
-                            extSize to 16L
-                        }
-                        0L -> (fileLen - pos) to 8L
-                        else -> sizeRaw to 8L
-                    }
-
-                    if (boxSize < headerSize) break
-
-                    if (typeStr == "moov") {
-                        var moovPos = pos + headerSize
-                        val moovEnd = pos + boxSize
-                        while (moovPos + 8 <= moovEnd) {
-                            raf.seek(moovPos)
-                            val childSizeRaw = raf.readInt().toLong() and 0xFFFFFFFFL
-                            val childType = ByteArray(4)
-                            raf.readFully(childType)
-                            val childTypeStr = String(childType, Charsets.US_ASCII)
-
-                            val (childBoxSize, childHeaderSize) = when (childSizeRaw) {
-                                1L -> {
-                                    if (moovPos + 16 > moovEnd) break
-                                    val extSize = raf.readLong()
-                                    extSize to 16L
-                                }
-                                0L -> (moovEnd - moovPos) to 8L
-                                else -> childSizeRaw to 8L
-                            }
-
-                            if (childBoxSize < childHeaderSize) break
-
-                            if (childTypeStr == "mvhd") {
-                                val version = raf.readByte().toInt() and 0xFF
-                                raf.skipBytes(3) // flags
-                                val (timescale, duration) = if (version == 1) {
-                                    raf.skipBytes(16) // creation + modification time
-                                    val ts = raf.readInt().toLong() and 0xFFFFFFFFL
-                                    val dur = raf.readLong()
-                                    ts to dur
-                                } else {
-                                    raf.skipBytes(8) // creation + modification time
-                                    val ts = raf.readInt().toLong() and 0xFFFFFFFFL
-                                    val dur = raf.readInt().toLong() and 0xFFFFFFFFL
-                                    ts to dur
-                                }
-                                if (timescale > 0L && duration > 0L) {
-                                    return (duration * 1000L) / timescale
-                                }
-                            }
-                            moovPos += childBoxSize
-                        }
-                        break
-                    }
-                    pos += boxSize
-                }
-                0L
+                Mp4DurationParser.extractDurationMs(RandomAccessFileMp4Source(raf))
             }
         } catch (_: Exception) {
             0L
