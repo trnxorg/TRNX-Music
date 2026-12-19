@@ -37,6 +37,7 @@ internal data class VersionQuery(val artist: String, val title: String) {
 internal data class VersionRow(
     val key: String, val title: String, val artist: String, val durationSec: Long, val source: String,
     val detail: String? = null,
+    val track: FullTrackInfo? = null,
 )
 
 internal data class VersionBatch(
@@ -94,17 +95,24 @@ internal class VersionSearch(private val repository: MusicRepository, private va
         fun youtube(label: String, fetch: suspend () -> List<YtmCatalog.YtmTrack>) {
             catalog(label) {
                 val current = YtmCatalog.videoIdOf(track.id)
-                val candidates = YtmMatcher.catalogCandidates(fetch()).filterNot { it.videoId == current }
+                val entries = fetch()
+                val candidates = YtmMatcher.catalogCandidates(entries).filterNot { it.videoId == current }
                 YtmMatcher.pickRanked(query.title, track.artists.map { it.name }, 0, candidates, allowEdits = true)
-                    .map { VersionRow(it.videoId, it.title, it.uploader, it.durationSec, label) }
+                    .map { candidate ->
+                        val song = entries.firstOrNull { it.videoId == candidate.videoId }?.toFullTrackInfo()
+                        VersionRow(candidate.videoId, candidate.title, candidate.uploader, candidate.durationSec, label,
+                            track = song)
+                    }
             }
         }
         if (SearchSource.SOUNDCLOUD in services) SoundCloud.client?.let { client ->
             catalog("SoundCloud") {
-                client.search(query.song, songsOnly = true).songs.filter { it.track.id != track.id }.map { row ->
+                val songs = client.search(query.song, songsOnly = true).songs
+                if (spotifyTrackId(track.id) != null) SoundCloud.remember(songs)
+                songs.filter { it.track.id != track.id }.map { row ->
                     val t = row.track
                     VersionRow(t.id, t.title, t.artists.joinToString { it.name }, t.durationMs / 1000,
-                        "SoundCloud", row.subtitle)
+                        "SoundCloud", row.subtitle, t)
                 }.filter { row ->
                     query.matchesCatalogEntry(row) || YtmMatcher.normalize(row.title).let { title ->
                         title.contains(YtmMatcher.normalize(query.title)) &&
@@ -115,14 +123,14 @@ internal class VersionSearch(private val repository: MusicRepository, private va
         }
         if (SearchSource.DEEZER in services) catalog("Deezer") {
             DeezerClient.searchTracksChecked(query.song, 12).filter { it.id != DeezerClient.deezerIdOf(track.id) }
-                .map { VersionRow("dz:${it.id}", it.title, it.artistName, it.durationSec, "Deezer", it.albumTitle) }
+                .map { VersionRow("dz:${it.id}", it.title, it.artistName, it.durationSec, "Deezer", it.albumTitle, it.toFullTrackInfo()) }
         }
         if (SearchSource.YANDEX in services) catalog("Яндекс") {
             repository.searchFull(query.song, SearchFilter.TRACK.key, pageSize = 12).mapNotNull { item ->
                 val t = item.track ?: return@mapNotNull null
                 val id = t.id.substringBefore(':')
                 if (id == track.id.substringBefore(':') || id == track.realId || id.toLongOrNull() == null) return@mapNotNull null
-                VersionRow("ym:$id", t.title, t.artists.joinToString(", ") { it.name }, t.durationMs / 1000, "Яндекс", t.version)
+                VersionRow("ym:$id", t.title, t.artists.joinToString(", ") { it.name }, t.durationMs / 1000, "Яндекс", t.version, t.toFullTrackInfo())
             }
         }
         if (SearchSource.YOUTUBE_MUSIC in services) youtube("YouTube Music") { YtmCatalog.songVersions(query.song) }

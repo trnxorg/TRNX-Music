@@ -369,7 +369,9 @@ fun App() {
             val playerActions = if (spotify != null) {
                 val commands = SpotifyEntry.controls
                 val remote = SpotifyEntry.client
+                val song = spotify.spotifyFavorite()
                 PlayerActions(
+                    onChooseVersion = song?.let { { versionTrack = it } },
                     onToggleFavorite = if (playerState.canToggleFavorite) ({
                         spotify.spotifyFavorite()?.let(searchViewModel::toggleLikeTrack)
                     }) else null,
@@ -1141,10 +1143,11 @@ fun App() {
             )
             io.github.audiz.ui.CloudDownloadDialog(searchViewModel)
             versionTrack?.let { track ->
-                val current = playerState.takeIf { searchViewModel.playerTrackId == track.id }
+                val current = playerState.takeIf { it.trackId == track.id }
                 io.github.audiz.ui.TrackSourcePickerDialog(
                     track, searchViewModel.versionSearch, current?.audioLabel(), current?.bitrate,
                     picker = trackers.picker,
+                    onPlayVersion = searchViewModel::playStandaloneTrack,
                 ) { versionTrack = null }
             }
             io.github.audiz.ui.YoutubeRetryDialog { youtubeSettings = true }

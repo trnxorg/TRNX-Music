@@ -259,7 +259,7 @@ internal fun PlaylistTrackRow(
                             isLiked = isLiked,
                             onToggleLike = resolvedToggleLike,
                             extraMenuItems = extraMenuItems.takeUnless { spotify },
-                            onChooseSource = if (spotify || isLocalTrackId(track.id)) null else {
+                            onChooseSource = if (isLocalTrackId(track.id)) null else {
                                 { showVersions(track) }
                             },
                             onDownload = if (spotify || isLocalTrackId(track.id)) null else onDownload,

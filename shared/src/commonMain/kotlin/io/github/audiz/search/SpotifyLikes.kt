@@ -15,6 +15,15 @@ private val spotifyTrack = Regex("spotify:track:([a-zA-Z0-9]{22})")
 internal fun spotifyTrackId(uri: String?): String? =
     uri?.let { spotifyTrack.matchEntire(it)?.groupValues?.get(1) }
 
+internal fun SpotifyRow.versionTrack(): FullTrackInfo? {
+    if (kind != "track" || spotifyTrackId(uri) == null || title.isBlank()) return null
+    val artist = subtitle.split('·', '•').map { it.trim() }.firstOrNull {
+        it.isNotEmpty() && it.lowercase() !in setOf("track", "song", "трек", "песня") &&
+            !(it.first().isDigit() && ':' in it)
+    }.orEmpty()
+    return externalLikeMetadata(uri, null, null, title, artist, 0L, image)
+}
+
 internal fun PlayerUiState.spotifyFavorite(): FullTrackInfo? {
     val uri = trackId ?: return null
     if (spotifyTrackId(uri) == null || trackTitle.isBlank()) return null

@@ -55,13 +55,15 @@ internal fun TrackSourcePickerDialog(
     currentAudio: String? = null,
     currentKbps: Int? = null,
     picker: TorrentPicker,
+    onPlayVersion: (FullTrackInfo) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var inspecting by remember(track.id) { mutableStateOf<VersionRow?>(null) }
     val batches = remember(track.id) { mutableStateListOf<VersionBatch>() }
     val pending = remember(track.id) { mutableStateListOf<String>() }
     var searchAttempt by remember(track.id) { mutableStateOf(0) }
-    var selected by remember(track.id) { mutableStateOf(YtmFallback.getOverride(track.id)) }
+    val standalone = io.github.audiz.search.spotifyTrackId(track.id) != null
+    var selected by remember(track.id) { mutableStateOf(if (standalone) null else YtmFallback.getOverride(track.id)) }
     val artist = remember(track.id) { VersionQuery.from(track).artist }
     suspend fun load(sources: List<io.github.audiz.search.VersionLookup>) {
         pending.addAll(sources.map { it.source })
@@ -79,8 +81,14 @@ internal fun TrackSourcePickerDialog(
     }
     LaunchedEffect(track.id, searchAttempt) { load(search.sources(track)) }
     inspecting?.let { candidate ->
-        VersionQualityDialog(candidate, search, currentAudio, currentKbps, close = { inspecting = null }) { audio ->
-            YtmFallback.selectVersion(track.id, audio)
+        VersionQualityDialog(candidate, search, currentAudio, currentKbps, standalone, close = { inspecting = null }) { audio ->
+            if (standalone) {
+                val song = candidate.track ?: return@VersionQualityDialog
+                YtmFallback.registerTrack(song.id, song)
+                onPlayVersion(song)
+            } else {
+                YtmFallback.selectVersion(track.id, audio)
+            }
             onDismiss()
         }
         return
@@ -100,7 +108,7 @@ internal fun TrackSourcePickerDialog(
                 }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Column(Modifier.selectableGroup()) {
+                    if (!standalone) Column(Modifier.selectableGroup()) {
                         SourceRow(
                             title = "Как в настройках",
                             subtitle = when {
@@ -217,6 +225,7 @@ private fun VersionQualityDialog(
     search: VersionSearch,
     currentAudio: String?,
     currentKbps: Int?,
+    standalone: Boolean,
     close: () -> Unit,
     select: (YtmFallback.VersionAudio) -> Unit,
 ) {
@@ -268,7 +277,9 @@ private fun VersionQualityDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = audio != null, onClick = { audio?.let(select) }) { Text("Выбрать версию") }
+            TextButton(enabled = audio != null && (!standalone || candidate.track != null), onClick = { audio?.let(select) }) {
+                Text(if (standalone) "Слушать · ${candidate.source}" else "Выбрать версию")
+            }
         },
         dismissButton = { TextButton(onClick = close) { Text("Назад") } },
     )
