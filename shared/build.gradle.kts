@@ -37,6 +37,9 @@ kotlin {
         commonMain {
             dependencies {
                 implementation(project(":core"))
+                implementation(project(":catalog"))
+                implementation(project(":audio"))
+                implementation(project(":soundcloud"))
                 implementation(project(":handheld"))
                 implementation(libs.compose.runtime)
                 implementation(libs.compose.foundation)
@@ -112,7 +115,6 @@ kotlin {
                 implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
                 implementation("com.squareup.okhttp3:okhttp:4.12.0")
                 implementation("com.frostwire:jlibtorrent-android:2.1.3.1")
-                implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
                 implementation("org.jsoup:jsoup:1.24.1")
             }
         }

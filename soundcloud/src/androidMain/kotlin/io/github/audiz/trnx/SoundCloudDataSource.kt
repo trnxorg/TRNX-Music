@@ -114,7 +114,7 @@ internal class CloudReader(
 }
 
 @UnstableApi
-internal class SoundCloudDataSource(private val small: AtomicBoolean) : BaseDataSource(true) {
+class SoundCloudDataSource private constructor(private val small: AtomicBoolean) : BaseDataSource(true) {
     private var reader: CloudReader? = null
     private var uri: Uri? = null
 

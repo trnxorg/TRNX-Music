@@ -1,5 +1,6 @@
 package io.github.audiz.stream
 
+import io.github.audiz.api.readAudioRange
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.core.CoreLogger
 import io.github.audiz.models.TrackStreamMeta

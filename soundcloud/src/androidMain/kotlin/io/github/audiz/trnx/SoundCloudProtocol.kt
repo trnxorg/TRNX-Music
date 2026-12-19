@@ -189,7 +189,7 @@ internal object SoundCloudProtocol {
 
     fun album(raw: JSONObject, count: Int): AlbumInfo? {
         val id = raw.optLong("id").takeIf { it > 0 } ?: return null
-        return AlbumInfo(id = SoundCloud.albumMarker(id), title = raw.stringOrNull("title") ?: return null,
+        return AlbumInfo(id = CloudIds.albumMarker(id), title = raw.stringOrNull("title") ?: return null,
             trackCount = count, coverUri = artwork(raw),
             artistName = raw.optJSONObject("user")?.stringOrNull("username"),
             year = raw.stringOrNull("release_date")?.take(4)?.toIntOrNull())

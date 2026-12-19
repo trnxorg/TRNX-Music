@@ -1,5 +1,7 @@
 package io.github.audiz.stream
 
+import io.github.audiz.api.youtubeDownload
+import io.github.audiz.api.readAudioRange
 import io.github.audiz.player.downloadKey
 import io.github.audiz.fckcensor.TorrentRegistry
 import io.github.audiz.torrent.TorrentStreamSession

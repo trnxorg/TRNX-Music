@@ -38,6 +38,9 @@ plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
+include(":audio")
+include(":catalog")
+include(":soundcloud")
 include(":desktopApp")
 include(":handheld")
 include(":shared")

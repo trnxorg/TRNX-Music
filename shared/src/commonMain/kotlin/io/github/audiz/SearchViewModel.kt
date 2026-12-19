@@ -1,5 +1,6 @@
 package io.github.audiz
 
+import io.github.audiz.api.CatalogRepository
 import io.github.audiz.soundcloud.SoundCloud
 import io.github.audiz.soundcloud.CloudSave
 import io.github.audiz.soundcloud.CloudLikes
@@ -182,7 +183,7 @@ internal suspend fun toggleYandexAlbumLike(
     return AlbumLikeToggleResult.LIKED
 }
 
-class SearchViewModel(private val repository: MusicRepository = MusicRepository()) : ViewModel() {
+class SearchViewModel(private val repository: MusicRepository = CatalogRepository()) : ViewModel() {
 
     private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         AppLogger.e("SearchViewModel", "❌ Uncaught coroutine exception: ${throwable.message}")

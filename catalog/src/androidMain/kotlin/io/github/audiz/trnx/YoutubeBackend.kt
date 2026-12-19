@@ -26,7 +26,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantReadWriteLock
 
-internal class YoutubeBackend(private val context: Context) : YoutubeEngine {
+class YoutubeBackend(private val context: Context) : YoutubeEngine {
     // Limit native processes, especially when downloading an album.
     private val slots = Semaphore(2)
 

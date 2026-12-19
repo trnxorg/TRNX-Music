@@ -1,5 +1,7 @@
 package io.github.audiz.stream
 
+import io.github.audiz.api.refreshTrackStreamMeta
+import io.github.audiz.api.readAudioRange
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi

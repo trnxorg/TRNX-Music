@@ -1,11 +1,9 @@
 package io.github.audiz.util
 
-import io.github.audiz.fckcensor.YoutubeAudioSource
-import io.github.audiz.fckcensor.YoutubeReadFailure
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal typealias AudioOutput = (ByteArray, Int, Int) -> Unit
+typealias AudioOutput = (ByteArray, Int, Int) -> Unit
 
 /** Sequential reader. Keeps one network block, even when skipping a large media element. */
 internal class AudioInput(val size: Long, private val read: suspend (Long) -> ByteArray) {
@@ -63,7 +61,7 @@ internal class AudioInput(val size: Long, private val read: suspend (Long) -> By
     }
 }
 
-internal data class AudioTags(
+data class AudioTags(
     val title: String, val artist: String, val album: String?, val year: String?, val cover: ByteArray?,
 )
 
@@ -104,21 +102,19 @@ private suspend fun AudioInput.copyM4a(tags: AudioTags, write: AudioOutput) {
     require(foundMoov && foundMedia)
 }
 
-internal suspend fun YoutubeAudioSource.writeTagged(tags: AudioTags, write: AudioOutput) {
-    val input = AudioInput(length, ::read)
-    try {
-        when (extension) {
-            "webm" -> {
-                val comments = AudioMetadataTagger.buildVorbisComment(
-                    tags.title, tags.artist, tags.album, tags.year, tags.cover,
-                )
-                WebmOpus(input).remux("OpusTags".encodeToByteArray() + comments, write)
-            }
-            "m4a" -> input.copyM4a(tags, write)
-            else -> throw YoutubeReadFailure("Неподдерживаемый формат аудио YouTube")
+suspend fun writeTaggedAudio(
+    extension: String, length: Long, read: suspend (Long) -> ByteArray, tags: AudioTags, write: AudioOutput,
+) {
+    val input = AudioInput(length, read)
+    when (extension) {
+        "webm" -> {
+            val comments = AudioMetadataTagger.buildVorbisComment(
+                tags.title, tags.artist, tags.album, tags.year, tags.cover,
+            )
+            WebmOpus(input).remux("OpusTags".encodeToByteArray() + comments, write)
         }
-        require(input.position == length)
-    } catch (e: IllegalArgumentException) {
-        throw YoutubeReadFailure("Не удалось прочитать аудиоконтейнер YouTube", e)
+        "m4a" -> input.copyM4a(tags, write)
+        else -> throw IllegalArgumentException("Неподдерживаемый формат аудио")
     }
+    require(input.position == length)
 }

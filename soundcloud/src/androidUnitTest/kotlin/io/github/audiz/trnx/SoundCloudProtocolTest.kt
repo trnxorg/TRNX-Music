@@ -1,6 +1,6 @@
 package io.github.audiz.trnx
 
-import io.github.audiz.soundcloud.SoundCloud
+import io.github.audiz.soundcloud.CloudIds
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.test.*
@@ -181,7 +181,7 @@ class SoundCloudProtocolTest {
     }
 
     @Test fun albumsHaveDistinctStableIds() {
-        assertEquals(42L, SoundCloud.albumId(SoundCloud.albumMarker(42L)))
-        for (id in listOf(1L, -10L, -4_000_000_000_000_005L, Long.MIN_VALUE)) assertNull(SoundCloud.albumId(id))
+        assertEquals(42L, CloudIds.albumId(CloudIds.albumMarker(42L)))
+        for (id in listOf(1L, -10L, -4_000_000_000_000_005L, Long.MIN_VALUE)) assertNull(CloudIds.albumId(id))
     }
 }

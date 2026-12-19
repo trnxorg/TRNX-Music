@@ -16,10 +16,10 @@ import kotlinx.coroutines.withContext
  * возвращается без изменений, предотвращая повреждение файлов.
  */
 object AudioMetadataTagger {
-    internal class Prepared(val extension: String, val bytes: ByteArray)
+    class Prepared(val extension: String, val bytes: ByteArray)
 
     // Library writes may change the container. Callers must use the resulting extension.
-    internal suspend fun prepareFile(
+    suspend fun prepareFile(
         audioBytes: ByteArray,
         extension: String,
         title: String?,
@@ -40,7 +40,7 @@ object AudioMetadataTagger {
                 return@withContext Prepared("opus", bytes)
             } catch (e: Exception) {
                 // In particular, never relabel an unsupported WebM file as Ogg Opus.
-                AppLogger.e("AudioMetadataTagger", "Сохранён исходный контейнер $extension", e)
+                io.github.audiz.core.CoreLogger.e("AudioMetadataTagger", "Сохранён исходный контейнер $extension", e)
                 return@withContext Prepared(extension, audioBytes)
             }
         }
@@ -84,7 +84,7 @@ object AudioMetadataTagger {
                 }
             }
         } catch (e: Exception) {
-            AppLogger.e("AudioMetadataTagger", "⚠️ Ошибка встраивания метаданных: ${e.message}", e)
+            io.github.audiz.core.CoreLogger.e("AudioMetadataTagger", "⚠️ Ошибка встраивания метаданных: ${e.message}", e)
             audioBytes
         }
     }
@@ -97,7 +97,7 @@ object AudioMetadataTagger {
         return data.size >= 2 && data[0] == 0xFF.toByte() && (data[1].toInt() and 0xE0) == 0xE0
     }
 
-    internal fun id3Header(tags: AudioTags): ByteArray =
+    fun id3Header(tags: AudioTags): ByteArray =
         embedId3v2(byteArrayOf(), tags.title, tags.artist, tags.album, tags.year, tags.cover)
 
     private fun embedId3v2(
@@ -385,7 +385,7 @@ object AudioMetadataTagger {
                 data[6] == 'y'.code.toByte() && data[7] == 'p'.code.toByte()
     }
 
-    internal fun embedM4a(
+    fun embedM4a(
         audioBytes: ByteArray,
         title: String?,
         artist: String?,

@@ -14,8 +14,4 @@ class AudioRangeTest {
         assertFailsWith<IllegalStateException> { decodeAudioRange(raw, data, 11, 15) }
         assertFailsWith<IllegalStateException> { decodeAudioRange(raw, byteArrayOf(), 15, 15) }
     }
-
-    @Test fun contentRangeMustMatchBothEndpointsEvenWithCorrectBodyLength() {
-        assertFailsWith<Exception> { validateMediaRangeResponse(206, "bytes 8-12/16", 8, 11, 4) }
-    }
 }

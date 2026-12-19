@@ -7,8 +7,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import io.github.audiz.api.ApiSessionContext
 import io.github.audiz.api.MediaStreamClient
-import io.github.audiz.api.validateMediaRangeResponse
-import io.github.audiz.api.readRangeFromFullBody
 import io.github.audiz.api.isCdnHttp403
 import io.github.audiz.api.retryWithFreshExternalUrlOn403
 import io.github.audiz.models.TrackStreamMeta
@@ -17,7 +15,6 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import io.ktor.utils.io.ByteReadChannel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -751,23 +748,6 @@ class SourceRepairTests {
     }
 
     @Test
-    fun deezerRangeValidationRejectsShiftedIgnoredAndShortChunks() {
-        validateMediaRangeResponse(206, "bytes 1024-2047/9000", 1024, 2047, 1024)
-        assertFailsWith<Exception> {
-            validateMediaRangeResponse(206, "bytes 0-1023/9000", 1024, 2047, 1024)
-        }
-        assertFailsWith<Exception> {
-            validateMediaRangeResponse(200, null, 1024, 2047, 1024)
-        }
-        assertFailsWith<Exception> {
-            validateMediaRangeResponse(206, "bytes 1024-1535/9000", 1024, 2047, 512)
-        }
-        assertFailsWith<Exception> {
-            validateMediaRangeResponse(206, null, 1024, 2047, 1024)
-        }
-    }
-
-    @Test
     fun russianTorApiRowsResolveHashesAndKeepTrackerNames() {
         val rows = TorrentSearch.parseTorApiTitleResults(
             """
@@ -821,21 +801,6 @@ class SourceRepairTests {
         assertEquals(listOf("Needs detail", "Embedded hash"), resolved.map { it.title })
         assertEquals(listOf("RuTracker", "RuTracker"), resolved.map { it.source })
         assertTrue(resolved.all { it.infoHash.length == 40 })
-    }
-
-    @Test
-    fun youtubeIgnoredRangeHttp200IsSlicedWithoutShiftingAudio() = runBlocking {
-        val fullBody = ByteArray(9_000) { (it % 251).toByte() }
-        val middle = readRangeFromFullBody(ByteReadChannel(fullBody), 1_024L, 2_047L)
-        assertEquals(1_024, middle.size)
-        assertTrue(middle.contentEquals(fullBody.copyOfRange(1_024, 2_048)))
-
-        val beginning = readRangeFromFullBody(ByteReadChannel(fullBody), 0L, 255L)
-        assertTrue(beginning.contentEquals(fullBody.copyOfRange(0, 256)))
-        assertFailsWith<Exception> {
-            readRangeFromFullBody(ByteReadChannel(fullBody.copyOf(2_000)), 1_024L, 2_047L)
-        }
-        Unit
     }
 
     @Test

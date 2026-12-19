@@ -1,5 +1,6 @@
 package io.github.audiz.player
 
+import io.github.audiz.api.youtubeDownload
 import io.github.audiz.DispatcherIO
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.fckcensor.YoutubeDownload

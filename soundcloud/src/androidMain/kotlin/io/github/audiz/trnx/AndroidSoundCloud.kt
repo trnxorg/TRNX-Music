@@ -2,7 +2,7 @@ package io.github.audiz.trnx
 
 import android.content.Context
 import android.webkit.CookieManager
-import io.github.audiz.publishAudioFile
+import java.io.FileOutputStream
 import io.github.audiz.soundcloud.*
 import io.github.audiz.trnx.SoundCloudProtocol.API
 import io.github.audiz.trnx.SoundCloudProtocol.apiUrl
@@ -20,8 +20,20 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** Storage is owned by the host. A failed transfer must never publish an incomplete file. */
+fun interface CloudPublisher {
+    suspend fun publish(
+        path: String, length: Long, durationMs: Long, beforePublish: () -> Unit,
+        write: suspend (FileOutputStream) -> Unit,
+    ): String
+}
+
 /** Android web catalogue. Account cookies stay in the app's WebView, never on disk in app config. */
-internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
+class AndroidSoundCloud(
+    context: Context,
+    private val clearRows: () -> Unit,
+    private val publisher: CloudPublisher,
+) : SoundCloudClient {
     private val prefs = context.getSharedPreferences("trnx_sc", Context.MODE_PRIVATE)
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(7, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS).build()
@@ -48,7 +60,7 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
         cookies.flush()
         login.clear()
         SoundCloudPlayback.clear()
-        SoundCloud.clear()
+        clearRows()
     }
 
     private fun request(url: HttpUrl, token: String? = null): Response {
@@ -289,9 +301,9 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
                 val export = SoundCloudExport()
                 val plan = export.plan(url, choice, duration)
                 val estimate = duration * (choice.format.kbps ?: 0) / 8
-                return@io publishAudioFile(path(plan.extension), estimate, duration, beforePublish) { output ->
+                return@io publisher.publish(path(plan.extension), estimate, duration, beforePublish) { output ->
                     export.write(plan, tags, output)
-                }.path
+                }
             }
             error(if (original && !hasSession()) "Для оригинала войдите в SoundCloud"
                   else "Нет полной незащищённой дорожки AAC или MP3 для сохранения")
@@ -313,7 +325,7 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
                 val length = body.contentLength()
                 val ext = checkNotNull(SoundCloudProtocol.extension(response.header("Content-Disposition"),
                     response.header("Content-Type"), url.encodedPath)) { "Формат оригинала пока не поддерживается" }
-                return@io publishAudioFile(path(ext), length, track.optLong("full_duration", track.optLong("duration")),
+                return@io publisher.publish(path(ext), length, track.optLong("full_duration", track.optLong("duration")),
                     beforePublish) { output ->
                     val buffer = ByteArray(128 * 1024)
                     var written = 0L
@@ -325,7 +337,7 @@ internal class AndroidSoundCloud(context: Context) : SoundCloudClient {
                         written += size
                     }
                     check(written > 0 && (length < 0 || written == length)) { "Оригинал загружен не полностью" }
-                }.path
+                }
             }
         }
         error("Слишком много перенаправлений SoundCloud")
