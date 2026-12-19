@@ -164,6 +164,9 @@ internal fun TasteStatisticsContent(
                         if (data.rediscoveryTracksCount > 0) {
                             StatPillBadge("Давно не слушали: ${data.rediscoveryTracksCount}")
                         }
+                        if (data.graphEdgeCount > 0) {
+                            StatPillBadge("Связей в графе: ${formatCompactTokens(data.graphEdgeCount)}")
+                        }
                     }
                 }
             }

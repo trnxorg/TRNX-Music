@@ -282,4 +282,110 @@ class ArtistSimilarityStoreTest {
         )
         assertEquals("Dynatron", ranked.first().artists.first().name)
     }
+
+    @Test
+    fun persistsCompactV3SnapshotAndReloadsExactWeights() = runBlocking {
+        val storage = HashMap<String, String>()
+        val path = ArtistSimilarityStore.storagePath("/tmp/music")
+        val scope = CoroutineScope(coroutineContext + Job())
+        val writer = ArtistSimilarityStore(
+            scope = scope,
+            getMusicStoragePath = { "/tmp/music" },
+            readStorage = { storage[it] },
+            writeStorage = { p, content ->
+                storage[p] = content
+                true
+            },
+            writeDebounceMs = 5_000L,
+        )
+        try {
+            writer.loadFromDisk()
+            writer.recordRadioBatch("Enigma", listOf("Gregorian", "Era"))
+            writer.reinforcePositiveVibe(listOf("Enigma"), "Delerium", liked = true)
+        } finally {
+            // close() обязан синхронно сбросить ожидающий в debounce-окне снимок на диск.
+            writer.close()
+        }
+
+        val savedJson = storage[path].orEmpty()
+        assertTrue(savedJson.contains("\"version\":3"), "Expected v3 compact format, got: $savedJson")
+        assertTrue(savedJson.contains("\"packedEdges\""), "Expected packedEdges in v3 snapshot")
+        assertTrue(!savedJson.contains("\"edges\":"), "Legacy verbose edges map must not be written in v3")
+
+        val reader = ArtistSimilarityStore(
+            scope = scope,
+            getMusicStoragePath = { "/tmp/music" },
+            readStorage = { storage[it] },
+            writeStorage = { _, _ -> true },
+            writeDebounceMs = 0L,
+        )
+        try {
+            reader.loadFromDisk()
+            val reloaded = reader.snapshotGraph()
+            assertEquals(0.24f, reloaded.similarity("Enigma", "Gregorian"), 0.002f)
+            assertEquals(0.18f, reloaded.similarity("Enigma", "Delerium"), 0.002f)
+        } finally {
+            reader.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun protectsCoreAndFreshNewcomersWhenPruningAtCapacity() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val store = ArtistSimilarityStore(
+            scope = scope,
+            getMusicStoragePath = { "/tmp/music" },
+            readStorage = { null },
+            writeStorage = { _, _ -> true },
+            coreArtistsProvider = { setOf("Protected Core Artist") },
+            writeDebounceMs = 0L,
+        )
+        try {
+            store.loadFromDisk()
+            // Защищённый артист ядра со слабой одиночной связью (0.14) — без защиты ядра вылетел бы первым.
+            store.recordStationBatch(listOf("Protected Core Artist", "Hub Anchor"))
+
+            // Доводим размер графа ровно до PRUNE_TRIGGER_ARTISTS (3360 узлов), чтобы следующий новичок вызвал реальную чистку.
+            val pairsToReachTrigger = (ArtistSimilarityStore.PRUNE_TRIGGER_ARTISTS - 2) / 2
+            for (i in 1..pairsToReachTrigger) {
+                store.recordStationBatch(listOf("Old Periphery A$i", "Old Periphery B$i"))
+            }
+            assertEquals(ArtistSimilarityStore.PRUNE_TRIGGER_ARTISTS, store.artistCount())
+
+            // Добавление новичка перешагивает порог 3360 -> запускает prune до 3200, но новичок и ядро обязаны выжить.
+            store.recordRadioBatch("Hub Anchor", listOf("Fresh Discovery Artist"))
+
+            assertTrue(store.artistCount() <= ArtistSimilarityStore.MAX_ARTISTS)
+            val graph = store.snapshotGraph()
+            assertTrue(
+                graph.similarity("Protected Core Artist", "Hub Anchor") >= 0.13f,
+                "Core taste artist must survive pruning against radio periphery"
+            )
+            assertTrue(
+                graph.similarity("Fresh Discovery Artist", "Hub Anchor") >= 0.23f,
+                "Fresh newcomer must survive initial pruning window instead of instant eviction"
+            )
+        } finally {
+            store.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun boundedTwoHopConnectsStrongSecondCircleAndIgnoresWeakNoise() {
+        val graph = ArtistSimilarityGraph(
+            mapOf(
+                "enigma" to mapOf("gregorian" to 0.85f, "noisehub" to 0.24f),
+                "gregorian" to mapOf("enigma" to 0.85f, "era" to 0.80f),
+                "era" to mapOf("gregorian" to 0.80f),
+                "noisehub" to mapOf("enigma" to 0.24f, "randompop" to 0.24f),
+                "randompop" to mapOf("noisehub" to 0.24f),
+            )
+        )
+        val twoHopStrong = graph.similarity("Enigma", "Era")
+        assertTrue(twoHopStrong in 0.15f..0.24f, "Expected bounded 2-hop similarity, got $twoHopStrong")
+        assertEquals(twoHopStrong, graph.similarity("Era", "Enigma"), 0.0001f)
+        assertEquals(0f, graph.similarity("Enigma", "RandomPop"), "Weak radio edges (< 0.35) must not form 2-hop bridges")
+    }
 }

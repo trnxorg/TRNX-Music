@@ -65,6 +65,7 @@ class WaveManager(
     private val ourWaveEngineProvider: (() -> OurWaveEngine)? = null,
     private val onStationArtistsLoaded: ((List<String>) -> Unit)? = null,
     private val onWaveAnchorSkip: ((anchorArtists: List<String>, skippedArtist: String) -> Unit)? = null,
+    private val onWaveAnchorPositive: ((anchorTracks: List<FullTrackInfo>, targetTrack: FullTrackInfo, liked: Boolean) -> Unit)? = null,
     private val onResetYouTubeAvailability: (() -> Unit)? = null,
     private val canReprobeYouTubeNow: (() -> Boolean)? = null,
 ) : WavePlaybackBridge {
@@ -1371,8 +1372,12 @@ class WaveManager(
     fun onOurWaveTrackLiked(track: FullTrackInfo) {
         if (!isWaveMode || !isOurWaveActive) return
         appendAiTimeline(track, AiTimelineVerdict.DONE)
-        val phaseBefore = ourWaveSessionMood.phase
-        val confBefore = ourWaveSessionMood.moodConfidence
+        val snapBefore = ourWaveSessionMood.snapshot()
+        val phaseBefore = snapBefore.phase
+        val confBefore = snapBefore.moodConfidence
+        if (phaseBefore == WaveMoodPhase.LOCKED && snapBefore.positiveAnchors.isNotEmpty()) {
+            onWaveAnchorPositive?.invoke(snapBefore.positiveAnchors, track, true)
+        }
         val action = ourWaveSessionMood.onTrackLiked(track)
         recordOurWaveOutcomeTrace(
             track = track,
@@ -1409,20 +1414,21 @@ class WaveManager(
                 TrackListenVerdict.NEUTRAL -> AiTimelineVerdict.PARTIAL
             },
         )
-        // Ранний скип в фазе LOCKED ослабляет связь между активными якорями вайба и скипнутым артистом.
-        if (phaseBefore == WaveMoodPhase.LOCKED &&
-            verdict == TrackListenVerdict.SKIP_NOT_IN_MOOD &&
-            listenedMs < 20_000L &&
-            snapBefore.positiveAnchors.isNotEmpty()
-        ) {
-            val skippedArtist = track.artists.firstOrNull()?.name?.trim().orEmpty()
-            if (skippedArtist.isNotEmpty()) {
-                val anchors = snapBefore.positiveAnchors
-                    .mapNotNull { it.artists.firstOrNull()?.name?.trim()?.takeIf { n -> n.isNotEmpty() } }
-                    .distinct()
-                if (anchors.isNotEmpty()) {
-                    onWaveAnchorSkip?.invoke(anchors, skippedArtist)
+        // Обучаем граф вкуса на реальных исходах пользователя только внутри подтверждённого вайба (LOCKED),
+        // чтобы в фазе EXPLORING не склеивать разножанровые пробные кластеры.
+        if (phaseBefore == WaveMoodPhase.LOCKED && snapBefore.positiveAnchors.isNotEmpty()) {
+            if (verdict == TrackListenVerdict.SKIP_NOT_IN_MOOD && listenedMs < 20_000L) {
+                val skippedArtist = track.artists.firstOrNull()?.name?.trim().orEmpty()
+                if (skippedArtist.isNotEmpty()) {
+                    val anchors = snapBefore.positiveAnchors
+                        .mapNotNull { it.artists.firstOrNull()?.name?.trim()?.takeIf { n -> n.isNotEmpty() } }
+                        .distinct()
+                    if (anchors.isNotEmpty()) {
+                        onWaveAnchorSkip?.invoke(anchors, skippedArtist)
+                    }
                 }
+            } else if (verdict == TrackListenVerdict.POSITIVE_VIBE) {
+                onWaveAnchorPositive?.invoke(snapBefore.positiveAnchors, track, false)
             }
         }
         val action = ourWaveSessionMood.onTrackOutcome(

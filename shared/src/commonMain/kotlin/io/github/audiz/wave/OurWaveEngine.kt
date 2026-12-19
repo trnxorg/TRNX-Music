@@ -2069,20 +2069,7 @@ class OurWaveEngine internal constructor(
         val store = artistSimilarityStore ?: return
         if (radioResult.candidates.isEmpty() || radioResult.freshOriginKeys.isEmpty()) return
 
-        // Доминирующая жанровая семья артиста из лайков: ослабляет случайные межжанровые кроссоверы (например, newage <-> pop).
-        val genreCountsByArtist = HashMap<String, MutableMap<String, Int>>()
-        for (like in likes) {
-            val g = like.genre?.let(::normalizeTrackTastePart)?.takeIf { it.isNotEmpty() } ?: continue
-            val family = genreFamily(g)
-            val artist = normalizeGraphArtist(like.artist.substringBefore(","))
-            if (artist.isEmpty()) continue
-            val counts = genreCountsByArtist.getOrPut(artist) { HashMap() }
-            counts[family] = (counts[family] ?: 0) + 1
-        }
-        val dominantFamilyByArtist = HashMap<String, String>(genreCountsByArtist.size)
-        for ((artist, counts) in genreCountsByArtist) {
-            counts.maxByOrNull { it.value }?.key?.let { dominantFamilyByArtist[artist] = it }
-        }
+        val dominantFamilyByArtist = buildDominantGenreFamilyByArtist(likes)
 
         val seedArtistByOriginKey = HashMap<String, String>(seedTracks.size)
         for (seed in seedTracks) {
@@ -2119,16 +2106,6 @@ class OurWaveEngine internal constructor(
                 },
             )
         }
-    }
-
-    private fun genreFamily(normGenre: String): String = when {
-        "metal" in normGenre -> "metal"
-        "rock" in normGenre || normGenre in setOf("alternative", "indie", "punk", "grunge", "postpunk") -> "rock"
-        normGenre in setOf("newage", "ambient", "chillout", "relax", "classical", "soundtrack", "neoclassical") -> "ambient_newage"
-        normGenre in setOf("electronics", "electronic", "trance", "synthwave", "retrowave", "house", "techno", "dnb", "edm", "dance") -> "electronic"
-        normGenre in setOf("pop", "ruspop", "disco", "estrada", "rnb", "soul") -> "pop"
-        normGenre in setOf("rap", "hiphop", "rusrap") -> "hiphop"
-        else -> normGenre
     }
 
     private data class SeedResolutionOutcome(
