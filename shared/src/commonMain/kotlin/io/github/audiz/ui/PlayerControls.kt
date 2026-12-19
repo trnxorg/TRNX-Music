@@ -127,6 +127,7 @@ internal fun PlayerSeekBar(
     barHeight: Dp,
     touchTargetHeight: Dp,
     thumbSize: Dp = 0.dp,
+    interactive: Boolean = true,
 ) {
     if (!state.canSeek) {
         Box(Modifier.fillMaxWidth().height(touchTargetHeight), contentAlignment = Alignment.Center) {
@@ -150,6 +151,7 @@ internal fun PlayerSeekBar(
         barHeight = barHeight,
         touchTargetHeight = touchTargetHeight,
         thumbSize = thumbSize,
+        enabled = interactive,
     )
 }
 

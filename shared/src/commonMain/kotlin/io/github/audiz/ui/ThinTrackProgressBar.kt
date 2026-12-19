@@ -26,13 +26,12 @@ fun ThinSlider(
     touchTargetHeight: Dp = 16.dp,
     onValueChangeFinished: ((Float) -> Unit)? = null,
     thumbSize: Dp = 0.dp,
+    enabled: Boolean = true,
 ) {
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
-
-    BoxWithConstraints(
-        modifier = modifier
-            .height(touchTargetHeight)
+    val interactiveModifier = if (enabled) {
+        Modifier
             .pointerHoverIcon(PointerIcon.Hand)
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -65,7 +64,15 @@ fun ThinSlider(
                         }
                     }
                 }
-            },
+            }
+    } else {
+        Modifier
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .height(touchTargetHeight)
+            .then(interactiveModifier),
         contentAlignment = Alignment.CenterStart
     ) {
         Box(

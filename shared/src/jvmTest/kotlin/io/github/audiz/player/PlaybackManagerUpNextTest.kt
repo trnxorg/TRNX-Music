@@ -285,4 +285,68 @@ class PlaybackManagerUpNextTest {
             saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, previousShuffle.orEmpty())
         }
     }
+
+    @Test
+    fun swipeUpdatesFavoriteTargetAndArtworkTogetherBeforeAudioIsReady() {
+        val song = b.copy(id = "ytm:abCDEfG1245", coverUri = "cover-b", durationMs = 123456L)
+        fixture(listOf(a, song, c)) { manager ->
+            assertTrue(manager.commitSwipe(assertNotNull(manager.planSwipe(previous = false))))
+            assertEquals(song.id, manager.trackId)
+            assertEquals(song.coverUri, manager.coverUri)
+            assertEquals(123456L, manager.durationMs)
+            assertTrue(manager.commitSwipe(assertNotNull(manager.planSwipe(previous = false))))
+            assertEquals(c.id, manager.trackId)
+            assertNull(manager.coverUri)
+            assertEquals(0L, manager.durationMs)
+        }
+    }
+
+    @Test
+    fun rapidConsecutiveSwipesAdvanceWithoutWaitingForPreviousLoad() = fixture { manager ->
+        val first = assertNotNull(manager.planSwipe(previous = false))
+        assertEquals(b, first.track)
+        assertTrue(manager.commitSwipe(first))
+        assertEquals(b.id, manager.trackId)
+        assertTrue(manager.isNextLoading)
+
+        val second = assertNotNull(manager.planSwipe(previous = false))
+        assertEquals(c, second.track)
+        assertTrue(manager.commitSwipe(second))
+        assertEquals(c.id, manager.trackId)
+    }
+
+    @Test
+    fun waveSwipeStillCommitsWhenWaveTailRefreshesMidSlide() {
+        val w1 = FullTrackInfo(id = "w1", title = "W1")
+        val w2 = FullTrackInfo(id = "w2", title = "W2")
+        val wRefreshed = FullTrackInfo(id = "w3", title = "W3")
+        var nextCandidate = w2
+        var nextWaveCalls = 0
+        val previousShuffle = loadAppConfig(AppConfigKeys.PLAYER_SHUFFLE)
+        val scope = CoroutineScope(SupervisorJob() + DeferredDispatcher())
+        val manager = PlaybackManager(
+            scope, MusicRepository(), getMusicStoragePath = { "" },
+            getSelectedQuality = { "1" }, isRecordToDisk = { false }, getLoadedTracks = { emptyList() },
+            isWaveMode = { true },
+            onPlayNextWave = { nextWaveCalls++ },
+            getWaveTracks = { listOf(w1, nextCandidate) },
+            getWaveCurrentIndex = { 0 },
+            getNextWaveTrack = { nextCandidate },
+        )
+        try {
+            manager.queueManager.isShuffleEnabled = false
+            manager.setInitialTrack(w1)
+
+            val plan = assertNotNull(manager.planSwipe(previous = false))
+            assertEquals(w2, plan.track)
+
+            nextCandidate = wRefreshed
+            assertTrue(manager.commitSwipe(plan))
+            assertEquals(1, nextWaveCalls)
+        } finally {
+            manager.release()
+            scope.cancel()
+            saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, previousShuffle.orEmpty())
+        }
+    }
 }

@@ -877,6 +877,8 @@ class WaveManager(
                 val index = recommendedIndex(nextIndex)
                 if (index != null) playWaveTrack(index, source, crossfadeMs)
                 else playbackManager?.resetLoadingFlags()
+            } else {
+                playbackManager?.resetLoadingFlags()
             }
             return
         }

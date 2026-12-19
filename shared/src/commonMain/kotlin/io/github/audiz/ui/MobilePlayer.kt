@@ -259,14 +259,10 @@ fun MobileMiniPlayerBar(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                if (state.isThematicWave) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Waves,
-                                        contentDescription = "Моя Волна",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
+                                WaveEqualizerIcon(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
                                 Text(
                                     text = state.contextLabel,
                                     style = MaterialTheme.typography.labelSmall,
@@ -405,6 +401,7 @@ internal fun MobileFullPlayerSheet(
     backHandlerEnabled: Boolean = true,
     nextSwipe: PlayerSwipePlan? = null,
     previousSwipe: PlayerSwipePlan? = null,
+    planSwipe: (previous: Boolean) -> PlayerSwipePlan? = { previous -> if (previous) previousSwipe else nextSwipe },
     onCommitSwipe: (PlayerSwipePlan) -> Boolean = { false },
     findSwipeCoverFile: suspend (FullTrackInfo) -> String? = { null },
 ) {
@@ -419,8 +416,7 @@ internal fun MobileFullPlayerSheet(
     val swipeGuard = remember { PlayerSwipeGuard() }
     val controlModifier = swipeGuard.controlModifier
     val trackSwipeFraction = remember { mutableFloatStateOf(0f) }
-    val currentNextSwipe by rememberUpdatedState(nextSwipe)
-    val currentPreviousSwipe by rememberUpdatedState(previousSwipe)
+    val currentPlanSwipe by rememberUpdatedState(planSwipe)
     val commitSwipe by rememberUpdatedState(onCommitSwipe)
     var swipePlan by remember { mutableStateOf<PlayerSwipePlan?>(null) }
     var outgoingState by remember { mutableStateOf<PlayerUiState?>(null) }
@@ -433,6 +429,14 @@ internal fun MobileFullPlayerSheet(
     val currentPreviousCover by rememberUpdatedState(previousCover)
     // Hold the selected bitmap through the exit animation even if playback has already planned another track.
     var confirmedCover by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    fun clearSwipeOverlay() {
+        trackSwipeFraction.floatValue = 0f
+        swipePlan = null
+        outgoingState = null
+        confirmedCover = null
+        slideFinished = false
+    }
 
     fun animateSwipe(destination: Float, onFinished: () -> Unit) {
         slideJob?.cancel()
@@ -449,20 +453,24 @@ internal fun MobileFullPlayerSheet(
         animateSwipe(0f) { swipePlan = null }
     }
 
-    LaunchedEffect(nextSwipe, previousSwipe) {
-        val plan = swipePlan
-        if (swipeInProgress && plan != null && plan != (if (plan.previous) previousSwipe else nextSwipe)) {
+    LaunchedEffect(nextSwipe, previousSwipe, state.trackId) {
+        val plan = swipePlan ?: return@LaunchedEffect
+        if (!swipeInProgress) return@LaunchedEffect
+        val livePlan = if (plan.previous) previousSwipe else nextSwipe
+        if (state.trackId != plan.currentId || livePlan == null) {
             cancelSwipe()
+        } else if (livePlan != plan) {
+            swipePlan = livePlan
         }
     }
 
-    LaunchedEffect(slideFinished, state.isNextLoading, state.isPrevLoading, state.isPlayLoading) {
-        if (slideFinished && !state.isNextLoading && !state.isPrevLoading && !state.isPlayLoading) {
-            trackSwipeFraction.floatValue = 0f
-            swipePlan = null
-            outgoingState = null
-            confirmedCover = null
-            slideFinished = false
+    LaunchedEffect(slideFinished, state.trackId, state.isNextLoading, state.isPrevLoading, state.isPlayLoading) {
+        if (slideFinished) {
+            val targetTrackChanged = swipePlan?.currentId != state.trackId
+            val loadingDone = !state.isNextLoading && !state.isPrevLoading && !state.isPlayLoading
+            if (targetTrackChanged || loadingDone) {
+                clearSwipeOverlay()
+            }
         }
     }
 
@@ -473,20 +481,29 @@ internal fun MobileFullPlayerSheet(
             guard = swipeGuard,
             orientation = Orientation.Horizontal,
             onDragStart = {
-                val playback = currentState
-                if (outgoingState == null && !playback.isNextLoading && !playback.isPrevLoading && !playback.isPlayLoading) {
-                    slideJob?.cancel()
+                if (!slideFinished) {
+                    val pendingPlan = swipePlan
+                    if (outgoingState != null && pendingPlan != null) {
+                        // Предыдущий слайд ещё доезжает — фиксируем его сразу, чтобы быстрый свайп не терялся.
+                        slideJob?.cancel()
+                        commitSwipe(pendingPlan)
+                        clearSwipeOverlay()
+                        distance = 0f
+                    } else {
+                        slideJob?.cancel()
+                        distance = trackSwipeFraction.floatValue * size.width
+                    }
                     swipeInProgress = true
-                    distance = trackSwipeFraction.floatValue * size.width
                 }
             },
             onDrag = { amount ->
                 if (swipeInProgress) {
                     val width = size.width.toFloat().coerceAtLeast(1f)
                     distance = (distance + amount).coerceIn(-width, width)
-                    swipePlan = if (distance > 0f) currentPreviousSwipe else currentNextSwipe
+                    val desired = currentPlanSwipe(distance > 0f)
+                    swipePlan = desired
                     val fraction = distance / width
-                    trackSwipeFraction.floatValue = if (swipePlan == null) fraction * 0.12f else fraction
+                    trackSwipeFraction.floatValue = if (desired == null) fraction * 0.12f else fraction
                 }
             },
             onDragEnd = {
@@ -500,12 +517,15 @@ internal fun MobileFullPlayerSheet(
                         confirmedCover = if (plan.previous) currentPreviousCover.value else currentNextCover.value
                         val destination = if (plan.previous) 1f else -1f
                         animateSwipe(destination) {
-                            if (commitSwipe(plan)) {
-                                slideFinished = true
-                            } else {
-                                outgoingState = null
-                                confirmedCover = null
-                                animateSwipe(0f) { swipePlan = null }
+                            val committed = commitSwipe(plan)
+                            when {
+                                committed && plan.track == null -> slideFinished = true
+                                committed || currentState.trackId != plan.currentId -> clearSwipeOverlay()
+                                else -> {
+                                    outgoingState = null
+                                    confirmedCover = null
+                                    animateSwipe(0f) { swipePlan = null }
+                                }
                             }
                         }
                     } else {
@@ -568,13 +588,11 @@ internal fun MobileFullPlayerSheet(
                 val previewState = state.forSwipePreview(track)
                 val previewActions = remember(
                     actions.onConfigClick != null,
-                    actions.onOpenWaveThemes != null,
                     actions.onResetWave != null,
                     track != null && !previewState.isLocalTrack,
                 ) {
                     PlayerActions(
                         onConfigClick = previewAction(actions.onConfigClick != null),
-                        onOpenWaveThemes = previewAction(actions.onOpenWaveThemes != null),
                         onResetWave = previewAction(actions.onResetWave != null),
                         onToggleFavorite = previewAction(track != null && !previewState.isLocalTrack),
                         onManageTrackRemoval = inertPreviewAction,
@@ -599,11 +617,6 @@ internal fun MobileFullPlayerSheet(
                             TrackSwipeCover(cover, isWaitingForTrack = track == null, modifier = modifier)
                         },
                     )
-                    Box(Modifier.matchParentSize().pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                        }
-                    })
                 }
             }
             MobileFullPlayerPage(
@@ -709,30 +722,14 @@ private fun MobileFullPlayerPage(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
-                    val labelModifier = if (state.isWave && actions.onOpenWaveThemes != null) {
-                        Modifier.weight(1f, fill = false)
-                            .clip(RoundedCornerShape(8.dp))
-                            .then(controlModifier)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { actions.onOpenWaveThemes.invoke() }
-                            )
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    } else {
-                        Modifier.weight(1f, fill = false)
-                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = labelModifier
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        if (state.isThematicWave) {
-                            Icon(
-                                imageVector = Icons.Filled.Waves,
-                                contentDescription = "Моя Волна",
-                                tint = MaterialTheme.colorScheme.primary,
+                        if (state.isWave) {
+                            WaveEqualizerIcon(
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp)
                             )
                         }
@@ -819,6 +816,7 @@ private fun MobileFullPlayerPage(
             state = state,
             onSeek = actions.onSeek,
             modifier = Modifier.padding(top = 10.dp).then(controlModifier),
+            interactive = !isPreview,
         )
 
         val playButtonSize = if (isNarrow) 58.dp else 68.dp

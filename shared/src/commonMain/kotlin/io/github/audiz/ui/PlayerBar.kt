@@ -132,11 +132,9 @@ fun DesktopPlayerBar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (state.isThematicWave) {
-                                Icon(
-                                    imageVector = Icons.Filled.Waves,
-                                    contentDescription = "Моя Волна",
-                                    tint = primary,
+                            if (state.isWave) {
+                                WaveEqualizerIcon(
+                                    color = primary,
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
