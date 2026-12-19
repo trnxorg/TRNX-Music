@@ -54,6 +54,17 @@ object YamSyncDiffEngine {
         }
 
         fun replace(idx: Int, track: YamSyncTrack) {
+            val previous = tracks[idx]
+            if (previous == track) return
+            fun MutableMap<String, MutableList<Int>>.forget(key: String) {
+                val list = this[key] ?: return
+                list.remove(idx)
+                if (list.isEmpty()) remove(key)
+            }
+            byChecksum.forget(previous.checksum.lowercase())
+            byMatchKey.forget(previous.matchKey.lowercase())
+            byFileStem.forget(fileStemsByIdx[idx])
+            if (tokenIndexBuilt) tokensByIdx[idx].forEach { byToken.forget(it) }
             tracks[idx] = track
             val stem = fileStemOf(track)
             fileStemsByIdx[idx] = stem
