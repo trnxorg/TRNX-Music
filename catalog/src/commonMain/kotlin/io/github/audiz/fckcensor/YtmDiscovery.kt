@@ -133,13 +133,27 @@ object YtmDiscovery {
             YtmAlbum(id, title, textRuns(item["subtitle"] ?: flexCol(item, 1)).trim(), item.cover())
         }.distinctBy { it.browseId }
 
+    // A radio item can carry the duration in the subtitle instead of lengthText.
+    private val durationText = Regex("""(?:\d+:)?\d+:[0-5]\d""")
+    private fun radioDuration(item: JsonObject): Long {
+        val explicit = YtmCatalog.parseDuration(textRuns(item["lengthText"]))
+        if (explicit > 0) return explicit
+        for (field in listOf("longBylineText", "shortBylineText")) {
+            for (piece in textRuns(item[field]).split('•')) {
+                val value = piece.trim()
+                if (durationText.matches(value)) return YtmCatalog.parseDuration(value)
+            }
+        }
+        return 0
+    }
+
     internal fun radioTracks(root: JsonElement, seed: String): List<YtmTrack> =
         renderers(root, "playlistPanelVideoRenderer").mapNotNull { item ->
-            val id = item.value("videoId") ?: return@mapNotNull null
+            val id = item.value("videoId")?.trim() ?: return@mapNotNull null
             val title = textRuns(item["title"]).trim()
             if (id == seed || !video.matches(id) || title.isBlank() ||
                 item["unplayableText"] != null || item.value("isPlayable") == "false") return@mapNotNull null
-            val byline = item.child("longBylineText")
+            val byline = item.child("longBylineText") ?: item.child("shortBylineText")
             val links = (byline?.get("runs") as? JsonArray).orEmpty().mapNotNull link@{ run ->
                 val row = run as? JsonObject ?: return@link null
                 val key = row.child("navigationEndpoint")?.child("browseEndpoint")?.value("browseId")
@@ -147,9 +161,10 @@ object YtmDiscovery {
                 key to row.value("text").orEmpty()
             }
             val artist = links.firstOrNull { it.first.startsWith("UC") }
-            YtmTrack(id, title, textRuns(item["shortBylineText"]).ifBlank {
+            val artistName = textRuns(item["shortBylineText"]).substringBefore('•').trim().ifBlank {
                 artist?.second ?: textRuns(byline).substringBefore('•').trim()
-            }, artist?.first, YtmCatalog.parseDuration(textRuns(item["lengthText"])), item.cover(),
+            }
+            YtmTrack(id, title, artistName, artist?.first, radioDuration(item), item.cover(),
                 links.firstOrNull { it.first.startsWith("MPRE") }?.second)
         }.distinctBy { it.videoId }.take(50)
 }

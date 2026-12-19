@@ -5,6 +5,32 @@ import kotlin.test.*
 
 class YtmDiscoveryTest {
     @Test
+    fun radioHandlesDurationInSubtitleAndNestedArtwork() {
+        val item = """{"playlistPanelVideoRenderer":{
+            "videoId":" aB0123DEfg4 ","title":{"runs":[{"text":"Track"}]},
+            "shortBylineText":{"runs":[{"text":"Artist","navigationEndpoint":{"browseEndpoint":{"browseId":"UC42"}}},
+                {"text":" • "},{"text":"1:03:07"}]},
+            "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"large"}]}}}
+        }}"""
+        val song = YtmDiscovery.radioTracks(Json.parseToJsonElement(item), "").single()
+        assertEquals("aB0123DEfg4", song.videoId)
+        assertEquals("Artist", song.artistName)
+        assertEquals("UC42", song.artistBrowseId)
+        assertEquals(3787L, song.durationSec)
+        assertEquals("large", song.coverUrl)
+    }
+
+    @Test
+    fun radioExplicitDurationWinsAndMinutesInTitleAreIgnored() {
+        fun song(length: String) = YtmDiscovery.radioTracks(Json.parseToJsonElement("""
+            {"playlistPanelVideoRenderer":{"videoId":"0123456789A","title":{"simpleText":"12:34"},
+                "longBylineText":{"simpleText":"Artist • 3:14"},"lengthText":{"simpleText":"$length"}}}
+        """), "").single()
+        assertEquals(245L, song("4:05").durationSec)
+        assertEquals(194L, song("").durationSec)
+    }
+
+    @Test
     fun radioSkipsSeedDuplicatesAndUnavailableTracks() {
         fun row(id: String, extra: String = "") = """{"playlistPanelVideoRenderer":{
             "title":{"simpleText":"Song"},"videoId":"$id","shortBylineText":{"runs":[{"text":"Artist"}]},
