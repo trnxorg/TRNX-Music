@@ -24,21 +24,21 @@
     <td width="50%" align="center"><strong>Медиатека</strong></td>
   </tr>
   <tr>
-    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-player.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-player.png" alt="One More Time в полноэкранном плеере Handheld"></a></td>
-    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-home.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-home.png" alt="Четыре подборки на главной странице медиатеки"></a></td>
+    <td><a href="https://github.com/user-attachments/assets/78d6b2aa-68fe-4ac0-a8bb-947428525bea"><img src="https://github.com/user-attachments/assets/78d6b2aa-68fe-4ac0-a8bb-947428525bea" alt="One More Time в полноэкранном плеере Handheld"></a></td>
+    <td><a href="https://github.com/user-attachments/assets/983b3edc-20eb-4f31-9ebc-c6a6f3f2e7c1"><img src="https://github.com/user-attachments/assets/983b3edc-20eb-4f31-9ebc-c6a6f3f2e7c1" alt="Наша волна и четыре подборки на главной странице медиатеки"></a></td>
   </tr>
   <tr>
     <td align="center"><strong>Выбор источника</strong></td>
     <td align="center"><strong>Выбор трека из раздачи</strong></td>
   </tr>
   <tr>
-    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-sources.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-sources.png" alt="Список сервисов справа от строки поиска"></a></td>
+    <td><a href="https://github.com/user-attachments/assets/9b100bfe-a7bf-4f79-b843-6a0928384b9a"><img src="https://github.com/user-attachments/assets/9b100bfe-a7bf-4f79-b843-6a0928384b9a" alt="Список сервисов справа от строки поиска"></a></td>
     <td><a href="docs/screenshots/hammer/torrent-files.png"><img src="docs/screenshots/hammer/torrent-files.png" alt="В дискографии Daft Punk раскрыт альбом Human After All, для скачивания выбран трек Emotion.flac"></a></td>
   </tr>
 </table>
 
 <details>
-<summary>Ещё 10 скриншотов — подборки, поиск, настройки и торренты</summary>
+<summary>Ещё 12 скриншотов — подборки, поиск, настройки и торренты</summary>
 
 <table>
   <tr>
@@ -47,7 +47,15 @@
   </tr>
   <tr>
     <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-yt-mixes.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-yt-mixes.png" alt="Мой супермикс и персональные миксы YouTube Music"></a></td>
-    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-sc-mixes.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-sc-mixes.png" alt="В вашем вкусе, рекомендации по треку и персональные миксы SoundCloud"></a></td>
+    <td><a href="https://github.com/user-attachments/assets/5cdcb6a8-b3bd-4f1b-b5ef-2d135c39c986"><img src="https://github.com/user-attachments/assets/5cdcb6a8-b3bd-4f1b-b5ef-2d135c39c986" alt="В вашем вкусе, рекомендации по треку и персональные миксы SoundCloud"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Наша волна</strong></td>
+    <td align="center"><strong>Другие версии трека из Spotify</strong></td>
+  </tr>
+  <tr>
+    <td><a href="https://github.com/user-attachments/assets/b7bed221-aa59-45f5-89a7-d3d13c2b6010"><img src="https://github.com/user-attachments/assets/b7bed221-aa59-45f5-89a7-d3d13c2b6010" alt="Для меня, Открытия и Офлайн"></a></td>
+    <td><a href="https://github.com/user-attachments/assets/19696138-fe54-4aa1-b704-be773c15c339"><img src="https://github.com/user-attachments/assets/19696138-fe54-4aa1-b704-be773c15c339" alt="Записи One More Time в Яндекс Музыке и Deezer"></a></td>
   </tr>
   <tr>
     <td align="center"><strong>Deezer</strong></td>
@@ -55,7 +63,7 @@
   </tr>
   <tr>
     <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-deezer.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-deezer.png" alt="Get Lucky в поиске Deezer"></a></td>
-    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-spotify.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-spotify.png" alt="Around the World в результатах поиска Daft Punk с кнопками предыдущего и следующего трека"></a></td>
+    <td><a href="https://github.com/user-attachments/assets/168b0a68-4699-4d42-9944-220614f81ea0"><img src="https://github.com/user-attachments/assets/168b0a68-4699-4d42-9944-220614f81ea0" alt="Поиск Daft Punk в Spotify и кнопки выбора других версий"></a></td>
   </tr>
   <tr>
     <td align="center"><strong>YouTube Music</strong></td>
@@ -70,7 +78,7 @@
     <td align="center"><strong>Настройки геймпада</strong></td>
   </tr>
   <tr>
-    <td><a href="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-services.png"><img src="https://github.com/trnxorg/TRNX-Music/releases/download/v1.12.0/ui-services.png" alt="Список доступных источников с отключённым Spotify"></a></td>
+    <td><a href="https://github.com/user-attachments/assets/5c5b4596-f43d-49dc-864b-ab9a8be2619e"><img src="https://github.com/user-attachments/assets/5c5b4596-f43d-49dc-864b-ab9a8be2619e" alt="Выбор источников для поиска и подбора других версий"></a></td>
     <td><a href="docs/screenshots/hammer/controls.png"><img src="docs/screenshots/hammer/controls.png" alt="Подсказки, проверка кнопок и выбор раскладки Xbox или Nintendo"></a></td>
   </tr>
   <tr>
@@ -99,14 +107,21 @@
     <tr><td><strong>YouTube&nbsp;Music</strong></td><td>«Мой супермикс», радио по треку, плейлисты и релизы исполнителей.</td></tr>
     <tr><td><strong>YouTube</strong></td><td>Поиск видео по названию или ссылке и сохранение аудио.</td></tr>
     <tr><td><strong>SoundCloud</strong></td><td>«В вашем вкусе», персональные миксы и поиск полных треков.</td></tr>
-    <tr><td><strong>Spotify</strong></td><td>Поиск, воспроизведение и локальные лайки. По умолчанию выключен.</td></tr>
+    <tr><td><strong>Spotify</strong></td><td>Поиск, воспроизведение, другие версии треков и локальные лайки. По умолчанию выключен.</td></tr>
     <tr><td><strong>Торренты</strong></td><td>Поиск на открытых трекерах и RuTracker, выбор отдельных файлов из раздачи.</td></tr>
+    <tr><td><strong>На&nbsp;устройстве</strong></td><td>Поиск по названию трека, исполнителю, альбому и имени файла.</td></tr>
   </tbody>
 </table>
 
+«На устройстве» ищет в папке загрузок TRNX Music и в добавленных папках, включая вложенные. Чтобы подключить свою библиотеку на microSD, откройте «Папки и плейлисты → Добавить папку». Менять папку загрузок для этого не нужно.
+
 ### Рекомендации
 
-На главной странице медиатеки нажмите на карточку, чтобы запустить подборку. Для персональных рекомендаций нужен вход в соответствующий сервис.
+«Наша волна» подбирает музыку по лайкам и истории прослушиваний. В режиме «Для меня» знакомые треки чередуются с новыми. «Открытия» подбирают похожую музыку без избранного. «Офлайн» использует только музыку с устройства.
+
+Для подбора по текстовому запросу есть «ИИ-волна». По умолчанию она выключена. В разделе «Настройки → Настройки волны» можно добавить ключ своего провайдера или подключить Ollama. Выбранная модель получает запрос и сведения о музыкальных предпочтениях.
+
+Ниже — персональные подборки сервисов. Для каждой нужен вход в соответствующий аккаунт. Нажмите на карточку, чтобы запустить подборку.
 
 Удерживайте кнопку подтверждения или саму карточку. В Яндекс Музыке можно сменить тему волны, в YouTube Music и SoundCloud — выбрать другой микс. Приложение запомнит выбор. Доступные подборки зависят от аккаунта.
 
@@ -115,6 +130,8 @@
 TRNX Music автоматически читает страницу веб-плеера. [Правила Spotify](https://www.spotify.com/us/legal/user-guidelines/) запрещают такой доступ, есть риски блокировки аккаунта.
 
 Подписка Premium не требуется. TRNX Music использует встроенный веб-плеер Spotify. Устанавливать Spotify отдельно не нужно.
+
+В «Других версиях» можно найти ту же песню в других сервисах. Выбранная запись запустится отдельно. Скачивания из Spotify нет.
 
 [Как подключить Spotify и какие есть ограничения](docs/spotify.md)
 
@@ -144,7 +161,7 @@ TRNX Music автоматически читает страницу веб-пл�
 
 ## Другие версии и лайки
 
-- В плеере можно найти другую запись песни по кнопке «Другие версии». Приложение запоминает выбор для каждого трека. Автозамена работает по ID из включённых баз FckCensorData и YM Liberty.
+- В плеере можно найти другую запись песни по кнопке «Другие версии». Для Яндекс Музыки, Deezer, YouTube, YouTube Music и SoundCloud приложение запоминает выбор для каждого трека. Автозамена работает по ID из включённых баз FckCensorData и YM Liberty.
 - Сердечко добавляет трек в «Любимые». Лайки Яндекс Музыки синхронизируются с аккаунтом. Лайки из Deezer, YouTube, YouTube Music, SoundCloud и Spotify хранятся только на устройстве.
 - При отключении Spotify его треки скрываются из «Любимых». Включите сервис снова, чтобы их увидеть.
 - Треки Deezer, YouTube, YouTube Music и SoundCloud можно добавить в локальный плейлист. В плейлисты Яндекса попадают только записи из его каталога.
@@ -157,7 +174,7 @@ TRNX Music автоматически читает страницу веб-пл�
 
 По умолчанию треки сохраняются в папках по сервисам и исполнителям, например `Music/TRNX Music/SoundCloud/Daft Punk`. Для YouTube и YouTube Music предусмотрены отдельные папки. Если запись с тем же ID уже скачана, приложение использует её. Раздачи остаются в `Torrent`.
 
-В разделе «Загрузки» можно выбрать папку на microSD.
+В разделе «Загрузки» можно выбрать папку на microSD. Если включено автосохранение, его можно настроить так, чтобы трек сохранялся только после прослушивания 80% записи. Перемотка вперёд не учитывается.
 
 ## Установка
 
