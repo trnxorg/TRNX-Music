@@ -240,7 +240,7 @@ internal fun CollectionsShowcaseScreen(
                                 onToggle = { showAllNewReleases = !showAllNewReleases }
                             )
                         }
-                        items(visibleNewReleases, key = { "release_${it.id}" }) { release ->
+                        items(visibleNewReleases, key = { "release_${it.externalBrowseId ?: it.id}" }) { release ->
                             ShowcaseSquareCard(
                                 title = release.title,
                                 subtitle = buildReleaseSubtitle(release),
@@ -435,7 +435,8 @@ private fun buildReleaseSubtitle(release: NewReleaseAlbum): String? {
         else -> null
     }
     val yearLabel = release.year?.takeIf { it > 0 }?.toString()
-    return listOfNotNull(typeLabel, artistText, yearLabel)
+    val service = if (release.externalBrowseId != null) "YouTube Music" else null
+    return listOfNotNull(typeLabel, artistText, yearLabel, service)
         .joinToString(" · ")
         .takeIf { it.isNotBlank() }
 }

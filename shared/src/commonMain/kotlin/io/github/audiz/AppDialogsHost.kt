@@ -89,6 +89,7 @@ internal fun AppDialogsHost(
         fromRuTrackerSearch = trackerSettings,
         state = SettingsState(
             isRecordToDiskActive = searchViewModel.isRecordToDiskActive,
+            isRecordOnlyListenedActive = searchViewModel.isRecordOnlyListenedActive,
             selectedQuality = searchViewModel.selectedQuality,
             appTheme = searchViewModel.appTheme,
             accentColor = searchViewModel.accentColor,
@@ -153,6 +154,7 @@ internal fun AppDialogsHost(
             onResetFckMatchCache = searchViewModel::resetFckMatchCache,
             onServicesChanged = searchViewModel::onServicesChanged,
             onToggleRecordToDisk = { searchViewModel.toggleRecordToDisk(it) },
+            onToggleRecordOnlyListened = { searchViewModel.toggleRecordOnlyListened(it) },
             onSaveQuality = { searchViewModel.saveQuality(it) },
             onSaveTheme = { searchViewModel.saveTheme(it) },
             onSaveAccentColor = { searchViewModel.saveAccentColor(it) },

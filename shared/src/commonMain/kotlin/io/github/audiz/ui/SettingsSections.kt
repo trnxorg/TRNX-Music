@@ -165,27 +165,32 @@ private fun WaveLoopProtectionSettings(state: SettingsState, actions: SettingsAc
 
 @Composable
 private fun RecordToDiskSettings(state: SettingsState, actions: SettingsActions) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = "Сохранение треков на диск",
-                style = MaterialTheme.typography.labelLarge
-            )
-            Text(
-                text = "Автоматически сохранять воспроизводимые треки в постоянное хранилище",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth()) {
+        RecordingSwitch(
+            "Сохранение треков на диск", "Сохранять воспроизводимые треки в папку загрузок",
+            state.isRecordToDiskActive, actions.onToggleRecordToDisk,
+        )
+        if (state.isRecordToDiskActive) {
+            RecordingSwitch(
+                "Только после 80% прослушивания", "Перемотка вперёд не засчитывается",
+                state.isRecordOnlyListenedActive, actions.onToggleRecordOnlyListened,
             )
         }
-        Switch(
-            checked = state.isRecordToDiskActive,
-            onCheckedChange = { actions.onToggleRecordToDisk(it) },
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-        )
+    }
+}
+
+@Composable
+private fun RecordingSwitch(title: String, description: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = change)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

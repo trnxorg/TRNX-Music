@@ -451,7 +451,9 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         get() = settingsManager.isMobileUi
 
     val isRecordToDiskActive: Boolean get() = downloadManager.isRecordToDiskActive
+    val isRecordOnlyListenedActive: Boolean get() = downloadManager.isRecordOnlyListenedActive
     fun toggleRecordToDisk(active: Boolean = !isRecordToDiskActive) = downloadManager.toggleRecordToDisk(active)
+    fun toggleRecordOnlyListened(active: Boolean = !isRecordOnlyListenedActive) = downloadManager.toggleRecordOnlyListened(active)
 
     val isUiWatchdogActive: Boolean get() = settingsManager.isUiWatchdogEnabled
     fun toggleUiWatchdog(active: Boolean = !isUiWatchdogActive) = settingsManager.toggleUiWatchdog(active)
@@ -504,6 +506,8 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     fun saveProxySettings(settings: io.github.audiz.network.ProxySettings) {
         proxyTestJob?.cancel()
         settingsManager.saveProxySettings(settings)
+        io.github.audiz.fckcensor.ytmBackground.reset()
+        homeReleases.resetRetry()
     }
 
     fun testProxyConnection(settings: io.github.audiz.network.ProxySettings) {
@@ -835,17 +839,40 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         viewModelScope.launch { store.loadFromDisk() }
     }
 
+    private val waveCatalog = TrnxWaveCatalog({ currentAccessToken.isNotBlank() }, ::registerCatalogTracks)
+
+    private suspend fun waveLikes(): List<io.github.audiz.likes.LikedTrackEntry> {
+        recentPlaybackHistory.awaitLoaded()
+        return waveCatalog.likes(catalogLikedFullTracks, likedTrackIds.toSet(), settingsManager.musicStoragePath,
+            if (showingFavoriteTracks) loadedTracks.toList() else emptyList())
+    }
+
+    private fun waveHistory() = recentPlaybackHistory.toUniqueTracksNewestFirst().filter(waveCatalog::available)
+
+    internal val homeReleases = io.github.audiz.releases.YouTubeNewReleasesService()
+
+    internal suspend fun personalizedReleases(): List<io.github.audiz.models.NewReleaseAlbum> {
+        playlistManager.awaitHiddenStoreLoaded()
+        val likes = waveLikes()
+        val now = currentTimeMillis()
+        val artists = withContext(Dispatchers.Default) {
+            io.github.audiz.releases.HomeFreshTracksSelector.artists(
+                likes, waveHistory(), recentPlaybackHistory.artistImplicitScores(now), now,
+            )
+        }
+        return homeReleases.load(musicStoragePath, artists, playlistManager::isArtistHiddenFromRecommendations)
+    }
+
+    internal fun excludeFreshTrack(track: FullTrackInfo) =
+        playlistManager.isTrackOrArtistHidden(track) ||
+            aiFilterCoordinator.shouldSkipInWave(track) { likes.isLiked(track) }
+
     private val ourWaveEngine: io.github.audiz.wave.OurWaveEngine by lazy {
-        val catalog = TrnxWaveCatalog({ currentAccessToken.isNotBlank() }, ::registerCatalogTracks)
         io.github.audiz.wave.OurWaveEngine(
-            getLikes = {
-                recentPlaybackHistory.awaitLoaded()
-                catalog.likes(catalogLikedFullTracks, likedTrackIds.toSet(), settingsManager.musicStoragePath,
-                    if (showingFavoriteTracks) loadedTracks.toList() else emptyList())
-            },
-            getHistory = { recentPlaybackHistory.toUniqueTracksNewestFirst().filter(catalog::available) },
+            getLikes = ::waveLikes,
+            getHistory = ::waveHistory,
             getArtistScores = { recentPlaybackHistory.artistImplicitScores(it) },
-            radio = catalog::radio,
+            radio = waveCatalog::radio,
             getDownloadedTracks = {
                 if (SearchSource.LOCAL !in MusicServices.current) emptyList()
                 else withContext(DispatcherIO) { getCachedLocalTracks().filter { it.id.startsWith("local:") } }
@@ -986,7 +1013,7 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
         },
         waveBridge = waveManager,
         getSelectedQuality = { settingsManager.selectedQuality },
-        isRecordToDisk = { downloadManager.isRecordToDiskActive },
+        isRecordToDisk = { downloadManager.recordImmediately },
         onTrackSavedToDisk = { downloadManager.incrementDownloadVersion() },
         onPlaybackConfirmed = { trackId ->
             val info = playbackManager.findTrackInfo(trackId)?.takeIf { PlaybackQueueManager.isSameTrack(it, trackId) }
@@ -1040,7 +1067,11 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
                 playbackSessionManager.updateTrackMetadata(track)
             }
         }
-    ).also { it.trackLoudnessStore = trackLoudnessStore }
+    ).also {
+        it.trackLoudnessStore = trackLoudnessStore
+        it.saveAfterListening = { downloadManager.recordAfterListening }
+        it.saveListenedTrack = downloadManager::saveListenedTrack
+    }
 
     val playlistManager: PlaylistManager = PlaylistManager(
         scope = viewModelScope,
@@ -2746,6 +2777,15 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
     }
 
     /** Альбом YouTube Music: треки по browseId (маркер восстанавливается из реестра). */
+    internal fun openRelease(release: io.github.audiz.models.NewReleaseAlbum, origin: TracksListOrigin) {
+        val browseId = release.externalBrowseId
+        if (browseId != null) {
+            if (SearchSource.YOUTUBE_MUSIC in MusicServices.current) loadYtmAlbumTracks(browseId, release.title)
+        } else if (SearchSource.YANDEX in MusicServices.current) {
+            loadAlbumTracks(release.id, release.title, origin = origin)
+        }
+    }
+
     fun loadYtmAlbumTracks(browseId: String, albumTitle: String, showList: Boolean = true) {
         if (browseId.isBlank() || isLoading) return
         val navGen = deezerNavGeneration
@@ -3374,9 +3414,17 @@ class SearchViewModel(private val repository: MusicRepository = CatalogRepositor
      * Мгновенно запускает выбранный трек с главной, оставаясь на главной,
      * и параллельно загружает источник в активную очередь воспроизведения без открытия экрана списка.
      */
-    fun playHomeFreshTrack(track: FullTrackInfo, source: io.github.audiz.ui.HomeFreshSource) {
+    fun playHomeFreshTrack(
+        track: FullTrackInfo, source: io.github.audiz.ui.HomeFreshSource?, tracks: List<FullTrackInfo>,
+    ) {
         closeTrackListPreview()
         val active = trackListNavigation.active
+        if (source == null) {
+            registerCatalogTracks(tracks)
+            active.loadCustomTracks(tracks, "Свежие треки", openScreen = false)
+            playStandaloneTrack(track)
+            return
+        }
         val chart = source.chartId?.let { id -> editorialCharts.firstOrNull { it.chartId == id } }
         val expectedCacheKey = if (chart != null) {
             "chart_${chart.chartId.ifBlank { "russia" }}"

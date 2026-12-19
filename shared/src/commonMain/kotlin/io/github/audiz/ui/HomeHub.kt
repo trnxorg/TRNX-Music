@@ -86,7 +86,7 @@ internal data class HomeHubUiState(
     val homeFreshSourceKey: String?,
     val homeFreshSources: List<HomeFreshSource>,
     val editorialCharts: List<ChartCollection>,
-    val editorialNewReleases: List<NewReleaseAlbum>,
+    val releaseFeed: HomeReleaseFeed,
     val lastSession: LastPlaybackSession?,
     val isHomeRowCoversEnabled: Boolean,
     val isHomeRowCoversPinned: Boolean,
@@ -119,9 +119,9 @@ internal data class HomeHubActions(
     val onResumeLastSession: (LastPlaybackSession) -> Unit,
     val onLoadChart: (ChartCollection) -> Unit,
     val onLoadPlaylist: (PlaylistInfo) -> Unit,
-    val onLoadAlbumTracks: (albumId: Long, title: String) -> Unit,
+    val onOpenRelease: (NewReleaseAlbum) -> Unit,
     val onTogglePlayPause: () -> Unit,
-    val onPlayHomeFreshTrack: (FullTrackInfo, HomeFreshSource) -> Unit,
+    val onPlayHomeFreshTrack: (FullTrackInfo, HomeFreshSource?, List<FullTrackInfo>) -> Unit,
     val onAddToUpNext: (FullTrackInfo) -> Unit,
     val onLoadDownloadedTracksPlaylist: () -> Unit,
     val onLoadLikesPlaylist: () -> Unit,
@@ -159,7 +159,7 @@ internal fun HomeHub(
     val lastMix = HomeMix.fromKey(lastSession?.uuid)
     val hasContinue = lastSession != null && lastSession.type != LastPlaybackType.WAVE && !state.playerIsPlaying &&
         (lastMix == null || lastMix.source in MusicServices.enabled)
-    val hasNewReleases = state.editorialNewReleases.any { !it.coverUri.isNullOrBlank() }
+    val hasNewReleases = state.releaseFeed.releases.any { !it.coverUri.isNullOrBlank() }
     val hasLocalLibrary = state.localPlaylists.isNotEmpty() || state.customMediaSources.isNotEmpty() ||
         isPlatformPickerSupported
 
@@ -168,7 +168,7 @@ internal fun HomeHub(
     val sections = layout.visibleSections.filter {
         when (it) {
             HomeSection.WAVE -> cards.isNotEmpty() || SearchSource.LOCAL in enabled
-            HomeSection.NEW_RELEASES -> hasNewReleases && SearchSource.YANDEX in enabled
+            HomeSection.NEW_RELEASES -> hasNewReleases
             HomeSection.SOUNDCLOUD -> SearchSource.SOUNDCLOUD in enabled
             HomeSection.FRESH_TRACKS -> freshTracks != null
             HomeSection.CONTINUE -> hasContinue
@@ -227,8 +227,8 @@ internal fun HomeHub(
                                 HomeSection.WAVE -> waveGrid(cards, positionModifier)
                                 HomeSection.SOUNDCLOUD -> cloudShelf(positionModifier)
                                 HomeSection.NEW_RELEASES -> HomeNewReleasesShelf(
-                                    editorialNewReleases = state.editorialNewReleases,
-                                    onOpenAlbum = actions.onLoadAlbumTracks,
+                                    editorialNewReleases = state.releaseFeed.releases,
+                                    onOpenAlbum = actions.onOpenRelease,
                                     onOpenAll = onOpenCollections,
                                     modifier = positionModifier,
                                 )
@@ -289,7 +289,7 @@ internal fun HomeHub(
     }
 }
 
-private class HomeFreshTracks(val source: HomeFreshSource, val tracks: List<FullTrackInfo>)
+private class HomeFreshTracks(val source: HomeFreshSource?, val tracks: List<FullTrackInfo>)
 
 @Composable
 private fun rememberHomeFreshTracks(
@@ -297,8 +297,12 @@ private fun rememberHomeFreshTracks(
     fetchPlaylistTracks: suspend (uuid: String?, uid: Long, kind: Long, limit: Int) -> List<FullTrackInfo>,
     enabled: Boolean,
 ): HomeFreshTracks? {
-    val key = state.homeFreshSourceKey.takeIf { enabled }
-    val source = key?.let { k -> state.homeFreshSources.firstOrNull { it.key == k } }
+    if (!enabled) return null
+    val key = state.homeFreshSourceKey ?: return state.releaseFeed.tracks.takeIf { it.isNotEmpty() }?.let {
+        HomeFreshTracks(null, it)
+    }
+    if (SearchSource.YANDEX !in MusicServices.current) return null
+    val source = state.homeFreshSources.firstOrNull { it.key == key }
     val chart = source?.chartId?.let { id -> state.editorialCharts.firstOrNull { it.chartId == id } }
     val result by produceState<List<FullTrackInfo>?>(initialValue = null, source?.key, chart?.tracks?.size) {
         if (source == null) {
@@ -330,22 +334,33 @@ private fun HomeFreshTracksSection(
     modifier: Modifier = Modifier,
 ) {
     val source = fresh.source
-    fun open() {
-        val chart = source.chartId?.let { id -> state.editorialCharts.firstOrNull { it.chartId == id } }
-        if (chart != null) {
-            actions.onLoadChart(chart)
-        } else {
-            actions.onLoadPlaylist(source.toPlaylistInfo())
-        }
-    }
     Column(modifier = modifier) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = ::open)
-                .pointerHoverIcon(PointerIcon.Hand)
-        ) {
-            HomeSectionHeading("Свежие треки · ${source.title}")
+        if (source != null) {
+            Box(
+                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button) {
+                        val chart = source.chartId?.let { id -> state.editorialCharts.firstOrNull { it.chartId == id } }
+                        if (chart != null) actions.onLoadChart(chart) else actions.onLoadPlaylist(source.toPlaylistInfo())
+                    }.pointerHoverIcon(PointerIcon.Hand)
+            ) {
+                HomeSectionHeading("Свежие треки · ${source.title}")
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { HomeSectionHeading("Свежие треки") }
+                state.releaseFeed.shuffle?.let { shuffle ->
+                    Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClick = shuffle),
+                        contentAlignment = Alignment.Center) {
+                        ShadowedIcon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Другие треки",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            shadow = LocalHeroTextShadow.current,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
         }
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val narrow = maxWidth < 360.dp
@@ -367,7 +382,7 @@ private fun HomeFreshTracksSection(
                             narrow = narrow,
                             onActivate = {
                                 if (isActive) actions.onTogglePlayPause()
-                                else actions.onPlayHomeFreshTrack(track, source)
+                                else actions.onPlayHomeFreshTrack(track, source, fresh.tracks)
                             },
                             onAddToPlaylist = onAddToPlaylist?.let { add -> { add(track) } },
                             onQueue = { actions.onAddToUpNext(track) },
@@ -384,14 +399,14 @@ private fun HomeFreshTracksSection(
 @Composable
 private fun HomeNewReleasesShelf(
     editorialNewReleases: List<NewReleaseAlbum>,
-    onOpenAlbum: (albumId: Long, title: String) -> Unit,
+    onOpenAlbum: (NewReleaseAlbum) -> Unit,
     onOpenAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     var shuffleSeed by remember { mutableIntStateOf(0) }
 
-    val candidates = remember(editorialNewReleases.size) {
+    val candidates = remember(editorialNewReleases) {
         val withCovers = editorialNewReleases.filter { !it.coverUri.isNullOrBlank() }
         val topPool = withCovers.take(15)
         if (topPool.size >= 3) topPool else withCovers
@@ -465,13 +480,14 @@ private fun HomeNewReleasesShelf(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 visibleReleases.forEach { release ->
-                    key(release.id) {
+                    key(release.externalBrowseId ?: release.id) {
                         HomeReleaseMiniCard(
                             title = release.title,
                             artistLine = release.artists.joinToString(", ").ifBlank { null },
                             coverUri = release.coverUri,
                             compactCoverHeight = isWide,
-                            onClick = { onOpenAlbum(release.id, release.title) },
+                            onClick = { onOpenAlbum(release) },
+                            youtube = release.externalBrowseId != null,
                             modifier = Modifier.weight(1f),
                         )
                     }

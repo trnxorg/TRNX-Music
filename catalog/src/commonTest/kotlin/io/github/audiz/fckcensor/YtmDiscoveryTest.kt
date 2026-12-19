@@ -54,4 +54,52 @@ class YtmDiscoveryTest {
         assertEquals(listOf("VL123","VL456"), YtmDiscovery.collections(root, true).map { it.browseId })
         assertEquals("MPREb_42", YtmDiscovery.collections(root, false).single().browseId)
     }
+
+    @Test
+    fun artistReleasesUseAlbumIdsRealYearsAndLastThumbnail() {
+        fun card(id: String, title: String, sub: String) = """{"musicTwoRowItemRenderer":{
+          "navigationEndpoint":{"browseEndpoint":{"browseId":"$id"}},"title":{"simpleText":"$title"},
+          "subtitle":{"runs":[{"text":"$sub"}]},"thumbnailRenderer":{"musicThumbnailRenderer":{
+          "thumbnail":{"thumbnails":[{"url":"tiny"},{"url":"cover"}]}}}}}"""
+        val cards = listOf(
+            card("MPREb_42", "Song", "Сингл • 2026"), card("MPREb_42", "Song", "Сингл • 2026"),
+            card("MPREold", "Back catalogue", "Album • 2024"), card("MPREnew", "2026", "EP"),
+            card("UCabc", "Other", "Artist"), card("UCseed", "Seed", "Artist"),
+            card("VLpl", "Playlist", "2026"),
+        )
+        val page = Json.parseToJsonElement(cards.joinToString(",", "[", "]"))
+        val result = YtmDiscovery.artistReleases(page, "UCseed", "Seed", 2026)
+        assertEquals("MPREb_42", result.releases.single().externalBrowseId)
+        assertEquals("cover", result.releases.single().coverUri)
+        assertEquals("single", result.releases.single().type)
+        assertEquals(listOf("Other" to "UCabc"), result.similarArtists)
+    }
+
+    @Test
+    fun similarLookingArtistIsNotSubstituted() {
+        val wrong = YtmCatalog.YtmArtist("UCfirst", "Daft Punk Tribute", null)
+        val correct = YtmCatalog.YtmArtist("UCsecond", "Daft Punk", null)
+        assertNull(YtmDiscovery.matchingArtist("Daft Punk", listOf(wrong)))
+        assertEquals("UCsecond", YtmDiscovery.matchingArtist("DAFT PUNK", listOf(wrong, correct)))
+    }
+
+    @Test
+    fun backgroundFailuresDoNotPoisonAnotherRouteOrSuccessfulManualRetry() {
+        var now = 0L
+        val gate = YtmBackgroundGate { now }
+        gate.report(0, 403)
+        gate.report(0, 0)
+        assertTrue(gate.available)
+        gate.report(0, 503)
+        assertFalse(gate.available)
+        now += 60_000L
+        assertTrue(gate.available)
+        gate.report(0, 429)
+        assertFalse(gate.available)
+        gate.report(0, 200)
+        assertTrue(gate.available)
+        gate.reset()
+        gate.report(0, 429)
+        assertTrue(gate.available)
+    }
 }

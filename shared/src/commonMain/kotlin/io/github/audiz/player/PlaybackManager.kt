@@ -70,6 +70,15 @@ class PlaybackManager(
     private var confirmedListenedMs: Long = 0L
     private var lastListenTickMs: Long = 0L
     private var confirmedPlayDurationMs: Long = 0L
+    internal var saveListenedTrack: ((String, String, String, Long) -> Unit)? = null
+    internal var saveAfterListening: () -> Boolean = { false }
+    private val listenSave = ListenSaveGate()
+
+    private fun checkListenedSave(id: String, listened: Long, total: Long) {
+        if (trackId != id || currentPlayingFilePath != null || !saveAfterListening()) return
+        if (!listenSave.claim(id, listened, total)) return
+        saveListenedTrack?.invoke(id, trackTitle, artistName, total)
+    }
 
     fun currentTrackListenedMs(): Long {
         if (confirmedPlayTrackId == null || confirmedPlayTrackId != trackId) return 0L
@@ -83,6 +92,7 @@ class PlaybackManager(
         val finishedId = confirmedPlayTrackId ?: return
         val listened = if (trackId == finishedId) currentTrackListenedMs() else confirmedListenedMs
         val total = if (confirmedPlayDurationMs > 0L || trackId != finishedId) confirmedPlayDurationMs else durationMs
+        checkListenedSave(finishedId, listened, total)
         confirmedPlayTrackId = null
         confirmedListenedMs = 0L
         lastListenTickMs = 0L
@@ -421,6 +431,7 @@ class PlaybackManager(
                         }
                         val now = currentTimeMillis()
                         confirmedPlayTrackId = startedId
+                        listenSave.start(startedId)
                         confirmedListenedMs = 0L
                         lastListenTickMs = now
                         confirmedPlayDurationMs = durationMs
@@ -537,6 +548,9 @@ class PlaybackManager(
         val current = trackId ?: return
         if (trackTitle.isBlank() || !YtmFallback.scopeAffects(key, current)) return
         preloader.clearAudio()
+        // Selection has already changed. Time from the previous recording cannot count towards its replacement.
+        listenSave.cancel()
+        flushPlaybackOutcome(completed = false)
         streamLoudnessDbCache.remove(current)
         YtmFallback.invalidate(current, keepVideo = value)
         playTrack(
@@ -957,7 +971,7 @@ class PlaybackManager(
         queueSelection: Boolean = false,
         resumePositionMs: Long = 0L,
     ) {
-        if (confirmedPlayTrackId != null && confirmedPlayTrackId != targetTrackId) {
+        if (confirmedPlayTrackId != null && (confirmedPlayTrackId != targetTrackId || isManualSelection)) {
             flushPlaybackOutcome(completed = false)
         }
         // FckCensor: регистрируем контекст для YTM-фолбэка
@@ -1371,6 +1385,7 @@ class PlaybackManager(
             while (true) {
                 delay(250)
                 val isAudioPlaying = audioPlayer.isPlaying()
+                if (!isAudioPlaying || isPaused || isSeeking) lastListenTickMs = 0L
                 // Переходное окно: слышно ещё ПРЕДЫДУЩИЙ трек (новый готовится),
                 // поэтому позиция/длительность плеера относятся не к этому треку.
                 val startConfirmed = playbackStartConfirmedTrackId != null &&
@@ -1414,6 +1429,7 @@ class PlaybackManager(
                         }
                         lastListenTickMs = nowTick
                         if (totalDur > confirmedPlayDurationMs) confirmedPlayDurationMs = totalDur
+                        confirmedPlayTrackId?.let { checkListenedSave(it, confirmedListenedMs, confirmedPlayDurationMs) }
                     }
                     val playedSinceStartMs = currentTimeMillis() - trackStartSystemTime
 
@@ -1617,6 +1633,9 @@ class PlaybackManager(
             // трек (например, поздний EOF предыдущего трека, пришедший после
             // автоперехода) — повторный переход выполнять нельзя.
             if (prevId == null || trackId != prevId) return@launch
+            if (isNaturalCompletion && prevId == confirmedPlayTrackId) {
+                checkListenedSave(prevId, currentTrackListenedMs(), confirmedPlayDurationMs)
+            }
 
             acquirePlaybackWakeLock()
 

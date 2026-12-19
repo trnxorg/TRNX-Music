@@ -31,6 +31,7 @@ class FfmpegAudioPumpBackend(
         val id: Long,
         @Volatile var seekPosMs: Long = 0L,
         @Volatile var lineStartMicrosecondPosition: Long = 0L,
+        @Volatile var hasWrittenAudio: Boolean = false,
         @Volatile var proc: Process? = null,
         @Volatile var thread: Thread? = null,
         @Volatile var isEofReached: Boolean = false,
@@ -272,9 +273,9 @@ class FfmpegAudioPumpBackend(
         chunk: ByteArray,
         runEqualizerAndViz: Boolean,
         trackGain: Float = 1f,
-    ) {
+    ): Boolean {
         val alignedSize = chunk.size - (chunk.size % 4)
-        if (alignedSize <= 0) return
+        if (alignedSize <= 0) return false
         if (runEqualizerAndViz) {
             if (EqualizerEngine.isEnabled) {
                 EqualizerEngine.processPcm(chunk, alignedSize)
@@ -283,7 +284,7 @@ class FfmpegAudioPumpBackend(
         }
         val totalGain = (volumeToGain(currentVolume) * trackGain).coerceIn(0f, 3.0f)
         PcmGainProcessor.applyGainDirect(chunk, alignedSize, totalGain)
-        line.write(chunk, 0, alignedSize)
+        return line.write(chunk, 0, alignedSize) > 0
     }
 
     private fun audioPumpLoop() {
@@ -329,7 +330,7 @@ class FfmpegAudioPumpBackend(
             }
 
             if (active != null && fading != null && !fading.isClosed &&
-                active.lineStartMicrosecondPosition == 0L && active.pcmQueue.size < 6 && !active.isEofReached) {
+                !active.hasWrittenAudio && active.pcmQueue.size < 6 && !active.isEofReached) {
                 val fadingChunk = fading.pcmQueue.poll(20, TimeUnit.MILLISECONDS)
                 if (fadingChunk != null) {
                     writeAlignedChunk(line, fadingChunk, runEqualizerAndViz = true, trackGain = fading.trackGain)
@@ -343,7 +344,7 @@ class FfmpegAudioPumpBackend(
             val activeChunk = active?.pcmQueue?.poll()
 
             if (active != null && activeChunk != null) {
-                if (active.lineStartMicrosecondPosition == 0L) {
+                if (!active.hasWrittenAudio) {
                     active.lineStartMicrosecondPosition = line.microsecondPosition
                     if (active.crossfadeDurationMs > 0L) {
                         val nowNano = System.nanoTime()
@@ -390,12 +391,13 @@ class FfmpegAudioPumpBackend(
                     fadingSession = null
                 }
 
-                writeAlignedChunk(
+                val written = writeAlignedChunk(
                     line = line,
                     chunk = activeChunk,
                     runEqualizerAndViz = active.id == currentSessionId,
                     trackGain = activeChunkTrackGain,
                 )
+                if (written) active.hasWrittenAudio = true
 
                 if (active.id == currentSessionId) {
                     val elapsedMs = (line.microsecondPosition - active.lineStartMicrosecondPosition) / 1000L
@@ -414,16 +416,23 @@ class FfmpegAudioPumpBackend(
 
             } else if (active != null && active.isEofReached && active.pcmQueue.isEmpty()) {
                 val finishedSessionId = active.id
+                val hadPlayedAudio = active.hasWrittenAudio
                 active.close()
                 activeSession = null
                 isPlayingState = false
-                currentPositionMs = durationMs
+                if (hadPlayedAudio) {
+                    currentPositionMs = durationMs
+                }
                 if (fadingSession == null) {
                     try { line.drain() } catch (_: Exception) {}
                 }
                 if (finishedSessionId == currentSessionId) {
                     try {
-                        callback.onCompletion(finishedSessionId)
+                        if (hadPlayedAudio) {
+                            callback.onCompletion(finishedSessionId)
+                        } else {
+                            callback.onError(finishedSessionId, "Не удалось загрузить аудиопоток", canFallback = false)
+                        }
                     } catch (_: Exception) {}
                 }
             } else if (fading != null && !fading.isClosed) {
@@ -513,7 +522,7 @@ class FfmpegAudioPumpBackend(
         val line = javaSoundLine
         if (session != null && line != null && line.isOpen) {
             val startPos = session.lineStartMicrosecondPosition
-            if (startPos > 0L) {
+            if (session.hasWrittenAudio) {
                 val elapsedMs = (line.microsecondPosition - startPos) / 1000L
                 val pos = (session.seekPosMs + elapsedMs).coerceAtLeast(0L)
                 currentPositionMs = pos

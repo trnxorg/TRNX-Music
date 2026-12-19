@@ -262,43 +262,48 @@ object YtmCatalog {
     private fun endpointOf(url: String): String =
         url.substringAfter("youtubei/v1/", url).substringBefore('?').take(48)
 
-    private suspend fun post(url: String, body: String, ctx: ClientCtx): String? = try {
-        val token = if (ctx.supportsAuth) tokenProvider?.invoke()?.takeIf { it.isNotBlank() } else null
-        val cookie = if (ctx.supportsAuth) cookieProvider?.invoke()?.takeIf { it.isNotBlank() } else null
-        val resp: HttpResponse = client.post(url) {
-            header("User-Agent", ctx.ua)
-            header("X-YouTube-Client-Name", ctx.numericId.toString())
-            header("X-YouTube-Client-Version", ctx.version)
-            header("Accept", "application/json")
-            ctx.thirdPartyEmbedUrl?.let { header("Referer", it) }
-            if (token != null) {
-                // OAuth-токен (device flow): Innertube принимает Bearer.
-                header("Authorization", "Bearer $token")
-                if (cookie != null) header("Cookie", cookie)
-                header("X-Origin", ORIGIN)
-            } else if (cookie != null) {
-                header("Cookie", cookie)
-                sapisidFrom(cookie)?.let { sap ->
-                    val t = currentTimeMillis() / 1000L
-                    header("Authorization", "SAPISIDHASH ${t}_${sapisidHash(sap, t, ORIGIN)}")
+    private suspend fun post(url: String, body: String, ctx: ClientCtx): String? {
+        val generation = ytmBackground.generation
+        return try {
+            val token = if (ctx.supportsAuth) tokenProvider?.invoke()?.takeIf { it.isNotBlank() } else null
+            val cookie = if (ctx.supportsAuth) cookieProvider?.invoke()?.takeIf { it.isNotBlank() } else null
+            val resp: HttpResponse = client.post(url) {
+                header("User-Agent", ctx.ua)
+                header("X-YouTube-Client-Name", ctx.numericId.toString())
+                header("X-YouTube-Client-Version", ctx.version)
+                header("Accept", "application/json")
+                ctx.thirdPartyEmbedUrl?.let { header("Referer", it) }
+                if (token != null) {
+                    // OAuth-токен (device flow): Innertube принимает Bearer.
+                    header("Authorization", "Bearer $token")
+                    if (cookie != null) header("Cookie", cookie)
+                    header("X-Origin", ORIGIN)
+                } else if (cookie != null) {
+                    header("Cookie", cookie)
+                    sapisidFrom(cookie)?.let { sap ->
+                        val t = currentTimeMillis() / 1000L
+                        header("Authorization", "SAPISIDHASH ${t}_${sapisidHash(sap, t, ORIGIN)}")
+                    }
+                    header("X-Origin", ORIGIN)
                 }
-                header("X-Origin", ORIGIN)
+                contentType(ContentType.Application.Json)
+                setBody(body)
             }
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        if (resp.status.value in 200..299) {
-            resp.bodyAsText()
-        } else {
-            lastError = "${endpointOf(url)}: HTTP ${resp.status.value}"
-            CoreLogger.d("YtmCatalog", "POST ${endpointOf(url)} → HTTP ${resp.status.value}")
+            if (ctx == WEB_REMIX) ytmBackground.report(generation, resp.status.value)
+            if (resp.status.value in 200..299) {
+                resp.bodyAsText()
+            } else {
+                lastError = "${endpointOf(url)}: HTTP ${resp.status.value}"
+                CoreLogger.d("YtmCatalog", "POST ${endpointOf(url)} → HTTP ${resp.status.value}")
+                null
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (ctx == WEB_REMIX) ytmBackground.report(generation, 0)
+            lastError = "${endpointOf(url)}: ${e::class.simpleName}: ${e.message}"
+            CoreLogger.d("YtmCatalog", "POST ${endpointOf(url)} → ${e::class.simpleName}: ${e.message}")
             null
         }
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        lastError = "${endpointOf(url)}: ${e::class.simpleName}: ${e.message}"
-        CoreLogger.d("YtmCatalog", "POST ${endpointOf(url)} → ${e::class.simpleName}: ${e.message}")
-        null
     }
 
     // ---- парсинг карточек ----

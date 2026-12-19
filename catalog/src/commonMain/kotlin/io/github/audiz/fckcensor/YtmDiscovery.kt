@@ -4,6 +4,8 @@ import io.github.audiz.fckcensor.YtmCatalog.YtmAlbum
 import io.github.audiz.fckcensor.YtmCatalog.YtmTrack
 import io.github.audiz.fckcensor.YtmCatalog.flexCol
 import io.github.audiz.fckcensor.YtmCatalog.textRuns
+import io.github.audiz.models.NewReleaseAlbum
+import io.github.audiz.models.YouTubeArtistReleasesResult
 import kotlinx.serialization.json.*
 
 // Based on the radio and catalogue navigation in YamSync's YouTubeMusicClient.
@@ -30,6 +32,52 @@ object YtmDiscovery {
             put("browseId", artistId ?: "FEmusic_new_releases_albums")
         }) ?: return emptyList()
         return collections(root, playlists = false).take(60)
+    }
+
+    private val artistIdPattern = Regex("UC[A-Za-z0-9_-]+")
+    private val releaseYear = Regex("""\b(?:19|20)\d{2}\b""")
+
+    internal fun matchingArtist(name: String, candidates: List<YtmCatalog.YtmArtist>): String? {
+        val normalized = name.trim().takeIf { it.isNotBlank() } ?: return null
+        return candidates.firstOrNull {
+            artistIdPattern.matches(it.browseId) && it.name.trim().equals(normalized, ignoreCase = true)
+        }?.browseId
+    }
+
+    suspend fun artistId(name: String): String? =
+        matchingArtist(name, YtmCatalog.searchArtists(name, limit = 5))
+
+    suspend fun recentReleases(id: String, name: String, year: Int): YouTubeArtistReleasesResult? {
+        if (!artistIdPattern.matches(id)) return null
+        val root = YtmCatalog.discoveryRequest("browse", buildJsonObject { put("browseId", id) }) ?: return null
+        return artistReleases(root, id, name, year)
+    }
+
+    /** Reuse one artist page for both releases and related artists, without another search. */
+    internal fun artistReleases(root: JsonElement, id: String, name: String, year: Int): YouTubeArtistReleasesResult {
+        val albums = collections(root, playlists = false).mapNotNull { item ->
+            val subtitle = item.artistName.orEmpty()
+            val released = releaseYear.findAll(subtitle).lastOrNull()?.value?.toIntOrNull() ?: return@mapNotNull null
+            if (released !in (year - 1)..year || item.coverUrl.isNullOrBlank()) return@mapNotNull null
+            val type = when {
+                subtitle.contains("single", true) || subtitle.contains("сингл", true) -> "single"
+                subtitle.contains("EP", true) || subtitle.contains("мини-альбом", true) -> "ep"
+                else -> "album"
+            }
+            NewReleaseAlbum(
+                id = -kotlin.math.abs(item.browseId.hashCode().toLong()).coerceAtLeast(1L),
+                title = item.title, artists = listOf(name), year = released, type = type,
+                coverUri = item.coverUrl, externalBrowseId = item.browseId,
+            )
+        }
+        val related = renderers(root, "musicTwoRowItemRenderer").mapNotNull { item ->
+            val channel = item.child("navigationEndpoint")?.child("browseEndpoint")?.value("browseId")
+                ?: return@mapNotNull null
+            if (channel == id || !artistIdPattern.matches(channel)) return@mapNotNull null
+            val artist = textRuns(item["title"]).trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            artist to channel
+        }.distinctBy { it.second }.take(8)
+        return YouTubeArtistReleasesResult(id, name, albums, related)
     }
 
     suspend fun radio(id: String): List<YtmTrack> {

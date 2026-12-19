@@ -419,7 +419,15 @@ data class NewReleaseAlbum(
     val coverUri: String? = null,
     val year: Int? = null,
     val trackCount: Int = 0,
-    val type: String? = null
+    val type: String? = null,
+    val externalBrowseId: String? = null,
+)
+
+data class YouTubeArtistReleasesResult(
+    val artistBrowseId: String,
+    val artistName: String,
+    val releases: List<NewReleaseAlbum> = emptyList(),
+    val similarArtists: List<Pair<String, String>> = emptyList(),
 )
 
 @Serializable

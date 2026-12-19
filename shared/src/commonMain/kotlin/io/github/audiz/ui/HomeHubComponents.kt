@@ -177,6 +177,7 @@ internal fun HomeReleaseMiniCard(
     compactCoverHeight: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    youtube: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val cover = rememberCoverBitmap(coverUri, size = 200)
@@ -212,6 +213,23 @@ internal fun HomeReleaseMiniCard(
                         contentDescription = null,
                         tint = colors.onSurfaceVariant,
                         modifier = Modifier.size(24.dp),
+                    )
+                }
+                if (youtube) {
+                    Text(
+                        text = "YT",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            lineHeight = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }
             }

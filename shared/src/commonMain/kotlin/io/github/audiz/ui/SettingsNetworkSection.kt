@@ -84,6 +84,9 @@ internal fun ProxyNetworkSettings(state: SettingsState, actions: SettingsActions
                 enabled = checked
                 if (!checked) {
                     actions.onSaveProxySettings(saved.copy(enabled = false))
+                } else if (isPortValid) {
+                    val draft = buildDraft().copy(enabled = true)
+                    if (draft.isConfigured) actions.onSaveProxySettings(draft)
                 }
             },
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),

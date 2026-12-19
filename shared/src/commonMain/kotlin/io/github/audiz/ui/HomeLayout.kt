@@ -8,11 +8,11 @@ import io.github.audiz.models.PlaylistInfo
 enum class HomeSection(val key: String, val title: String, val description: String) {
     WAVE("wave", "Рекомендации", "Моя волна и подборки подключённых сервисов"),
     QUICK_ACCESS("quick", "Быстрый доступ", "Скачанное, Любимые, Подборки и чарты"),
-    FRESH_TRACKS("fresh", "Свежие треки", "Первые три трека из выбранного плейлиста"),
+    FRESH_TRACKS("fresh", "Свежие треки", "Новинки или треки выбранного плейлиста"),
     LIBRARY("library", "Медиатека, История, Устройства", "Дополнительные разделы"),
     CONTINUE("continue", "Продолжить", "Возврат к последнему плейлисту"),
     LOCAL_LIBRARY("local", "Папки и плейлисты", "Локальные папки и плейлисты"),
-    NEW_RELEASES("releases", "Новые релизы", "Свежие альбомы Яндекс Музыки"),
+    NEW_RELEASES("releases", "Новые релизы", "Альбомы и синглы Яндекса и YouTube Music"),
     SOUNDCLOUD("drops", "Подборки SoundCloud", "Weekly Wave и Daily Drops");
 
     companion object {

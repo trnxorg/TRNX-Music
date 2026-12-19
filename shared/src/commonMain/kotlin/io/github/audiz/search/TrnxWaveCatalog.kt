@@ -44,7 +44,8 @@ internal class TrnxWaveCatalog(
     }
 
     suspend fun radio(seed: FullTrackInfo): WaveRadio? {
-        if (SearchSource.YOUTUBE_MUSIC !in MusicServices.current || !available(seed)) return null
+        if (SearchSource.YOUTUBE_MUSIC !in MusicServices.current || !available(seed) ||
+            !io.github.audiz.fckcensor.ytmBackground.available) return null
         val radio = withContext(DispatcherIO) {
             val videoId = YtmCatalog.videoIdOf(seed.id) ?: run {
                 val artist = seed.artists.firstOrNull()?.name?.trim().orEmpty()

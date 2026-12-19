@@ -560,12 +560,13 @@ fun App() {
                                 exit = shrinkVertically() + fadeOut()
                             ) {
                                 Column(Modifier.padding(top = if (nav.showCollections) 4.dp else 12.dp)) {
+                                    val feed = io.github.audiz.ui.rememberHomeReleaseFeed(searchViewModel, nav.showCollections)
                                     if (nav.showCollections) {
                                         CollectionsShowcaseScreen(
                                             personalPlaylists = searchViewModel.personalPlaylists,
                                             charts = searchViewModel.editorialCharts,
                                             editorialPlaylists = searchViewModel.editorialPlaylists,
-                                            newReleases = searchViewModel.editorialNewReleases,
+                                            newReleases = feed.releases,
                                             isLoading = searchViewModel.isPersonalPlaylistsLoading || searchViewModel.isEditorialShowcaseLoading,
                                             gridState = collectionsGridState,
                                             onBack = { nav.showCollections = false },
@@ -587,7 +588,7 @@ fun App() {
                                                 searchViewModel.loadPlaylist(playlist, origin = TracksListOrigin.COLLECTIONS)
                                             },
                                             onSelectRelease = { release ->
-                                                searchViewModel.loadAlbumTracks(release.id, release.title, origin = TracksListOrigin.COLLECTIONS)
+                                                searchViewModel.openRelease(release, TracksListOrigin.COLLECTIONS)
                                             },
                                         )
                                     } else {
@@ -611,7 +612,7 @@ fun App() {
                                                 homeFreshSourceKey = searchViewModel.homeFreshSourceKey,
                                                 homeFreshSources = homeFreshSources,
                                                 editorialCharts = searchViewModel.editorialCharts,
-                                                editorialNewReleases = searchViewModel.editorialNewReleases,
+                                                releaseFeed = feed,
                                                 lastSession = searchViewModel.playbackSessionManager.currentSession,
                                                 isHomeRowCoversEnabled = searchViewModel.isHomeRowCoversEnabled,
                                                 isHomeRowCoversPinned = searchViewModel.isHomeRowCoversPinned,
@@ -643,7 +644,7 @@ fun App() {
                                                 onResumeLastSession = searchViewModel::resumeLastSession,
                                                 onLoadChart = { chart -> searchViewModel.loadChart(chart, origin = TracksListOrigin.HOME) },
                                                 onLoadPlaylist = { playlist -> searchViewModel.loadPlaylist(playlist, origin = TracksListOrigin.HOME) },
-                                                onLoadAlbumTracks = { id, title -> searchViewModel.loadAlbumTracks(id, title, origin = TracksListOrigin.HOME) },
+                                                onOpenRelease = { searchViewModel.openRelease(it, TracksListOrigin.HOME) },
                                                 onTogglePlayPause = searchViewModel::togglePlayPause,
                                                 onPlayHomeFreshTrack = searchViewModel::playHomeFreshTrack,
                                                 onAddToUpNext = { track -> searchViewModel.addToUpNext(track) },

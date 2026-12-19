@@ -227,7 +227,7 @@ class TrackListCoordinator(
      * Экран произвольного списка треков (каталог Deezer): готовый набор
      * без пагинации, кэша и обращений к Яндексу.
      */
-    fun loadCustomTracks(tracks: List<FullTrackInfo>, title: String) {
+    fun loadCustomTracks(tracks: List<FullTrackInfo>, title: String, openScreen: Boolean = true) {
         resetPagination()
         isDownloadedTracksScreen = false
         viewedUserPlaylist = null
@@ -235,8 +235,9 @@ class TrackListCoordinator(
         loadedTracks.clear()
         loadedTracks.addAll(tracks)
         allTrackIds = tracks.map { it.id }
+        if (!openScreen) currentCacheKey = null
         canLoadMore = false
-        onSetTracksListVisible(true)
+        if (openScreen) onSetTracksListVisible(true)
     }
 
     /**

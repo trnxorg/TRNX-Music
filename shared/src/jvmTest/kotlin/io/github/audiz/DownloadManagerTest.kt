@@ -25,6 +25,34 @@ import kotlin.test.assertTrue
 class DownloadManagerTest {
 
     @Test
+    fun listenedOnlyPolicyIsOptInAndDisablesImmediateRecordingAcrossRestarts() {
+        val main = AppConfigKeys.RECORD_TO_DISK
+        val listened = AppConfigKeys.RECORD_TO_DISK_ONLY_LISTENED
+        val before = loadAppConfig(main)
+        val beforeThreshold = loadAppConfig(listened)
+        try {
+            saveAppConfig(main, "true")
+            saveAppConfig(listened, "")
+            val first = createDownloadManager()
+            assertTrue(first.recordImmediately)
+            first.toggleRecordOnlyListened(true)
+            val second = createDownloadManager()
+            assertTrue(second.isRecordToDiskActive)
+            assertTrue(second.isRecordOnlyListenedActive)
+            assertFalse(second.recordImmediately)
+            second.toggleRecordToDisk(false)
+            assertFalse(second.recordImmediately)
+            second.toggleRecordToDisk(true)
+            assertFalse(second.recordImmediately)
+            second.toggleRecordOnlyListened(false)
+            assertTrue(second.recordImmediately)
+        } finally {
+            saveAppConfig(main, before.orEmpty())
+            saveAppConfig(listened, beforeThreshold.orEmpty())
+        }
+    }
+
+    @Test
     fun savedAudioUsesRealExtensionAndKeepsDotsInNames() {
         assertEquals("album/Artist feat. Artist.opus", withAudioExtension("album/Artist feat. Artist.mp3", "opus"))
         assertEquals("track.v2.m4a", withAudioExtension("track.v2", "m4a"))

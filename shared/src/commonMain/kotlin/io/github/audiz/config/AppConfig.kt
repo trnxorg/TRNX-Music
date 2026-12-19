@@ -30,6 +30,7 @@ object AppConfigKeys {
     const val ACCENT_TONE = "accent_tone"
     const val UI_MODE = "ui_mode"
     const val RECORD_TO_DISK = "record_to_disk"
+    const val RECORD_TO_DISK_ONLY_LISTENED = "record_to_disk_only_listened"
     const val MUSIC_STORAGE_PATH = "music_storage_path"
     const val PLAYER_VOLUME = "player_volume"
     const val PLAYER_VOLUME_NORMALIZATION = "player_volume_normalization"

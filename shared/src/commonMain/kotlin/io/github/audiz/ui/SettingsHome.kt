@@ -433,7 +433,7 @@ internal fun HomeFreshSourceSettings(state: SettingsState, actions: SettingsActi
     val selected = state.homeFreshSources.firstOrNull { it.key == state.homeFreshSourceKey }
     Text("Свежие треки", style = MaterialTheme.typography.labelLarge)
     Text(
-        "Плейлист из подборок и чартов, из которого на главной берутся первые три трека",
+        "Новинки подключённых сервисов или первые три трека выбранного плейлиста",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -444,7 +444,7 @@ internal fun HomeFreshSourceSettings(state: SettingsState, actions: SettingsActi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = selected?.title ?: state.homeFreshSourceKey?.let { "Недоступен" } ?: "Не выбран",
+            text = selected?.title ?: state.homeFreshSourceKey?.let { "Недоступен" } ?: "Автоматически",
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
@@ -459,7 +459,7 @@ internal fun HomeFreshSourceSettings(state: SettingsState, actions: SettingsActi
             title = { Text("Источник свежих треков") },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                    FreshSourceOption("Не выбран", state.homeFreshSourceKey == null) {
+                    FreshSourceOption("Автоматически", state.homeFreshSourceKey == null) {
                         actions.onSaveHomeFreshSource(null)
                         picking = false
                     }
